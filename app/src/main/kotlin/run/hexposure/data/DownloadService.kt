@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -25,7 +26,11 @@ import run.hexposure.core.Downloader
 /** Keeps downloads alive while the app is closed, and shows how far they are. */
 class DownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val downloads get() = (application as App).downloads
     private lateinit var wake: PowerManager.WakeLock
+    private lateinit var wifi: WifiManager.WifiLock
+    private var watching: Job? = null
+    private var lastStart = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -34,16 +39,20 @@ class DownloadService : Service() {
         getSystemService(NotificationManager::class.java)
             .createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_downloads), NotificationManager.IMPORTANCE_LOW))
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hexposure:download").apply { setReferenceCounted(false) }
+        // Without this some phones slow their Wi-Fi down when the screen is dark.
+        wifi = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "hexposure:download").apply { setReferenceCounted(false) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
-        show()
+        lastStart = id
+        val note = note()
+        if (Build.VERSION.SDK_INT >= 34) startForeground(NOTE, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(NOTE, note)
         wake.acquire(12 * 60 * 60 * 1000L)
-        val downloads = (application as App).downloads
+        wifi.acquire()
         downloads.work { scope.launch { stop() } }
-        scope.launch {
+        if (watching?.isActive != true) watching = scope.launch {
             while (downloads.items.value.any { it.waits }) {
-                show()
+                getSystemService(NotificationManager::class.java).notify(NOTE, note())
                 delay(1000)
             }
             stop()
@@ -51,23 +60,24 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    /** A start that is still on its way has a higher number, and then the service stays. */
     private fun stop() {
-        if ((application as App).downloads.items.value.any { it.waits }) return
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (downloads.working || downloads.items.value.any { it.waits }) return
+        if (stopSelfResult(lastStart)) stopForeground(STOP_FOREGROUND_REMOVE)
     }
 
     override fun onDestroy() {
         scope.cancel()
         wake.release()
+        wifi.release()
         super.onDestroy()
     }
 
-    private fun show() {
-        val all = (application as App).downloads.items.value.filter { it.waits }
+    private fun note(): Notification {
+        val all = downloads.items.value.filter { it.waits }
         val now = all.firstOrNull { it.progress != Progress.WAITING } ?: all.firstOrNull()
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val note = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true)
             .setContentTitle(now?.item?.title ?: getString(R.string.channel_downloads))
             .apply {
                 if (now != null && now.size > 0) {
@@ -76,8 +86,10 @@ class DownloadService : Service() {
                     setContentText(getString(R.string.download_left, Downloader.bytes(left), Downloader.bytes(now.speed)))
                 }
             }.build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(2, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(2, note)
     }
 
-    private companion object { const val CHANNEL = "downloads" }
+    private companion object {
+        const val CHANNEL = "downloads"
+        const val NOTE = 2
+    }
 }

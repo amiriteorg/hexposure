@@ -2,6 +2,7 @@ package run.hexposure.data
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -9,6 +10,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import run.hexposure.core.Catalogue
 import run.hexposure.core.Detect
@@ -18,6 +21,7 @@ import run.hexposure.core.Find
 import run.hexposure.core.FindFile
 import run.hexposure.core.Fit
 import run.hexposure.core.Header
+import run.hexposure.core.Http
 import run.hexposure.core.Installed
 import run.hexposure.core.Kind
 import run.hexposure.core.Library
@@ -25,9 +29,9 @@ import run.hexposure.core.RemoteFile
 import run.hexposure.core.Site
 import run.hexposure.core.Upscaler
 import run.hexposure.core.Variant
-import run.hexposure.core.WebHttp
 import java.io.BufferedInputStream
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 enum class Progress { WAITING, FETCHING, CHECKING, PAUSED, FAILED }
@@ -44,6 +48,8 @@ data class Download(
     val bytes: Long = 0,
     val speed: Long = 0,
     val error: String? = null,
+    /** The user wanted it while the phone was on mobile data. */
+    val anyNetwork: Boolean = false,
 ) {
     val waits: Boolean get() = progress == Progress.WAITING || progress == Progress.FETCHING || progress == Progress.CHECKING
 }
@@ -51,21 +57,47 @@ data class Download(
 @Serializable
 private data class Queue(val items: List<Download> = emptyList())
 
-/** The list of downloads, kept on the phone, so that it goes on after a restart. One file at a time, over several connections. */
-class Downloads(private val context: Context, private val scope: CoroutineScope, private val library: Library, private val catalogue: Catalogue, private val http: WebHttp, private val changed: () -> Unit) {
-    private val file = File(context.filesDir, "downloads.json")
+/**
+ * The list of downloads, kept on the phone, so that it goes on after a restart. One file at a time, over several connections.
+ * `metered` says whether the phone is on mobile data. Models have many gigabytes, so that needs a tap by the user.
+ */
+class Downloads(
+    private val context: Context, private val scope: CoroutineScope, private val library: Library, private val catalogue: Catalogue, private val http: Http,
+    private val file: File = File(context.filesDir, "downloads.json"), private val metered: () -> Boolean = { onMobileData(context) },
+    private val begin: () -> Unit = { context.startForegroundService(Intent(context, DownloadService::class.java)) }, private val changed: () -> Unit,
+) {
     private val _items = MutableStateFlow(load())
     val items: StateFlow<List<Download>> = _items
+    /** Guards `job`, and the moment in which it finds nothing more to do. */
+    private val gate = Any()
     private var job: Job? = null
+    /** One for each file, so that nobody deletes what somebody else has just begun again. */
+    private val locks = ConcurrentHashMap<String, Mutex>()
+    private fun lock(name: String) = locks.getOrPut(name) { Mutex() }
 
     private fun load(): List<Download> = runCatching {
-        Catalogue.json.decodeFromString(Queue.serializer(), file.readText()).items.map { if (it.waits) it.copy(progress = Progress.PAUSED, speed = 0) else it }
+        Catalogue.json.decodeFromString(Queue.serializer(), file.readText()).items.map { if (it.waits) it.copy(progress = Progress.WAITING, speed = 0) else it }
     }.getOrDefault(emptyList())
 
+    @Synchronized
     private fun save() {
         val next = File(file.path + ".new")
         next.writeText(Catalogue.json.encodeToString(Queue.serializer(), Queue(_items.value)))
         next.renameTo(file)
+    }
+
+    /** When the app comes to the screen: what was waiting when it ended goes on by itself, but not on mobile data. */
+    fun wake() {
+        if (_items.value.none { it.waits } || working) return
+        if (metered()) hold() else start()
+    }
+
+    val working: Boolean get() = synchronized(gate) { job?.isActive == true }
+
+    private fun hold() {
+        _items.update { all -> all.map { if (it.waits && !it.anyNetwork) it.copy(progress = Progress.PAUSED, speed = 0, error = MOBILE) else it } }
+        save()
+        if (_items.value.any { it.waits }) start()
     }
 
     /** A catalogue model with everything it needs. Files that are already there are left out. */
@@ -86,12 +118,11 @@ class Downloads(private val context: Context, private val scope: CoroutineScope,
 
     /** Something from a hub. */
     fun add(find: Find, file: FindFile) {
-        val folder = Library.clean(find.site.name.lowercase() + "_" + find.id.replace('/', '_'))
         val several = find.files.size > 1 && file.version != null
         put(
             Download(
                 file.url, file.size, file.sha256, find.site, Installed(
-                    "$folder/" + Library.clean(file.name), find.title + if (several) " · ${file.version}" else "", find.kind,
+                    Library.place(find, file), find.title + if (several) " · ${file.version}" else "", find.kind,
                     if (find.kind == Kind.LORA) "lora" else "model", file.family ?: find.family, file.size, file.sha256,
                     base = file.base ?: find.base, page = find.page, picture = find.picture, triggers = file.triggers.ifEmpty { find.triggers }, adult = find.adult,
                 ),
@@ -101,16 +132,18 @@ class Downloads(private val context: Context, private val scope: CoroutineScope,
     }
 
     private fun put(download: Download) {
-        _items.update { all -> if (all.any { it.item.file == download.item.file && it.waits }) all else all.filter { it.item.file != download.item.file } + download }
+        val new = download.copy(anyNetwork = metered())
+        _items.update { all -> if (all.any { it.item.file == new.item.file && it.waits }) all else all.filter { it.item.file != new.item.file } + new }
         save()
     }
 
     fun start() {
-        if (_items.value.any { it.waits }) context.startForegroundService(Intent(context, DownloadService::class.java))
+        if (_items.value.any { it.waits }) begin()
     }
 
     fun resume(name: String? = null) {
-        _items.update { all -> all.map { if (!it.waits && (name == null || it.item.file == name)) it.copy(progress = Progress.WAITING, error = null) else it } }
+        val any = metered()
+        _items.update { all -> all.map { if (!it.waits && (name == null || it.item.file == name)) it.copy(progress = Progress.WAITING, error = null, anyNetwork = any) else it } }
         save()
         start()
     }
@@ -119,31 +152,34 @@ class Downloads(private val context: Context, private val scope: CoroutineScope,
         val running = _items.value.any { it.waits && it.progress != Progress.WAITING && (name == null || it.item.file == name) }
         _items.update { all -> all.map { if (it.waits && (name == null || it.item.file == name)) it.copy(progress = Progress.PAUSED, speed = 0) else it } }
         save()
-        if (running) { job?.cancel(); job = null; start() }
+        if (running) { synchronized(gate) { job?.cancel() }; start() }
     }
 
     fun drop(name: String) {
         pause(name)
         _items.update { all -> all.filter { it.item.file != name } }
         save()
+        // Waits until the download has really stopped. If the user has chosen the file again meanwhile, its bytes are still good.
         scope.launch {
-            kotlinx.coroutines.delay(500)
-            listOf(".part", ".marks").forEach { File(library.folder, name + it).delete() }
+            lock(name).withLock {
+                if (_items.value.none { it.item.file == name }) listOf(".part", ".marks", ".marks.new").forEach { File(library.folder, name + it).delete() }
+            }
         }
     }
 
     /** Called by the service. Ends when nothing is waiting. */
     fun work(finished: () -> Unit) {
-        if (job?.isActive == true) return
-        job = scope.launch {
-            try {
+        synchronized(gate) {
+            val before = job
+            if (before?.isActive == true) return
+            job = scope.launch {
+                before?.join()
                 while (true) {
-                    val next = _items.value.firstOrNull { it.waits } ?: break
-                    one(next)
+                    // Somebody may add a file just now. Either it is seen here, or `job` is empty and the next start begins again.
+                    val next = synchronized(gate) { _items.value.firstOrNull { it.waits }.also { if (it == null) job = null } } ?: break
+                    lock(next.item.file).withLock { one(next) }
                 }
                 finished()
-            } catch (e: CancellationException) {
-                throw e
             }
         }
     }
@@ -166,6 +202,7 @@ class Downloads(private val context: Context, private val scope: CoroutineScope,
                         speed = if (speed == 0.0) present else speed * 0.7 + present * 0.3
                         mark = now
                         from = at
+                        if (stage == Downloader.Stage.FETCHING && !download.anyNetwork && metered()) throw MobileData()
                         set { it.copy(progress = if (stage == Downloader.Stage.FETCHING) Progress.FETCHING else Progress.CHECKING, bytes = at, size = if (total > 0) total else it.size, speed = speed.toLong()) }
                     }
                 }
@@ -175,6 +212,8 @@ class Downloads(private val context: Context, private val scope: CoroutineScope,
             changed()
         } catch (e: CancellationException) {
             throw e
+        } catch (e: MobileData) {
+            hold()
         } catch (e: Exception) {
             set { it.copy(progress = Progress.FAILED, error = e.message ?: "The download stopped.", speed = 0) }
         }
@@ -205,5 +244,13 @@ class Downloads(private val context: Context, private val scope: CoroutineScope,
         val name = file.relativeTo(library.folder).invariantSeparatorsPath
         Library.listed(catalogue, name, file.length())?.let { return read(file, it) }
         return read(file, Installed(name, file.nameWithoutExtension.replace('_', ' '), Kind.MODEL, "model", size = file.length()))
+    }
+
+    private class MobileData : RuntimeException()
+
+    companion object {
+        const val MOBILE = "Paused, because the phone is on mobile data. Tap Go on to use it anyway."
+
+        fun onMobileData(context: Context): Boolean = context.getSystemService(ConnectivityManager::class.java).run { activeNetwork != null && isActiveNetworkMetered }
     }
 }

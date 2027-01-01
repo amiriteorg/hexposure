@@ -41,6 +41,8 @@ class DetectTest {
         val strange = look(safetensors(Triple("cap_embedder.0.weight", "I8", listOf(2560, 64))))
         assertEquals(Fit.NO, strange.fit)
         assertNotNull(strange.problem)
+        // Type 39 is the small format that the phone's chip reads directly. The text reader in it came as "type 39" and was called slow.
+        look(gguf("lumina2", Triple("cap_embedder.0.weight", 39, listOf(2560, 64)))).run { assertEquals(Fit.FAST, fit); assertEquals("MXFP4", formats) }
         assertEquals(Fit.CONVERTED, look(gguf("lumina2", Triple("cap_embedder.0.weight", 12, listOf(2560, 64)))).fit)
     }
 

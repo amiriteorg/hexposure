@@ -53,7 +53,7 @@ data class Header(val tensors: List<Tensor>, val notes: Map<String, String>, val
         private val ggufTypes = mapOf(
             0 to "F32", 1 to "F16", 2 to "Q4_0", 3 to "Q4_1", 6 to "Q5_0", 7 to "Q5_1", 8 to "Q8_0", 10 to "Q2_K",
             11 to "Q3_K", 12 to "Q4_K", 13 to "Q5_K", 14 to "Q6_K", 15 to "Q8_K", 24 to "I8", 25 to "I16", 26 to "I32",
-            27 to "I64", 28 to "F64", 30 to "BF16",
+            27 to "I64", 28 to "F64", 30 to "BF16", 39 to "MXFP4",
         )
 
         private fun gguf(input: InputStream, first: ByteArray): Header {

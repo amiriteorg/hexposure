@@ -64,6 +64,43 @@ class DownloadTest {
         assertEquals(emptyList<String>(), clean(to))
     }
 
+    @Test fun takesNoBytesFromAnotherPlaceInTheFile() {
+        val to = File(folder.root, "g/model.gguf")
+        val honest = FileServer(data)
+        // Some caches answer every request with the first part of a file. Without a checksum nobody would notice.
+        val wrong = Http { url, headers -> honest.get(url, if (headers["Range"] == null) headers else mapOf("Range" to "bytes=0-199999")) }
+        fetch(wrong, to, null)
+        assertArrayEquals(data, to.readBytes())
+    }
+
+    @Test fun doesNotMixTwoFilesWithTheSameName() = runBlocking {
+        val to = File(folder.root, "h/model.gguf")
+        val other = Random(6).nextBytes(data.size)
+        lateinit var job: Job
+        val first = FileServer(other, onRead = { if (it > 1_500_000) job.cancel(CancellationException("stop")) })
+        job = async(Dispatchers.IO) { Downloader(first, 4, 200_000).fetch("https://x/one", to, data.size.toLong(), null, Site.CIVITAI, quiet) }
+        job.join()
+        Downloader(FileServer(data), 4, 200_000).fetch("https://x/two", to, data.size.toLong(), null, Site.CIVITAI, quiet)
+        assertArrayEquals(data, to.readBytes())
+    }
+
+    @Test fun stopsAtOnceWhenTheConnectionHangs() = runBlocking {
+        val to = File(folder.root, "i/model.gguf")
+        val closed = java.util.concurrent.CountDownLatch(1)
+        val hanging = Http { _, _ ->
+            val body = object : java.io.InputStream() {
+                override fun read(): Int = -1
+                override fun read(b: ByteArray, off: Int, len: Int): Int { closed.await(); throw java.io.IOException("closed") }
+            }
+            Reply(206, mapOf("content-range" to "bytes 0-9/10"), body, abort = { closed.countDown() })
+        }
+        val job = async(Dispatchers.IO) { Downloader(hanging, 1, 200_000).fetch("https://x/y", to, 10, null, Site.CIVITAI, quiet) }
+        kotlinx.coroutines.delay(200)
+        val start = System.nanoTime()
+        kotlinx.coroutines.withTimeout(5_000) { job.cancelAndJoin() }
+        assertTrue((System.nanoTime() - start) / 1e9 < 2)
+    }
+
     @Test fun saysWhyTheSiteRefuses() {
         val to = File(folder.root, "e/model.gguf")
         val error = assertThrows(SiteError::class.java) { fetch(FakeHttp { Triple(401, "", emptyMap()) }, to) }

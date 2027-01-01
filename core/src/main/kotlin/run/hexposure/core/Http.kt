@@ -12,7 +12,10 @@ fun interface Http {
     fun get(url: String, headers: Map<String, String>): Reply
 }
 
-class Reply(val code: Int, private val fields: Map<String, String>, val body: InputStream, private val end: () -> Unit = {}) : Closeable {
+/** `abort` may come from another thread, and ends a read that is waiting for a silent server. */
+class Reply(
+    val code: Int, private val fields: Map<String, String>, val body: InputStream, val abort: () -> Unit = {}, private val end: () -> Unit = {},
+) : Closeable {
     fun header(name: String): String? = fields[name.lowercase()]
     fun text(limit: Int = 32 * 1024 * 1024): String {
         val out = java.io.ByteArrayOutputStream()
@@ -67,7 +70,7 @@ class WebHttp(private val keys: () -> Keys) : Http {
             val fields = connection.headerFields.entries.mapNotNull { (k, v) -> k?.lowercase()?.let { it to v.joinToString(", ") } }.toMap()
             val body = (if (code >= 400) connection.errorStream else connection.inputStream) ?: java.io.ByteArrayInputStream(ByteArray(0))
             // A connection is closed only when something is left unread, so that the next request can use it again.
-            return Reply(code, fields, body) { if (code >= 400) connection.disconnect() }
+            return Reply(code, fields, body, abort = connection::disconnect) { if (code >= 400) connection.disconnect() }
         }
         throw IOException("The address keeps moving.")
     }

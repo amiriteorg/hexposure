@@ -94,6 +94,17 @@ class Library(val folder: File) {
         /** Repositories use the same file names for different things, so each one has its own folder. */
         fun place(file: RemoteFile): String = clean(file.repo.replace('/', '_')) + "/" + clean(file.name)
 
+        /**
+         * The place of a file from a hub. Versions and folders there often use one name for different files, so the
+         * name gets a mark made from its contents, or from its address when the site doesn't say what the contents are.
+         */
+        fun place(find: Find, file: FindFile): String {
+            val folder = clean(find.site.name.lowercase() + "_" + find.id.replace('/', '_'))
+            val mark = file.sha256?.take(8) ?: Downloader.short(file.url)
+            val name = clean(file.name)
+            return "$folder/" + name.substringBeforeLast('.').take(100) + "-" + mark.lowercase() + "." + name.substringAfterLast('.')
+        }
+
         fun item(family: Family, variant: Variant) = Installed(
             place(variant.file), if (family.variants.size == 1) family.title else family.title + ", " + variant.title,
             Kind.MODEL, variant.role, family.id, variant.file.size, page = "https://huggingface.co/${variant.file.repo}",
