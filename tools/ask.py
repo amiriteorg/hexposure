@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Talks to a station from a terminal, as the app does: to measure it, and to see what goes wrong.
 
-    tools/ask.py https://name.something.ts.net:4390 hello | library | log | update | rest
+    tools/ask.py https://name.something.ts.net:4390 now | hello | library | log | update | rest
     tools/ask.py ADDRESS get FAMILY [VARIANT] [--extra ROLE]      download a model of the station's list
     tools/ask.py ADDRESS lora FAMILY maker/name/file.safetensors  download a LoRA from Hugging Face
     tools/ask.py ADDRESS make FAMILY "words" [--quality good] [--seconds 5] [--shape 16:9] [--start a.png] [--out folder] [...]
@@ -71,7 +71,7 @@ def lora(station, family, args):
     with urllib.request.urlopen(urllib.request.Request(f"{SITE}/api/models/{repo}?blobs=true", headers={"User-Agent": "hexposure"})) as reply:
         about = json.load(reply)
     file = next((f for f in about["siblings"] if f["rfilename"] == path), None) or sys.exit("no such file there")
-    want = part(family, {"repo": repo, "rev": about["sha"], "path": path, "size": file["size"], "sha256": file["lfs"]["sha256"]}, name, "LORA", "lora")
+    want = part(family, {"repo": repo, "rev": about["sha"], "path": path, "size": file["size"], "sha256": file["lfs"]["sha256"]}, Path(path).name, "LORA", "lora")
     want["item"]["family"] = family["id"]
     fetch(station, [want])
 
@@ -79,9 +79,9 @@ def lora(station, family, args):
 def fetch(station, want):
     if want:
         station.ask("POST", "/v1/downloads", {"items": want, "keys": {}}).close()
-    last = 0
+    last, mine = 0, {w["item"]["file"] for w in want}
     for state in station.follow():
-        loads = state["downloads"]
+        loads = [d for d in state["downloads"] if d["item"]["file"] in mine]
         if not loads:
             return print("all here,", round(state["free"] / 1e9), "GB free")
         if all(d["progress"] in ("FAILED", "PAUSED") for d in loads):
@@ -89,6 +89,14 @@ def fetch(station, want):
         if time.time() - last > 15:
             last = time.time()
             print(f"{sum(d['size'] - d['bytes'] for d in loads) / 1e9:.1f} GB left, {sum(d['speed'] for d in loads) / 1e6:.0f} MB/s, {loads[0]['progress']} {loads[0]['item']['title']}", flush=True)
+
+
+def now(station):
+    state = next(station.follow())
+    job = state["now"]
+    print(f"{job['stage']} {job['family']}, {job['seconds']:.0f} s" if job else "nothing to do", f"· {len(state['waiting'])} waiting · {state['free'] / 1e9:.1f} GB free")
+    for d in state["downloads"]:
+        print(f"{d['progress']} {d['item']['title']}, {d['bytes'] / 1e9:.2f} of {d['size'] / 1e9:.2f} GB, {d['speed'] / 1e6:.0f} MB/s {d.get('error') or ''}")
 
 
 def make(station, family, args):
@@ -150,7 +158,7 @@ def main():
     ask = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ask.add_argument("address")
     what = ask.add_subparsers(dest="what", required=True)
-    for name in ("hello", "library", "log", "update", "rest"):
+    for name in ("now", "hello", "library", "log", "update", "rest"):
         what.add_parser(name)
     one = what.add_parser("get")
     one.add_argument("family")
@@ -174,6 +182,8 @@ def main():
     station = Station(args.address)
     if args.what in ("hello", "library"):
         print(json.dumps(station.json("/v1/" + args.what), indent=1, ensure_ascii=False))
+    elif args.what == "now":
+        now(station)
     elif args.what == "log":
         print(station.ask("GET", "/v1/log").read().decode())
     elif args.what in ("update", "rest"):

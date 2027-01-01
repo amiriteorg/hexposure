@@ -29,6 +29,21 @@ class HubsTest {
         assertEquals("https://civitai.com/api/v1/models?limit=2&cursor=991%7C67", page.next)
     }
 
+    @Test fun asksForOneFileAmongSeveralByItsNumber() {
+        // As the site answered on 2 January 2027: three files of one version, and the same address for two of them.
+        fun file(number: Int, name: String, type: String, ask: String) =
+            """{"id": $number, "name": "$name.safetensors", "type": "$type", "sizeKB": $number, "downloadUrl": "https://civitai.red/api/download/models/3228916$ask"}"""
+        val files = listOf(
+            file(3145276, "r128_v1_1", "Model", ""), file(3145279, "r64_v1_1", "Model", "?type=Model&format=SafeTensor&fp=fp16"),
+            file(3145426, "r128_v1", "Model", "?type=Model&format=SafeTensor&fp=fp16"), file(233666, "decoder", "VAE", "?type=VAE&format=SafeTensor"),
+        )
+        val text = """{"items": [{"id": 1, "name": "Two", "type": "LORA", "modelVersions": [{"id": 3228916, "name": "v1", "files": $files}]}]}"""
+        val find = Civitai(FakeHttp { Triple(200, text, emptyMap()) }, catalogue, Site.CIVITAI_RED).search(Search()).finds.single()
+        val address = "https://civitai.red/api/download/models/3228916"
+        // The site answers 404 to the number of a decoder that belongs to another version, and there is only one decoder to ask for.
+        assertEquals(listOf("$address?fileId=3145276", "$address?fileId=3145279", "$address?fileId=3145426", "$address?type=VAE&format=SafeTensor"), find.files.map { it.url })
+    }
+
     @Test fun findsNothingForAModelThatCivitaiDoesNotKnow() {
         val http = FakeHttp { Triple(200, saved("civitai.json"), emptyMap()) }
         assertEquals(0, Civitai(http, catalogue, Site.CIVITAI).search(Search(kind = Kind.LORA, family = catalogue.family("kandinsky6"))).finds.size)

@@ -305,6 +305,32 @@ class Loads(Base):
         for change in ({"url": "http://localhost/x.safetensors"}, {"url": "file:///etc/passwd"}, {"item": {"file": "a/b.ckpt", "role": "lora"}}):
             await self.fetch(self.download("x.safetensors", **change), status=409)
 
+    async def test_one_file_among_several_of_a_version(self):
+        """Civitai gives several files of one version the same address, and sends the first."""
+        self.files = {"large.safetensors": safetensors(3000), "small.safetensors": safetensors(2000)}
+        listed = [{"id": i + 1, "type": "Model", "hashes": {"SHA256": hashlib.sha256(data).hexdigest().upper()}} for i, data in enumerate(self.files.values())]
+
+        async def version(request):
+            return web.json_response({"files": listed})
+
+        async def send(request):
+            name = list(self.files)[int(request.query.get("fileId", 1)) - 1]
+            raise web.HTTPFound(f"http://localhost:{self.storage.port}/{name}")
+
+        app = web.Application()
+        app.router.add_get("/api/v1/model-versions/77", version)
+        app.router.add_get("/api/download/models/77", send)
+        site = TestServer(app, host="127.0.0.1")
+        await site.start_server()
+        self.station.downloads.sites = {"127.0.0.1": "civitai"}
+        address = f"http://127.0.0.1:{site.port}/api/download/models/77?type=Model&format=SafeTensor"
+        for name, data in self.files.items():
+            await self.fetch(self.download(name, data, url=address))
+            await self.until(lambda s: not s["downloads"] or s["downloads"][0]["progress"] == "FAILED")
+            self.assertEqual(self.station.downloads.items, [])
+            self.assertEqual((self.station.shelf.models / self.station.shelf.get(f"some_repo/{name}")["at"]).read_bytes(), data)
+        await site.close()
+
     async def test_it_goes_on_where_it_stopped(self):
         d = self.download("large.safetensors", safetensors(20_000))
         part, marks = self.station.downloads.paths(d)

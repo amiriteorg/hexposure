@@ -208,9 +208,13 @@ class Civitai(private val http: Http, private val catalogue: Catalogue, private 
         val files = versions.flatMap { version ->
             val base = version["baseModel"].text()
             val triggers = version["trainedWords"].list().mapNotNull { it.text()?.trim()?.trimEnd(',') }.filter { it.isNotEmpty() }
-            version["files"].list().mapNotNull { it.obj() }.mapNotNull { file ->
+            val all = version["files"].list().mapNotNull { it.obj() }
+            all.mapNotNull { file ->
                 val name = file["name"].text() ?: return@mapNotNull null
-                val url = file["downloadUrl"].text() ?: return@mapNotNull null
+                val listed = file["downloadUrl"].text() ?: return@mapNotNull null
+                // The site lists one address for several files of a kind, and then sends the first. It knows each by its number too.
+                val number = file["id"].whole()?.takeIf { all.count { it["type"] == file["type"] } > 1 }
+                val url = if (number == null) listed else listed.substringBefore('?') + "?fileId=$number"
                 if (file["virusScanResult"].text() == "Danger" || file["pickleScanResult"].text() == "Danger") return@mapNotNull null
                 if (!url.startsWith("https://civitai.com/") && !url.startsWith("https://civitai.red/")) return@mapNotNull null
                 FindFile(

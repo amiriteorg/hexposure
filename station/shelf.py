@@ -260,7 +260,24 @@ class Downloads:
                 }.get(reply.status, f"The site answered with error {reply.status}."))
         raise Trouble("The site sends from one address to the next without end.")
 
+    async def one_of_several(self, web, d):
+        """Civitai lists one address for several files of a version, and then sends the first. So ask for the one with this fingerprint by its number."""
+        where = urlsplit(d["url"])
+        version = re.fullmatch(r"/api/download/models/(\d+)", where.path)
+        if not version or self.sites[where.hostname] != "civitai" or "fileId=" in where.query or not d["sha256"]:
+            return
+        try:
+            async with web.get(urljoin(d["url"], f"/api/v1/model-versions/{version[1]}")) as reply:
+                files = (await reply.json())["files"]
+            file = next(f for f in files if (f.get("hashes") or {}).get("SHA256", "").lower() == d["sha256"].lower())
+            # The site doesn't know the number of a part that it only borrows from another version, such as a decoder.
+            if sum(f["type"] == file["type"] for f in files) > 1:
+                d["url"] = urljoin(d["url"], f"{where.path}?fileId={int(file['id'])}")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, KeyError, StopIteration):
+            pass  # The size and the fingerprint tell later whether it is the right file.
+
     async def fetch(self, web, d, part, marks):
+        await self.one_of_several(web, d)
         address, size = await self.where(web, d["url"])
         if d["size"] and d["sha256"] and abs(size - d["size"]) > 2048:
             raise Trouble("The file on the site has another size than it should.")
