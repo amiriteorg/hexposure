@@ -131,7 +131,7 @@ The runs for Quick, Good and Best had a description that was read already, so 7 
   | --- | --- | --- |
   | 1024 × 576 | 57 s | 6 s |
   | 1280 × 704 | 77 s | 9 s |
-  | 1920 × 1080 | 207 s | 34 s in pieces of 1088 dots, 41 s in one piece |
+  | 1920 × 1080 | 207 s | 41 s, and 44 to 45 s in pieces of 1088 or 1280 dots |
 
 - **LoRAs belong beside a 4-bit model, not in it.** ComfyUI usually adds a LoRA to the model's numbers. A 4-bit model has to be unpacked and packed
   again for that, each time a part of it goes to the card, and with 12 GB that is in every step. ComfyUI also has a node that lets the LoRA calculate
