@@ -188,7 +188,7 @@ private fun Running(studio: Studio, downloads: List<Download>) {
     val failed = downloads.firstOrNull { it.progress == Progress.FAILED }
     Column(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = if (open) "Close" else "Show every file") { open = !open }.padding(start = 20.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
                 Text("${Downloader.bytes(left)} to download", style = MaterialTheme.typography.titleSmall)
                 Soft(
                     when {

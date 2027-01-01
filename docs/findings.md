@@ -1,7 +1,8 @@
 # What we found
 
 Everything here was checked between 31 December 2026 and 1 January 2027. **Measured** means that we ran it ourselves.
-**Read** means that it is on the maker's page. Only one job has been measured on a phone so far.
+**Read** means that it is on the maker's page. Only one job has been measured on a phone so far. The other measurements are
+from computers.
 
 ## The first video from a phone
 
@@ -105,6 +106,33 @@ it had 3 channels instead of up to 1,024. So it said that Kandinsky in Good is 2
 LTX-2.5 looks at blocks of 32 × 32 dots and 8 frames, Kandinsky at blocks of 16 × 16 dots and 4 frames. That's eight times as
 many blocks, and the work grows faster than their number. LTX-2.5 also has to read its 21.5 GB from storage in every step, which
 this table leaves out.
+
+## LTX-2.5 on a laptop's graphics card
+
+**Measured** on 1 January 2027 on an RTX 5070 Ti Laptop (12 GB, driver 576.65, PyTorch 2.11 with CUDA 12.8) with 32 GB of ordinary
+memory, through the station and ComfyUI 0.50.0. The model is the 4-bit file (12.5 GB), the text model too (10.6 GB). 24 pictures a second, with sound:
+
+| | Size | Length | Time |
+| --- | --- | --- | --- |
+| Quick | 768 × 448 | 5 s | 1:45 |
+| Good | 1024 × 576 | 5 s | 2:30, and 3:10 when nothing is loaded yet |
+| Good | 1024 × 576 | 10 s | 5:16 |
+| Best | 1280 × 704 | 5 s | 3:46 |
+| Good, from a picture | 640 × 896 | 5 s | 3:13 when nothing is loaded yet |
+
+- **The decoder needs pieces of the right size.** It asks for `1700 × latent frames × height × width × 1024` bytes. When that is more than the card has,
+  Windows moves the rest to ordinary memory, and the same clip takes 340 s to decode instead of 40. So `ltx_tiles` in `station/recipes.py`
+  chooses the pieces from the size of the card.
+- **Pieces in time are visible.** The decoder is a small diffusion model itself, with its own random noise for each piece. Where two pieces
+  overlap, the average of both is softer. With pieces of 32 frames the picture pulses. We keep the whole length and cut the width and height.
+- **Quick means smaller, not fewer passes.** One pass at the full size took as long as two passes at half and full size.
+- **The swap file grows by 10 GB** while the model works. With less free space on the disk than that, the job fails.
+- PyTorch for CUDA 12.6 has no code for the RTX 50 cards. Drivers from 570 to 579 need the version for CUDA 12.8, and drivers from 580 on the one for
+  CUDA 13.0, which ComfyUI calls much faster. We haven't measured the second one.
+- On Windows, Python's `truncate` fills a new 12 GB file with zeros first. Nothing else moved for a minute and a half. Downloads now grow as they
+  arrive.
+- Civitai has still pictures of its videos at `/anim=false,transcode=true,width=450/`. Without `transcode`, each of them is the whole video,
+  about 10 MB.
 
 ## Files that the AI processor can read
 
