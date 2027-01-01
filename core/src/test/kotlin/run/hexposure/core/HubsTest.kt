@@ -19,7 +19,9 @@ class HubsTest {
         assertEquals("ltx25", find.family)
         assertEquals(listOf("moves well"), find.triggers)
         assertEquals("https://civitai.com/models/2734359", find.page)
-        assertTrue(find.picture!!, find.picture!!.endsWith("/anim=false,width=450/preview.jpeg"))
+        // A still picture of a video has another address than a small picture of a picture.
+        assertTrue(find.picture!!, find.picture!!.endsWith("/anim=false,transcode=true,width=450/preview.jpeg"))
+        assertEquals("https://image.civitai.com/x/y/anim=false,width=450/preview.jpeg", Civitai.small("https://image.civitai.com/x/y/original=true/39840876.jpeg"))
         val file = find.files.single()
         assertEquals("8e2799e1272c18bca341ee3da8f2496bde28e00dfedc624e1e6e691cf5667537", file.sha256)
         assertEquals(428150680L, file.size)
@@ -90,6 +92,13 @@ class HubsTest {
         assertNull(Link.read("https://example.org/models/5"))
     }
 
+    /** The site answers with the whole video when the address is wrong. */
+    private fun still(url: String): Boolean {
+        val ask = java.net.URI(url).toURL().openConnection()
+        ask.setRequestProperty("User-Agent", "hexposure")
+        return ask.contentType.startsWith("image/").also { ask.getInputStream().close() }
+    }
+
     /** Asks the real sites: HEXPOSURE_ONLINE=1 ./gradlew :core:test */
     @Test fun worksWithTheRealSites() {
         assumeTrue(System.getenv("HEXPOSURE_ONLINE") != null)
@@ -101,6 +110,7 @@ class HubsTest {
             println("${family.id}: Civitai ${a.size} (${a.firstOrNull()?.title}), Hugging Face ${b.size} (${b.firstOrNull()?.title})")
             assertTrue(a.all { find -> find.files.any { it.family == family.id } })
             assertFalse(a.any { it.adult })
+            a.firstOrNull { it.picture != null }?.let { assertTrue(it.picture!!, still(it.picture!!)) }
             assertFalse(b.any { "controlnet" in it.id.lowercase() || "ic-lora" in it.id.lowercase() })
         }
         val page = Civitai(http, catalogue, Site.CIVITAI).search(Search("anime", Kind.MODEL, catalogue.family("sdxl")))

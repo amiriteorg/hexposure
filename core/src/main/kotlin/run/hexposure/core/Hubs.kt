@@ -245,11 +245,15 @@ class Civitai(private val http: Http, private val catalogue: Catalogue, private 
     }
 
     companion object {
-        /** The site makes small still pictures, also from videos, when the address asks for it. */
+        /**
+         * The site makes small pictures, and still ones of videos, when the address asks for it. Without "transcode" a video comes
+         * as a whole, which is 10 MB for each LoRA in a list; with it a picture comes as a whole.
+         */
         fun small(url: String): String {
             if (!url.startsWith("https://image.civitai.com/")) return url
             val parts = url.split('/')
-            return if (parts.size < 5) url else parts.take(5).joinToString("/") + "/anim=false,width=450/preview.jpeg"
+            val video = url.substringAfterLast('.').lowercase() in setOf("mp4", "webm", "mov")
+            return if (parts.size < 5) url else parts.take(5).joinToString("/") + (if (video) "/anim=false,transcode=true,width=450" else "/anim=false,width=450") + "/preview.jpeg"
         }
     }
 }
