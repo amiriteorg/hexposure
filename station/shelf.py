@@ -25,6 +25,7 @@ SITES = {"huggingface.co": "huggingface", "civitai.com": "civitai", "civitai.red
 SPARE = 8_000_000_000  # Windows gets slow and strange on a full disk.
 PIECE = 64 * 1024 * 1024
 LINES = 8
+SMALL = 1_500_000_000  # A file up to this size, such as a LoRA, doesn't wait for a large one.
 
 
 class Trouble(Exception):
@@ -115,7 +116,7 @@ class Shelf:
 
 
 class Downloads:
-    """One file at a time over several connections. What is there already is kept, so a stopped download goes on."""
+    """One large and one small file at a time, each over several connections. What is there already is kept, so a stopped download goes on."""
 
     def __init__(self, home, shelf, changed=lambda: None, sites=SITES, scheme="https"):
         self.list, self.folder, self.shelf, self.changed, self.sites, self.scheme = home / "downloads.json", home / "loading", shelf, changed, sites, scheme
@@ -123,7 +124,7 @@ class Downloads:
         # Keys are never written down. After a restart the app sends them again with the next tap.
         self.keys = {}
         self.items = [{**d, "progress": "WAITING", "speed": 0} if self.waits(d) else d for d in kept(self.list, [])]
-        self.task, self.wake = None, asyncio.Event()
+        self.tasks, self.wakes = {}, [asyncio.Event(), asyncio.Event()]
 
     @staticmethod
     def waits(download):
@@ -150,7 +151,8 @@ class Downloads:
                 {"url": one["url"], "size": int(one.get("size") or 0), "sha256": one.get("sha256"), "site": one["site"], "item": item, "progress": "WAITING", "bytes": 0, "speed": 0},
             ]
         self.save()
-        self.wake.set()
+        for wake in self.wakes:
+            wake.set()
 
     def resume(self, file, keys):
         self.keys.update({k: v for k, v in keys.items() if v})
@@ -158,18 +160,19 @@ class Downloads:
             if not self.waits(d) and file in (None, d["item"]["file"]):
                 d.update(progress="WAITING", error=None)
         self.save()
-        self.wake.set()
+        for wake in self.wakes:
+            wake.set()
 
     def pause(self, file):
         for d in self.items:
             if self.waits(d) and file in (None, d["item"]["file"]):
-                if d["progress"] != "WAITING" and self.task:
-                    self.task.cancel()
+                if d["item"]["file"] in self.tasks:
+                    self.tasks[d["item"]["file"]].cancel()
                 d.update(progress="PAUSED", speed=0)
         self.save()
 
     async def drop(self, file):
-        gone, task = self.find(file), self.task
+        gone, task = self.find(file), self.tasks.get(file)
         if gone:
             self.pause(file)
             if task:
@@ -192,19 +195,24 @@ class Downloads:
             raise Trouble("The computer downloads only from Hugging Face and Civitai.")
 
     async def work(self):
+        await asyncio.gather(self.lane(self.wakes[0], False), self.lane(self.wakes[1], True))
+
+    async def lane(self, wake, small):
         while True:
-            self.wake.clear()
-            download = next((d for d in self.items if d["progress"] == "WAITING"), None)
+            wake.clear()
+            download = next((d for d in self.items if d["progress"] == "WAITING" and (0 < d["size"] <= SMALL) == small and d["item"]["file"] not in self.tasks), None)
             if not download:
-                await self.wake.wait()
+                await wake.wait()
                 continue
-            self.task = asyncio.create_task(self.one(download))
+            file = download["item"]["file"]
+            task = self.tasks[file] = asyncio.create_task(self.one(download))
             try:
-                await asyncio.wait([self.task])
+                await asyncio.wait([task])
             except asyncio.CancelledError:
-                self.task.cancel()
+                task.cancel()
                 raise
-            self.task = None
+            finally:
+                del self.tasks[file]
 
     async def one(self, d):
         try:

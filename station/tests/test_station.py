@@ -161,7 +161,8 @@ class Jobs(Base):
         model = self.family("zimage")
         for number, prompt in (("a", "slow"), ("b", "slow"), ("c", "a cat")):
             await self.send(self.ask(number, "zimage", model, prompt=prompt))
-        await self.until(over("a", "DRAWING"))
+        seen = await self.until(over("a", "DRAWING"))
+        self.assertEqual([w["id"] for w in seen[-1]["waiting"]], ["b", "c"])
         await self.client.post("/v1/jobs/b/stop")
         await self.client.post("/v1/jobs/a/stop")
         seen = await self.until(over("c"))
@@ -213,7 +214,7 @@ class Loads(Base):
 
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.files, self.asked, self.broken, self.gate = {}, [], 0, None
+        self.files, self.asked, self.broken, self.gate, self.slow = {}, [], 0, None, set()
         storage, site = web.Application(), web.Application()
         storage.router.add_get("/{name}", self.store)
         site.router.add_get("/{name}", self.forward)
@@ -239,7 +240,7 @@ class Loads(Base):
         self.asked.append(("storage", request.headers.get("Authorization")))
         first, last = map(int, request.headers["Range"][6:].split("-"))
         data = self.files[request.match_info["name"]]
-        if self.gate and last:
+        if self.gate and last and request.match_info["name"] in (self.slow or self.files):
             await self.gate.wait()
         if self.broken and last:
             self.broken -= 1
@@ -313,6 +314,21 @@ class Loads(Base):
         await self.client.post("/v1/downloads/resume", json={"file": d["item"]["file"]})
         await self.until(lambda s: not s["downloads"])
         self.assertIsNotNone(self.station.shelf.get(d["item"]["file"]))
+
+    async def test_a_small_file_does_not_wait_for_a_large_one(self):
+        small, shelf.SMALL = shelf.SMALL, 3000
+        try:
+            self.gate = asyncio.Event()
+            large, late = self.download("large.safetensors", safetensors(20_000)), self.download("late.safetensors")
+            self.slow = {"large.safetensors"}
+            await self.fetch(large)
+            await self.fetch(late)
+            seen = await self.until(lambda s: len(s["downloads"]) == 1)
+            self.assertEqual((seen[-1]["downloads"][0]["item"]["title"], seen[-1]["downloads"][0]["progress"]), ("large.safetensors", "FETCHING"))
+            self.gate.set()
+            await self.until(lambda s: not s["downloads"])
+        finally:
+            shelf.SMALL = small
 
 
 class Lists(Base):

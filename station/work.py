@@ -135,7 +135,7 @@ class Work:
         return [{k: v for k, v in m.items() if k not in ("from", "got")} for m in self.results if m["from"] == device and not m.get("got")]
 
     def waiting(self):
-        return [state(a, "WAITING") for a in self.queue]
+        return [state(a, "WAITING") for a in self.queue if not self.now or a["id"] != self.now["id"]]
 
     def save(self):
         keep(self.list, self.queue)
