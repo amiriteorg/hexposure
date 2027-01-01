@@ -58,10 +58,10 @@
      "title": "Picture decoder",
      "file": {
       "repo": "comfyicu/LTX-2.5",
-      "path": "vae/ltx-2.5-video-vae-bf16.safetensors",
+      "path": "vae/ltx-2.5-video-vae-conv-bf16.safetensors",
       "rev": "1026e00f808dbd9601911479b22d65b760737dc8",
-      "size": 1472223346,
-      "sha256": "847e14ca7f3355debca0cea4eaa24ac0fbcdf0061da054ac89ca638a869ddba3"
+      "size": 1452269922,
+      "sha256": "685b06ee3d9b2039647698fc4ea33175112462fc374e2777312c907897dfce8d"
      }
     },
     {

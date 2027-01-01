@@ -66,20 +66,6 @@ class Recipes(unittest.TestCase):
     def setUp(self):
         self.family = {f["id"]: f for f in CATALOGUE["families"]}
 
-    def test_the_decoder_stays_within_the_card(self):
-        """On a 12 GB card, pieces that should have needed 12 GB took 340 seconds, and those of 7 GB took 48."""
-        for card in (8e9, 12.8e9, 25.7e9):
-            for width, height in ((768, 448), (1024, 576), (576, 1024), (1280, 704), (1920, 1088), (512, 512)):
-                for frames in (9, 73, 121, 193, 241):
-                    with self.subTest(card=card, width=width, height=height, frames=frames):
-                        cut = recipes.ltx_tiles(width, height, frames, card)
-                        tile = cut["tile_size"] // 32
-                        long = min(cut["temporal_size"] // 8, (frames - 1) // 8 + 1)
-                        self.assertLess(1700 * 2 * 512 * long * min(tile, -(-width // 32)) * min(tile, -(-height // 32)), card * 0.66)
-                        self.assertGreaterEqual(tile, 8)
-        self.assertEqual(recipes.ltx_tiles(1024, 576, 121, 12.8e9)["temporal_size"], 128)
-        self.assertEqual(recipes.ltx_tiles(1024, 576, 121, 25.7e9)["tile_size"], 1024)
-
     def test_comfyui_takes_every_workflow(self):
         for family in CATALOGUE["families"]:
             can = family["abilities"]

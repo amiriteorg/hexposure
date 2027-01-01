@@ -5,7 +5,6 @@ app and returns ComfyUI's list of nodes, together with what each slow node is do
 """
 
 import json
-import math
 import re
 
 SHAKY = "pc game, console game, video game, cartoon, childish, ugly"
@@ -49,7 +48,7 @@ class Node:
 class Job:
     """What the app asks for, with the files that the station has for it."""
 
-    def __init__(self, ask, model, parts, loras, pictures, family, whole=False, memory=12e9):
+    def __init__(self, ask, model, parts, loras, pictures, family, whole=False):
         wish = ask["wish"]
         self.id, self.video = ask["id"], ask["video"]
         self.width, self.height, self.frames, self.fps = ask["width"], ask["height"], ask["frames"], ask["fps"]
@@ -61,8 +60,6 @@ class Job:
         self.steps = wish.get("steps") or quality.get("steps") or self.recipe["steps"]
         self.cfg = wish["cfg"] if wish.get("cfg") is not None else self.recipe.get("cfg", 1.0)
         self.improve = bool(wish.get("improve")) and "improve" in family.get("abilities", [])
-        # The card's memory, in bytes.
-        self.memory = memory
         # `whole` is a file that holds the text model and the picture decoder too. A LoRA is its file, its weight and the name that its maker gave it.
         self.model, self.parts, self.loras, self.whole = model, parts, loras, whole
         self.start, self.end = pictures.get("start"), pictures.get("end")
@@ -155,27 +152,6 @@ def words(g, job, clip, kind, **more):
 
 # Video
 
-def ltx_tiles(width, height, frames, memory):
-    """
-    How to cut a video for LTX-2.5's picture decoder. It draws fine detail from chance, so where two pieces overlap, they
-    average to something softer. Between pieces in time the whole picture goes soft for a moment, which is easy to see, so
-    the video stays in one piece there if it can. A piece that doesn't fit into the card takes ten times as long.
-    """
-    sizes, best = ((frames - 1) // 8 + 1, math.ceil(height / 32), math.ceil(width / 32)), None
-    for time in sorted({sizes[0], 8, 6, 4}, reverse=True):
-        for tile in range(8, 65, 4):
-            piece, over = (time, tile, tile), (2 if time < sizes[0] else 0, tile // 4, tile // 4)
-            cost = 1
-            for size, one, twice in zip(sizes, piece, over):
-                lengths = [min(one, size - at) for at in range(0, max(1, size - twice), one - twice)]
-                cost *= sum(lengths) * (1 + 0.05 * len(lengths))
-            fits = 1700 * 2 * 512 * math.prod(map(min, piece, sizes)) < memory * 0.66
-            rank = (not fits, cost * (1.5 if time < sizes[0] else 1), tile)
-            if time <= sizes[0] and (best is None or rank < best[0]):
-                best = rank, {"tile_size": tile * 32, "overlap": over[1] * 32, "temporal_size": time * 8, "temporal_overlap": 16}
-    return best[1]
-
-
 def ltx25(g, job):
     """LTX-2.5: a small video first, then the same in twice the size. With an end picture it is drawn once, in full size."""
     unet = model(g, job, beside=True)
@@ -231,7 +207,9 @@ def ltx25(g, job):
             video = g.add("LTXVLatentUpsampler", "REFINING", samples=halves[0], upscale_model=larger[0], vae=vae[0])
             halves = g.add("LTXVSeparateAVLatent", av_latent=draw("REFINING", begin(video[0], 1.0), halves[1], LTX_SECOND, 42, both, sampler)[0])
         drawn, heard = halves[0], halves[1]
-    images = g.add("VAEDecodeTiled", "DECODING", samples=drawn, vae=vae[0], **ltx_tiles(job.width, job.height, job.frames, job.memory))
+    # LTX-2.5 has two decoders. Its makers' new one is a small diffusion model. The ordinary one is sharper, and five to ten times as fast
+    # on a card with 12 GB. It cuts the time itself, and only Full HD is a little faster in two pieces.
+    images = g.add("VAEDecodeTiled", "DECODING", samples=drawn, vae=vae[0], tile_size=1280, overlap=128, temporal_size=4096, temporal_overlap=16)
     if 1088 in (job.width, job.height):
         # It draws in steps of 32. Full HD has 1080 lines, and the first two of the 1088 are often wrong.
         wide = job.height == 1088

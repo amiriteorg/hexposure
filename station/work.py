@@ -18,8 +18,8 @@ DAY = 86400
 
 
 class Work:
-    def __init__(self, home, catalogue, shelf, comfy, changed=lambda: None, memory=12e9):
-        self.home, self.shelf, self.comfy, self.changed, self.memory = home, shelf, comfy, changed, memory
+    def __init__(self, home, catalogue, shelf, comfy, changed=lambda: None):
+        self.home, self.shelf, self.comfy, self.changed = home, shelf, comfy, changed
         self.families = {f["id"]: f for f in catalogue["families"]}
         self.made, self.pictures, self.list = home / "made", home / "input", home / "queue.json"
         self.made.mkdir(parents=True, exist_ok=True)
@@ -89,7 +89,7 @@ class Work:
             if picture["role"] in ("start", "end"):
                 pictures[picture["role"]] = picture["sha"] + ".png"
         try:
-            return recipes.build(family["id"], recipes.Job(ask, name(main), parts, loras, pictures, family, whole=main["role"] == "model", memory=self.memory))
+            return recipes.build(family["id"], recipes.Job(ask, name(main), parts, loras, pictures, family, whole=main["role"] == "model"))
         except recipes.CantMake as e:
             raise Trouble(str(e)) from None
 
