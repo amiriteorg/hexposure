@@ -1274,6 +1274,21 @@ index 62f1ff7..6043c9e 100644
  template <typename Fn>
  inline sd::Tensor<float> process_vae_temporal_tiles_blended(const sd::Tensor<float>& input,
                                                              const VAETemporalTilePlan& plan,
+diff --git a/src/model/vae/wan_vae.hpp b/src/model/vae/wan_vae.hpp
+index b276292..f01d55a 100644
+--- a/src/model/vae/wan_vae.hpp
++++ b/src/model/vae/wan_vae.hpp
+@@ -1528,7 +1528,9 @@ namespace WAN {
+ 
+             ggml_build_forward_expand(gf, out);
+             if (ggml_graph_node(gf, -1) != out) {
+-                ggml_build_forward_expand(gf, ggml_view_tensor(compute_ctx, out));
++                // Must be a real step: ggml_view_tensor() makes a leaf, and then the last cache update would count as the result.
++                ggml_build_forward_expand(gf, ggml_view_4d(compute_ctx, out, out->ne[0], out->ne[1], out->ne[2], out->ne[3],
++                                                           out->nb[1], out->nb[2], out->nb[3], 0));
+             }
+             return gf;
+         }
 diff --git a/src/model_loader.cpp b/src/model_loader.cpp
 index d2fa328..71574fe 100644
 --- a/src/model_loader.cpp
