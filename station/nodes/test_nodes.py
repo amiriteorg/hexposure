@@ -60,7 +60,8 @@ class Nodes(unittest.TestCase):
     def shows(self, model, changes):
         """Draws with the model, and compares with a model that has the changes in its numbers."""
         import torch
-        x = torch.randn(3, 6)
+        self.enterContext(torch.inference_mode())  # as ComfyUI does it
+        x = torch.randn(2, 1500, 6)  # more than goes through in one piece
         bias = [layer.bias for layer in self.net.diffusion_model]
         want = x
         for i, weight in enumerate(self.before):
