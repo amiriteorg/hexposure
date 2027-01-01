@@ -302,6 +302,11 @@ class Loads(Base):
         d = self.download("slow.safetensors")
         await self.fetch(d)
         await self.until(lambda s: s["downloads"] and s["downloads"][0]["progress"] == "FETCHING")
+        async with asyncio.timeout(5):
+            while sum(w == "storage" for w, _ in self.asked) < 2:
+                await asyncio.sleep(0.01)
+        # The disk is filled by what arrives, not by a whole file of zeros before the first byte.
+        self.assertEqual(self.station.downloads.paths(d)[0].stat().st_size, 0)
         await self.client.post("/v1/downloads/pause", json={"file": None})
         self.assertEqual((await self.until(lambda s: s["downloads"]))[-1]["downloads"][0]["progress"], "PAUSED")
         self.gate.set()

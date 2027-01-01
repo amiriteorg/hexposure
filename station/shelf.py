@@ -256,11 +256,11 @@ class Downloads:
         d["size"] = size
         known = kept(marks, {})
         done = set(known.get("done", [])) if known.get("size") == size and part.exists() else set()
-        if self.shelf.free() - (0 if done else size) < SPARE:
-            raise Trouble(f"The computer's disk is too full. This needs {(size + SPARE) / 1e9:.0f} GB of free space.")
         if not done:
-            with open(part, "wb") as file:
-                file.truncate(size)
+            part.write_bytes(b"")
+        # The file grows with what arrives. Giving it its full size first made Windows write all of it in zeros, and nothing else moved for a minute and a half.
+        if self.shelf.free() - max(0, size - part.stat().st_size) < SPARE:
+            raise Trouble(f"The computer's disk is too full. This needs {(size + SPARE) / 1e9:.0f} GB of free space.")
         todo = [i for i in range((size + PIECE - 1) // PIECE) if i not in done]
         got, mark = sum(min(PIECE, size - i * PIECE) for i in done), [time.monotonic(), None]
         mark[1] = d["bytes"] = got
@@ -277,6 +277,10 @@ class Downloads:
                 mark[:] = [now, got]
                 self.changed()
 
+        def put(file, at, block):
+            file.seek(at)
+            file.write(block)
+
         async def piece(i, file):
             first, last = i * PIECE, min(size, (i + 1) * PIECE) - 1
             at = first
@@ -288,8 +292,7 @@ class Downloads:
                             raise aiohttp.ClientPayloadError(str(reply.status))
                         async for block in reply.content.iter_chunked(1024 * 1024):
                             block = block[: last + 1 - at]
-                            file.seek(at)
-                            file.write(block)
+                            await asyncio.to_thread(put, file, at, block)
                             at += len(block)
                             count(len(block))
                     if at > last:
@@ -309,7 +312,7 @@ class Downloads:
                 while todo:
                     i = todo.pop(0)
                     await piece(i, file)
-                    file.flush()
+                    await asyncio.to_thread(file.flush)
                     done.add(i)
                     keep(marks, {"size": size, "done": sorted(done)})
 
