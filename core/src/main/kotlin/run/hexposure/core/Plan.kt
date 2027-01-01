@@ -118,12 +118,13 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         fun cost(p: Double, f: Int, s: Int): Double {
             val size = p * f / (speed.pixels.toDouble() * speed.frames)
             // Attention compares every part of the picture with every other, so time grows a bit faster than the size.
-            // On a graphics card it doesn't: LTX-2.5 took 1:45 to 8:37 for sizes of 0.6 to 3.5, and a tenth was the same for all.
-            return speed.seconds / speed.steps * s * if (card) 0.1 + 0.9 * size else size * (0.75 + 0.25 * size)
+            // On a graphics card it doesn't: LTX-2.5 took 1:33 to 6:09 for sizes of 0.6 to 3.5, and a quarter was the same for all.
+            return speed.seconds / speed.steps * s * if (card) 0.25 + 0.75 * size else size * (0.75 + 0.25 * size)
         }
         var total = if (second == null) cost(pixels.toDouble(), frames, steps) else
             cost(pixels.toDouble() / (second.scale * second.scale), frames, steps) + cost(pixels.toDouble(), frames, second.steps)
-        if (wish.loras.isNotEmpty()) total *= 1.3
+        // A computer lets LoRAs calculate beside the 4-bit model. One cost nothing that we could measure, and a second one a tenth.
+        if (wish.loras.isNotEmpty()) total *= if (card) 1.05 else 1.3
         val start = bytes / 2.0e9
         return if (learned != null) (total + start) * learned to "this phone" else total + start to speed.from
     }

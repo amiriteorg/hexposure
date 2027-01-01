@@ -311,7 +311,7 @@ class PlanTest {
     @Test fun guessesTheTimeOfAGraphicsCard() {
         val family = station.family("ltx25")!!
         val here = family.parts.filter { it.extra == null }.map { Library.item(family, it).copy(sha256 = it.file.sha256) } + Library.item(family, family.variants.last())
-        for ((quality, length, real) in listOf(Triple("quick", 5, 105), Triple("good", 5, 150), Triple("good", 10, 316), Triple("best", 5, 226), Triple("most", 5, 517))) {
+        for ((quality, length, real) in listOf(Triple("quick", 5, 93), Triple("good", 5, 120), Triple("good", 10, 204), Triple("best", 5, 166), Triple("most", 5, 369))) {
             val guess = Outline(station, Listed(here)).order(Wish("ltx25", here.last().file, "A fox", quality = quality, seconds = length, shape = Shape.WIDE)).seconds
             assertEquals("$quality, $length s", real.toDouble(), guess, real * 0.15)
         }

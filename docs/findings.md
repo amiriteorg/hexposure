@@ -114,17 +114,37 @@ memory, through the station and ComfyUI 0.50.0. The model is the 4-bit file (12.
 
 | | Size | Length | Time |
 | --- | --- | --- | --- |
-| Quick | 768 × 448 | 5 s | 1:45 |
-| Good | 1024 × 576 | 5 s | 2:30, and 3:10 when nothing is loaded yet |
-| Good | 1024 × 576 | 10 s | 5:16 |
-| Best | 1280 × 704 | 5 s | 3:46 |
-| Good, from a picture | 640 × 896 | 5 s | 3:13 when nothing is loaded yet |
+| Quick | 768 × 448 | 5 s | 1:33 |
+| Good | 1024 × 576 | 5 s | 2:00, and 2:27 when nothing is loaded yet |
+| Good | 1024 × 576 | 10 s | 3:24 |
+| Best | 1280 × 704 | 5 s | 2:46 |
+| Full HD | 1920 × 1080 | 5 s | 6:09 |
+| Good, from a picture | 1024 × 576 | 5 s | 2:00 |
 
-- **The decoder needs pieces of the right size.** It asks for `1700 × latent frames × height × width × 1024` bytes. When that is more than the card has,
-  Windows moves the rest to ordinary memory, and the same clip takes 340 s to decode instead of 40. So `ltx_tiles` in `station/recipes.py`
-  chooses the pieces from the size of the card.
-- **Pieces in time are visible.** The decoder is a small diffusion model itself, with its own random noise for each piece. Where two pieces
-  overlap, the average of both is softer. With pieces of 32 frames the picture pulses. We keep the whole length and cut the width and height.
+The runs for Quick, Good and Best had a description that was read already, so 7 seconds for reading a new one are added here.
+
+- **The older decoder is the better one here.** LTX-2.5 comes with two: `video-vae`, a small diffusion model, and `video-vae-conv`, an ordinary one.
+  From the same latents the ordinary one made sharper hair, twigs and wool (20 to 30% more fine detail, measured with a Laplace filter), and it is
+  much faster. A clip with its own noise in each piece also goes soft where two pieces overlap, and the ordinary one has no noise.
+
+  | 5 s of | Diffusion decoder | Ordinary decoder |
+  | --- | --- | --- |
+  | 1024 × 576 | 57 s | 6 s |
+  | 1280 × 704 | 77 s | 9 s |
+  | 1920 × 1080 | 207 s | 34 s in pieces of 1088 dots, 41 s in one piece |
+
+- **LoRAs belong beside a 4-bit model, not in it.** ComfyUI usually adds a LoRA to the model's numbers. A 4-bit model has to be unpacked and packed
+  again for that, each time a part of it goes to the card, and with 12 GB that is in every step. ComfyUI also has a node that lets the LoRA calculate
+  beside the model, `LoraLoaderBypass`, but of several LoRAs it keeps only the last. Ours in `station/nodes` keeps all. Seconds for each step at 1024 × 576:
+
+  | | First pass | Second pass |
+  | --- | --- | --- |
+  | No LoRA | 5.7 to 6.1 | 15.2 to 16.1 |
+  | One LoRA in the model | 9.5 | 25 |
+  | One LoRA beside it | 5.9 | 15.6 |
+  | Two LoRAs beside it | 6.5 | 17.8 |
+
+- **Full HD needs a cut.** The model draws in steps of 32, so 1088 lines, and the first two are often wrong: a thin line along the top. We cut it to 1080.
 - **Quick means smaller, not fewer passes.** One pass at the full size took as long as two passes at half and full size.
 - **The swap file grows by 10 GB** while the model works. With less free space on the disk than that, the job fails.
 - PyTorch for CUDA 12.6 has no code for the RTX 50 cards. Drivers from 570 to 579 need the version for CUDA 12.8, and drivers from 580 on the one for

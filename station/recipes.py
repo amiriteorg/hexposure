@@ -208,8 +208,9 @@ def ltx25(g, job):
             halves = g.add("LTXVSeparateAVLatent", av_latent=draw("REFINING", begin(video[0], 1.0), halves[1], LTX_SECOND, 42, both, sampler)[0])
         drawn, heard = halves[0], halves[1]
     # LTX-2.5 has two decoders. Its makers' new one is a small diffusion model. The ordinary one is sharper, and five to ten times as fast
-    # on a card with 12 GB. It cuts the time itself, and only Full HD is a little faster in two pieces.
-    images = g.add("VAEDecodeTiled", "DECODING", samples=drawn, vae=vae[0], tile_size=1280, overlap=128, temporal_size=4096, temporal_overlap=16)
+    # on a card with 12 GB. It cuts the time itself. Full HD took 41 s in one piece, 45 s in pieces of 1280 dots and 34 s in pieces of 1088.
+    tile = 1280 if max(job.width, job.height) <= 1280 else 1088
+    images = g.add("VAEDecodeTiled", "DECODING", samples=drawn, vae=vae[0], tile_size=tile, overlap=128, temporal_size=4096, temporal_overlap=16)
     if 1088 in (job.width, job.height):
         # It draws in steps of 32. Full HD has 1080 lines, and the first two of the 1088 are often wrong.
         wide = job.height == 1088

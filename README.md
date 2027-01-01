@@ -19,7 +19,7 @@ which version 0.1.1 repairs. Two such videos in a row made the phone very hot, b
 Since version 0.1.2 it slows down, waits or stops before that,
 and since 0.1.5 the same video is about a third of the work. Neither has been tried on a phone yet. LTX-2.5 and Kandinsky 6 Lite haven't
 run on one either. The work on a computer is newer, and further: on a laptop with an RTX 5070 Ti (12 GB), LTX-2.5 makes five
-seconds with sound in 1:45 to 3:45, depending on the size.
+seconds with sound in 1:30 to 2:45, and in Full HD in six minutes.
 There is a [test build](https://github.com/amiriteorg/hexposure/releases) for people who don't mind problems.
 
 It is made for the Snapdragon 8 Elite Gen 5 with 16 GB memory (OnePlus 15). Phones with the 8 Elite, 8 Gen 3 and 8 Gen 2
