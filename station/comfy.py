@@ -33,7 +33,7 @@ class Comfy:
         self.log, self.mark = home / "comfy.log", home / "comfy.json"
         self.command = [
             str(python), str(main), "--listen", "127.0.0.1", "--port", str(port), "--base-directory", str(home), "--disable-all-custom-nodes",
-            "--whitelist-custom-nodes", NODES, "--offline", "--disable-metadata", "--disable-auto-launch", "--preview-method", "latent2rgb", "--preview-size", "512", *more,
+            "--whitelist-custom-nodes", NODES, "--offline", "--disable-metadata", "--disable-auto-launch", "--vram-headroom", "1", "--preview-method", "latent2rgb", "--preview-size", "512", *more,
         ]
         for folder in ("input", "output", "temp"):
             (home / folder).mkdir(parents=True, exist_ok=True)
