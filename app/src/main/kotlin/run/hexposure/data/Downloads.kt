@@ -125,16 +125,7 @@ class Downloads(
 
     /** Something from a hub. */
     fun add(find: Find, file: FindFile) {
-        val several = find.files.size > 1 && file.version != null
-        put(
-            Download(
-                file.url, file.size, file.sha256, find.site, Installed(
-                    Library.place(find, file), find.title + if (several) " · ${file.version}" else "", find.kind,
-                    if (find.kind == Kind.LORA) "lora" else "model", file.family ?: find.family, file.size, file.sha256,
-                    base = file.base ?: find.base, page = find.page, picture = find.picture, triggers = file.triggers.ifEmpty { find.triggers }, adult = find.adult,
-                ),
-            ),
-        )
+        put(Download(file.url, file.size, file.sha256, find.site, Library.item(find, file)))
         start()
     }
 

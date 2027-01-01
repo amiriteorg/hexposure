@@ -101,6 +101,7 @@ class HubsTest {
             println("${family.id}: Civitai ${a.size} (${a.firstOrNull()?.title}), Hugging Face ${b.size} (${b.firstOrNull()?.title})")
             assertTrue(a.all { find -> find.files.any { it.family == family.id } })
             assertFalse(a.any { it.adult })
+            assertFalse(b.any { "controlnet" in it.id.lowercase() || "ic-lora" in it.id.lowercase() })
         }
         val page = Civitai(http, catalogue, Site.CIVITAI).search(Search("anime", Kind.MODEL, catalogue.family("sdxl")))
         println("search: " + page.finds.take(3).map { it.title + " " + it.files.first().format })

@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import run.hexposure.core.Catalogue
 import run.hexposure.core.Civitai
 import run.hexposure.core.Hub
@@ -20,9 +21,13 @@ import run.hexposure.core.WebHttp
 import run.hexposure.data.Chip
 import run.hexposure.data.Downloads
 import run.hexposure.data.Gallery
+import run.hexposure.data.Notes
 import run.hexposure.data.Pictures
 import run.hexposure.data.Settings
 import run.hexposure.engine.EngineLink
+import run.hexposure.place.Computer
+import run.hexposure.place.Known
+import run.hexposure.place.PhonePlace
 import java.io.File
 
 /** Holds the few things that live as long as the app. The engine process makes its own App, but uses nothing of it. */
@@ -42,7 +47,35 @@ class App : Application() {
     val models: StateFlow<List<Installed>> get() = _models
     fun refresh() { _models.value = library.all() }
 
-    fun hub(site: Site): Hub = if (site == Site.HUGGING_FACE) HuggingFace(http, catalogue) else Civitai(http, catalogue, site)
+    fun hub(site: Site, catalogue: Catalogue): Hub = if (site == Site.HUGGING_FACE) HuggingFace(http, catalogue) else Civitai(http, catalogue, site)
+
+    val here by lazy { PhonePlace(this) }
+    private val _computers by lazy { MutableStateFlow(settings.computers.map(::computer)) }
+    val computers: StateFlow<List<Computer>> get() = _computers
+
+    private fun computer(known: Known): Computer {
+        val folder = File(filesDir, "computers/" + known.address.filter { it.isLetterOrDigit() || it == '-' || it == '.' })
+        return Computer(known, scope, folder, gallery.folder, settings.device, settings::keys, { settings.times }, learned = { now -> settings.computers = settings.computers.map { if (it.address == now.address) now else it } }).also { one ->
+            scope.launch {
+                one.ended.collect { end ->
+                    gallery.refresh()
+                    if (!one.watched) Notes.finished(this@App, end.made != null, end.made?.video == true, if (end.made != null) end.title else end.error, end.made?.let { gallery.small(it).path })
+                }
+            }
+        }
+    }
+
+    fun add(known: Known): Computer {
+        settings.computers = settings.computers.filter { it.address != known.address } + known
+        _computers.value.firstOrNull { it.key == known.address }?.hangUp()
+        return computer(known).also { new -> _computers.value = _computers.value.filter { it.key != new.key } + new }
+    }
+
+    fun forget(computer: Computer) {
+        computer.hangUp()
+        settings.computers = settings.computers.filter { it.address != computer.key }
+        _computers.value -= computer
+    }
 
     fun phone(): Phone {
         val memory = ActivityManager.MemoryInfo().also { getSystemService(ActivityManager::class.java).getMemoryInfo(it) }

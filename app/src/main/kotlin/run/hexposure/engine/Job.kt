@@ -35,7 +35,12 @@ data class JobPicture(val role: Int, val path: String)
 data class Upscale(val model: String, val picture: String, val backend: String? = null)
 
 @Serializable
-enum class Stage { WAITING, LOADING, READING, DRAWING, REFINING, DECODING, SAVING, DONE, STOPPED, FAILED }
+enum class Stage {
+    WAITING, LOADING, READING, DRAWING, REFINING, DECODING, SAVING,
+    /** From a computer to this phone. */
+    FETCHING,
+    DONE, STOPPED, FAILED,
+}
 
 @Serializable
 data class JobState(
@@ -87,4 +92,9 @@ data class Made(
     val family: String,
     val wish: Wish? = null,
     val seed: Long = -1,
+    val bytes: Long = 0,
+    /** The computer that made it, when it wasn't this phone. */
+    val place: String? = null,
+    /** What a language model made of the wish, where one helped. */
+    val words: String? = null,
 )

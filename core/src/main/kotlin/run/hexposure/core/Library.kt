@@ -24,25 +24,35 @@ data class Installed(
     val note: String? = null,
 )
 
-@Serializable
-private data class Shelf(val format: Int = 1, val items: List<Installed> = emptyList())
-
-/** The model folder and its list. Only files that are really there count, whatever the list says. */
-class Library(val folder: File) {
-    private val list = File(folder, "library.json")
-    private var items: List<Installed> = load()
-
-    @Synchronized
-    fun all(): List<Installed> = items
-
-    fun path(item: Installed): File = File(folder, item.file)
+/** The models that are in one place: on this phone, or on a computer of the user's. */
+interface Stock {
+    fun all(): List<Installed>
 
     fun of(file: RemoteFile): Installed? =
-        all().firstOrNull { file.sha256 != null && it.sha256 == file.sha256 } ?: all().firstOrNull { it.file == place(file) && it.size == file.size }
+        all().firstOrNull { file.sha256 != null && it.sha256 == file.sha256 } ?: all().firstOrNull { it.file == Library.place(file) && it.size == file.size }
 
     /** All files that a catalogue model needs: the main one, then its parts. */
     fun missing(family: Family, variant: Variant?): List<RemoteFile> =
         (listOfNotNull(variant?.file) + family.parts.filter { it.extra == null }.map { it.file }).filter { of(it) == null }
+}
+
+/** A list that somebody else keeps. */
+class Listed(private val items: List<Installed>) : Stock {
+    override fun all() = items
+}
+
+@Serializable
+private data class Shelf(val format: Int = 1, val items: List<Installed> = emptyList())
+
+/** The model folder and its list. Only files that are really there count, whatever the list says. */
+class Library(val folder: File) : Stock {
+    private val list = File(folder, "library.json")
+    private var items: List<Installed> = load()
+
+    @Synchronized
+    override fun all(): List<Installed> = items
+
+    fun path(item: Installed): File = File(folder, item.file)
 
     @Synchronized
     fun add(item: Installed) {
@@ -113,6 +123,13 @@ class Library(val folder: File) {
         fun item(family: Family, part: Part) = Installed(
             place(part.file), part.title + " · " + family.title, Kind.PART, part.role,
             size = part.file.size, page = "https://huggingface.co/${part.file.repo}",
+        )
+
+        /** Something from a hub. */
+        fun item(find: Find, file: FindFile) = Installed(
+            place(find, file), find.title + if (find.files.size > 1 && file.version != null) " · ${file.version}" else "", find.kind,
+            if (find.kind == Kind.LORA) "lora" else "model", file.family ?: find.family, file.size, file.sha256,
+            base = file.base ?: find.base, page = find.page, picture = find.picture, triggers = file.triggers.ifEmpty { find.triggers }, adult = find.adult,
         )
 
         /** What the catalogue says about a file at this place. Null when it isn't from the catalogue, or isn't complete. */

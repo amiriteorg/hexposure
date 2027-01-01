@@ -37,11 +37,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import run.hexposure.App
 import run.hexposure.core.Civitai
 import run.hexposure.core.Detect
 import run.hexposure.core.Downloader
@@ -66,12 +66,12 @@ fun FindScreen(studio: Studio) {
     var open by remember { mutableStateOf<Find?>(null) }
     var pick by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
-    val family = app.catalogue.family(hunt.familyId)
-    LaunchedEffect(Unit) { hunt.begin(studio.family(studio.model(app.models.value))?.id ?: "ltx25") }
+    val family = studio.place.catalogue.family(hunt.familyId)
+    LaunchedEffect(studio.place) { hunt.begin(studio.family(studio.model(studio.place.models.value))?.id ?: "ltx25") }
     LaunchedEffect(studio.link) {
         val link = studio.link ?: return@LaunchedEffect
         studio.link = null
-        try { open = withContext(Dispatchers.IO) { follow(app, link) } } catch (e: Exception) { studio.message = e.message ?: "This link could not be opened." }
+        try { open = withContext(Dispatchers.IO) { follow(studio, link) } } catch (e: Exception) { studio.message = e.message ?: "This link could not be opened." }
     }
 
     LazyVerticalGrid(GridCells.Adaptive(155.dp), Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -111,7 +111,7 @@ fun FindScreen(studio: Studio) {
         }
     }
     if (pick) Sheet("For which model", { pick = false }) {
-        for (f in app.catalogue.families) Choice(f.title, f.id == hunt.familyId, if (f.video) "Video" else "Pictures") { hunt.look(familyId = f.id); pick = false }
+        for (f in studio.place.catalogue.families) Choice(f.title, f.id == hunt.familyId, if (f.video) "Video" else "Pictures") { hunt.look(familyId = f.id); pick = false }
         Choice("All models", family == null) { hunt.look(familyId = ""); pick = false }
     }
     open?.let { FoundSheet(studio, it) { open = null } }
@@ -123,9 +123,9 @@ private fun short(number: Long): String = when {
     else -> "$number"
 }
 
-private fun follow(app: App, text: String): Find = when (val link = Link.read(text)) {
-    is Link.HubRepo -> HuggingFace(app.http, app.catalogue).byName(link.repo).let { find -> link.path?.let { path -> find.copy(files = find.files.filter { it.url.endsWith(path) }.ifEmpty { find.files }) } ?: find }
-    is Link.CivitaiModel -> Civitai(app.http, app.catalogue, link.site).byId(link.id).also { if (it.adult && !app.settings.adult) throw Exception("This is for adults. You can allow that in Settings.") }
+private fun follow(studio: Studio, text: String): Find = when (val link = Link.read(text)) {
+    is Link.HubRepo -> HuggingFace(studio.app.http, studio.place.catalogue).byName(link.repo).let { find -> link.path?.let { path -> find.copy(files = find.files.filter { it.url.endsWith(path) }.ifEmpty { find.files }) } ?: find }
+    is Link.CivitaiModel -> Civitai(studio.app.http, studio.place.catalogue, link.site).byId(link.id).also { if (it.adult && !studio.app.settings.adult) throw Exception("This is for adults. You can allow that in Settings.") }
     null -> throw Exception("Hexposure opens links from Hugging Face and Civitai.")
 }
 
@@ -137,7 +137,7 @@ private fun FoundSheet(studio: Studio, first: Find, close: () -> Unit) {
     val hunt = studio.hunt
     var find by remember(first.id) { mutableStateOf(first) }
     var error by remember(first.id) { mutableStateOf<String?>(null) }
-    LaunchedEffect(first.id) { try { find = withContext(Dispatchers.IO) { app.hub(first.site).open(first) } } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message } }
+    LaunchedEffect(first.id) { try { find = withContext(Dispatchers.IO) { app.hub(first.site, studio.place.catalogue).open(first) } } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message } }
     Sheet(find.title, close) {
         Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp)) {
             if (find.picture != null) Photo(find.picture, Modifier.fillMaxWidth().aspectRatio(1.3f).clip(Round), 900)
@@ -154,13 +154,14 @@ private fun FoundSheet(studio: Studio, first: Find, close: () -> Unit) {
 
 @Composable
 private fun Line(studio: Studio, find: Find, file: FindFile, finding: Finding?, checking: Boolean, get: () -> Unit) {
-    val here = studio.app.library.all().any { it.sha256 != null && it.sha256 == file.sha256 }
+    val all by studio.place.models.collectAsStateWithLifecycle()
+    val here = all.any { it.sha256 != null && it.sha256 == file.sha256 }
     val line = listOfNotNull(Downloader.bytes(maxOf(1000, file.size)), file.version, file.base?.takeIf { it != find.base }, file.format).joinToString(" · ")
     Choice(
         file.name, here,
         when {
-            checking -> "Checking if this phone can use it"
-            finding?.fit == Fit.NO -> finding.problem ?: "This phone can't use it."
+            checking -> "Checking what it is"
+            finding?.fit == Fit.NO -> finding.problem ?: "${studio.place.name} can't use it."
             else -> line
         },
         enabled = !here && !checking, trailing = {

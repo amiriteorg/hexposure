@@ -45,6 +45,8 @@ data class Wish(
     val strength: Double = 0.6,
     val loras: List<LoraUse> = emptyList(),
     val pictures: List<Given> = emptyList(),
+    /** Lets a small language model write a short description out first, where the place has one. */
+    val improve: Boolean = true,
 )
 
 /** The engine's settings for one job, ready to send. */
@@ -65,7 +67,8 @@ data class Plan(
 
 class CantPlan(message: String) : Exception(message)
 
-class Planner(private val catalogue: Catalogue, private val library: Library) {
+/** What is the same wherever the work is done: the size of a picture, the length of a video, and about how long it takes. */
+open class Outline(protected val catalogue: Catalogue, private val stock: Stock) {
     data class Size(val width: Int, val height: Int)
 
     fun size(family: Family, quality: Quality, shape: Shape): Size {
@@ -83,15 +86,54 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
     fun quality(family: Family, id: String): Quality =
         family.qualities.firstOrNull { it.id == id } ?: family.qualities.firstOrNull { it.id == "good" } ?: family.qualities.first()
 
+    /** A job for a computer. It knows itself how to do it, so this only says what, and finds out first what is missing. */
+    fun order(wish: Wish, learned: Double? = null): Plan {
+        val (family, main) = check(wish)
+        val quality = quality(family, wish.quality)
+        family.parts.firstOrNull { it.extra == null && stock.of(it.file) == null }?.let { throw CantPlan("${it.title} is missing. Open Models and finish the download.") }
+        val (width, height) = size(family, quality, wish.shape)
+        val frames = frames(family, wish.seconds)
+        val fast = faster(family, main)
+        val steps = wish.steps ?: fast?.steps ?: quality.steps ?: family.recipe.steps
+        val (seconds, from) = estimate(family, width.toLong() * height, frames, steps, null, learned, 0, wish)
+        return Plan(emptyList(), emptyList(), width, height, frames, family.recipe.fps, steps, 0, seconds, from)
+    }
+
+    protected fun check(wish: Wish): Pair<Family, Installed> {
+        val family = catalogue.family(wish.family) ?: throw CantPlan("This model's family is unknown.")
+        val main = stock.all().firstOrNull { it.file == wish.model } ?: throw CantPlan("The model is no longer there.")
+        if (main.fit == Fit.NO) throw CantPlan(main.note ?: "The phone can't read this model.")
+        family.recipe.needs?.let { need ->
+            if (wish.pictures.none { it.role == need }) throw CantPlan(if (need == "reference") "${family.title} needs a picture to change." else "${family.title} needs a start picture.")
+        }
+        return family to main
+    }
+
+    fun faster(family: Family, main: Installed): Faster? = family.faster.firstOrNull { f -> f.match.any { m -> main.base.equals(m, true) || main.file.contains(m, true) } }
+
+    protected fun estimate(
+        family: Family, pixels: Long, frames: Int, steps: Int, second: SecondPass?, learned: Double?, bytes: Long, wish: Wish,
+    ): Pair<Double, String> {
+        val speed = family.speed ?: return 0.0 to "guess"
+        fun cost(p: Double, f: Int, s: Int): Double {
+            val size = p * f / (speed.pixels.toDouble() * speed.frames)
+            // Attention compares every part of the picture with every other, so time grows a bit faster than the size.
+            return speed.seconds / speed.steps * s * size * (0.75 + 0.25 * size)
+        }
+        var total = if (second == null) cost(pixels.toDouble(), frames, steps) else
+            cost(pixels.toDouble() / (second.scale * second.scale), frames, steps) + cost(pixels.toDouble(), frames, second.steps)
+        if (wish.loras.isNotEmpty()) total *= 1.3
+        val start = bytes / 2.0e9
+        return if (learned != null) (total + start) * learned to "this phone" else total + start to speed.from
+    }
+}
+
+/** Jobs for the engine on this phone. */
+class Planner(catalogue: Catalogue, private val library: Library) : Outline(catalogue, library) {
     /** `learned` is how much longer or shorter than expected this phone took before with this family. */
     fun plan(wish: Wish, phone: Phone, learned: Double? = null): Plan {
-        val family = catalogue.family(wish.family) ?: throw CantPlan("This model's family is unknown.")
-        val main = library.all().firstOrNull { it.file == wish.model } ?: throw CantPlan("The model is no longer on the phone.")
-        if (main.fit == Fit.NO) throw CantPlan(main.note ?: "The phone can't read this model.")
+        val (family, main) = check(wish)
         val recipe = family.recipe
-        family.recipe.needs?.let { need ->
-            if (wish.pictures.none { it.role == need }) throw CantPlan("${family.title} needs a start picture.")
-        }
 
         val files = ArrayList<Pair<String, Installed>>()
         files += (if (main.role == "model") "model" else "diffusion") to main
@@ -131,7 +173,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         open += "vae_conv_direct=1"
         if (main.fit == Fit.CONVERTED || main.role == "model") recipe.weightType?.let { open += "weight_type=$it" }
 
-        val fast = family.faster.firstOrNull { f -> f.match.any { m -> main.base.equals(m, true) || main.file.contains(m, true) } }
+        val fast = faster(family, main)
         val steps = boost?.steps ?: wish.steps ?: fast?.steps ?: quality.steps ?: recipe.steps
         val cfg = wish.cfg ?: fast?.cfg ?: recipe.cfg
         val own = wish.steps != null && wish.steps != recipe.steps
@@ -189,15 +231,12 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
     private fun spaced(steps: Int, shift: Double): String =
         (0..steps).joinToString(",") { i -> (1 - i.toDouble() / steps).let { t -> String.format(Locale.ROOT, "%.5f", shift * t / (1 + (shift - 1) * t)) } }
 
-    /** Models in two parts have a LoRA for each, and their file names say which one they are. */
-    private fun stages(file: String, twoParts: Boolean): List<Int> {
-        val name = file.substringAfterLast('/').lowercase()
-        return when {
-            !twoParts -> listOf(0)
-            "high" in name -> listOf(1)
-            "low" in name -> listOf(0)
-            else -> listOf(1, 0)
-        }
+    /** Models in two parts have a LoRA for each. */
+    private fun stages(file: String, twoParts: Boolean): List<Int> = when {
+        !twoParts -> listOf(0)
+        Half.of(file) == Half.HIGH -> listOf(1)
+        Half.of(file) == Half.LOW -> listOf(0)
+        else -> listOf(1, 0)
     }
 
     /** Some models want marks around speech and sound. People write quotation marks, and a line that begins with "Sound:". */
@@ -237,22 +276,6 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
     /** Memory for the engine: what is free now, minus a reserve that keeps Android from closing the app. */
     fun budget(phone: Phone): Long =
         (phone.free - 2_500_000_000L).coerceIn(3_000_000_000L, max(3_000_000_000L, phone.ram - 7_000_000_000L))
-
-    private fun estimate(
-        family: Family, pixels: Long, frames: Int, steps: Int, second: SecondPass?, learned: Double?, bytes: Long, wish: Wish,
-    ): Pair<Double, String> {
-        val speed = family.speed ?: return 0.0 to "guess"
-        fun cost(p: Double, f: Int, s: Int): Double {
-            val size = p * f / (speed.pixels.toDouble() * speed.frames)
-            // Attention compares every part of the picture with every other, so time grows a bit faster than the size.
-            return speed.seconds / speed.steps * s * size * (0.75 + 0.25 * size)
-        }
-        var total = if (second == null) cost(pixels.toDouble(), frames, steps) else
-            cost(pixels.toDouble() / (second.scale * second.scale), frames, steps) + cost(pixels.toDouble(), frames, second.steps)
-        if (wish.loras.isNotEmpty()) total *= 1.3
-        val start = bytes / 2.0e9
-        return if (learned != null) (total + start) * learned to "this phone" else total + start to speed.from
-    }
 
     companion object {
         val textRoles = setOf("llm", "llm_vision", "t5xxl", "clip_l", "clip_g")

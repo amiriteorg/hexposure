@@ -82,7 +82,7 @@ private fun Detail(studio: Studio, made: Made, close: () -> Unit) {
             IconButton(Icons.back, "Back", onClick = close)
             Column(Modifier.weight(1f)) {
                 Text(made.model.ifEmpty { "Hexposure" }, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                Soft("${made.width} × ${made.height} · made in ${about(made.seconds)}", lines = 1)
+                Soft("${made.width} × ${made.height} · made in ${about(made.seconds)}" + made.place?.let { " on $it" }.orEmpty(), lines = 1)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), Alignment.Center) { Result(studio, made, if (made.video) Modifier.aspectRatio(made.width.toFloat() / made.height) else Modifier.fillMaxSize(), zoom = true) }

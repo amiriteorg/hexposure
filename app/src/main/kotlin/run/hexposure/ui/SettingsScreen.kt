@@ -12,13 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -72,8 +68,10 @@ fun SettingsScreen(studio: Studio) {
         } else Soft("Work goes on in the background.", Modifier.padding(vertical = 14.dp))
         Line()
 
+        Computers(studio)
+
         Text("Your keys", Modifier.padding(top = 24.dp), style = MaterialTheme.typography.headlineSmall)
-        Soft("They are locked on this phone and are only sent to their own site.")
+        Soft("They are locked on this phone and are only sent to their own site, and to your own computer while it downloads something for you.")
         Key(studio, "hf", "Hugging Face token", "Needed for models whose makers want you to agree first.", "https://huggingface.co/settings/tokens")
         Key(studio, "civitai", "Civitai key", "Civitai wants it for most downloads. It also works on Civitai Red.", "https://civitai.com/user/account")
 
@@ -105,17 +103,6 @@ fun SettingsScreen(studio: Studio) {
             QuietButton("No", Modifier.fillMaxWidth()) { age = false }
         }
     }
-}
-
-@Composable
-private fun Toggle(title: String, line: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
-    Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).heightIn(min = 64.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
-) {
-    Column(Modifier.weight(1f).padding(end = 16.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Soft(line)
-    }
-    Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Ink.light, checkedThumbColor = Ink.ground, uncheckedTrackColor = Ink.ground, uncheckedBorderColor = Ink.soft, uncheckedThumbColor = Ink.soft))
 }
 
 @Composable

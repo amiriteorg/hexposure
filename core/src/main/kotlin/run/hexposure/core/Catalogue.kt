@@ -54,6 +54,8 @@ data class Family(
 ) {
     val video: Boolean get() = makes == "video"
     fun can(ability: String): Boolean = ability in abilities
+    /** It draws with two models, and LoRAs for it come in pairs. */
+    val halves: Boolean get() = parts.any { it.role == "high_noise" }
 }
 
 @Serializable

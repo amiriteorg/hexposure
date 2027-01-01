@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -33,6 +34,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -208,4 +211,15 @@ fun about(seconds: Double): String = when {
     seconds < 90 -> "1 min"
     seconds < 3000 -> "${Math.round(seconds / 60)} min"
     else -> String.format(java.util.Locale.ROOT, "%.1f h", seconds / 3600)
+}
+
+@Composable
+fun Toggle(title: String, line: String, on: Boolean, onChange: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange).heightIn(min = 64.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f).padding(end = 16.dp)) {
+        Text(title, style = MaterialTheme.typography.titleMedium)
+        Soft(line)
+    }
+    Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Ink.light, checkedThumbColor = Ink.ground, uncheckedTrackColor = Ink.ground, uncheckedBorderColor = Ink.soft, uncheckedThumbColor = Ink.soft))
 }

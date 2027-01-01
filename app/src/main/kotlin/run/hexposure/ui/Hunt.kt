@@ -16,14 +16,16 @@ import run.hexposure.core.Find
 import run.hexposure.core.FindFile
 import run.hexposure.core.Finding
 import run.hexposure.core.Fit
+import run.hexposure.core.Half
 import run.hexposure.core.Header
 import run.hexposure.core.Kind
 import run.hexposure.core.Search
 import run.hexposure.core.Site
+import run.hexposure.place.Place
 import java.io.BufferedInputStream
 
 /** The search on the Find screen. It isn't part of the screen, so switching tabs loses neither the results nor what is going on. */
-class Hunt(private val app: App, private val scope: CoroutineScope, private val say: (String) -> Unit) {
+class Hunt(private val app: App, private val scope: CoroutineScope, private val place: () -> Place, private val say: (String) -> Unit) {
     var site by mutableStateOf(Site.CIVITAI)
         private set
     var kind by mutableStateOf(Kind.LORA)
@@ -50,6 +52,17 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
 
     fun begin(family: String) { if (familyId == null) look(familyId = family) }
 
+    /** Another place has other models, so the next search begins anew. */
+    fun leave() {
+        job?.cancel()
+        busy = false
+        familyId = null
+        finds = emptyList()
+        next = null
+        seen.clear()
+        problems.clear()
+    }
+
     fun look(site: Site = this.site, kind: Kind = this.kind, familyId: String? = this.familyId, asked: String = this.asked) {
         this.site = site
         this.kind = kind
@@ -70,7 +83,7 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
                 var tries = 0
                 do {
                     val from = next
-                    val page = withContext(Dispatchers.IO) { app.hub(site).search(Search(asked, kind, app.catalogue.family(familyId), app.settings.adult), from) }
+                    val page = withContext(Dispatchers.IO) { app.hub(site, place().catalogue).search(Search(asked, kind, place().catalogue.family(familyId), app.settings.adult), from) }
                     finds = (finds + page.finds).distinctBy { it.id }
                     next = page.next
                 } while (next != null && finds.size < 8 && ++tries < 4)
@@ -87,20 +100,32 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
         }
     }
 
-    /** Reads the first part of a file, and downloads the rest when the phone can use it. */
+    /** Reads the first part of a file, and downloads the rest when the place can use it. LoRAs for models in two halves come with their other half. */
     fun get(find: Find, file: FindFile) {
+        val where = place()
+        fun label(f: FindFile) = if (Half.of(f.name) != null) f.name else f.version ?: f.name
+        val twin = if (where.catalogue.family(file.family ?: find.family)?.halves == true) Half.twin(file, find.files.filter { it.base == file.base }, ::label) else null
+        get(where, find, file, twin?.let { ", and its other half" }.orEmpty())
+        if (twin != null && where.stock.all().none { it.sha256 != null && it.sha256 == twin.sha256 }) get(where, find, twin, null)
+    }
+
+    private fun get(where: Place, find: Find, file: FindFile, more: String?) {
         if (file.url in seen && seen[file.url] == null) return
         seen[file.url] = null
         problems.remove(find.id)
         scope.launch {
             try {
-                val finding = withContext(Dispatchers.IO) { probe(file) }
+                val finding = withContext(Dispatchers.IO) { probe(file) }.let { if (where.far) forComputer(it, file) else it }
                 seen[file.url] = finding
                 if (finding.fit == Fit.NO) return@launch
-                // What the file says about itself is surer than what the page says about it.
-                val family = app.catalogue.byEngineName(finding.engine)
-                app.downloads.add(find.copy(kind = if (finding.kind == Kind.OTHER) find.kind else finding.kind), file.copy(family = family?.id ?: file.family))
-                say("${file.name} is being downloaded.")
+                // What the file says about itself is surer than what the page says about it. Only the two kinds of Wan 14B look alike.
+                val family = where.catalogue.byEngineName(finding.engine)?.id
+                val page = file.family ?: find.family
+                where.get(
+                    find.copy(kind = if (finding.kind == Kind.OTHER) find.kind else finding.kind),
+                    file.copy(family = if (where.catalogue.family(page)?.halves == true && where.catalogue.family(family)?.halves == true) page else family ?: page), finding.role,
+                )
+                if (more != null) say("${file.name}$more: ${if (where.far) "${where.name} downloads it." else "being downloaded."}")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -109,6 +134,10 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
             }
         }
     }
+
+    /** A graphics card reads every number format, but ComfyUI takes only one kind of file. */
+    private fun forComputer(finding: Finding, file: FindFile): Finding =
+        if (file.name.endsWith(".safetensors", true)) finding.copy(fit = Fit.FAST, problem = null) else finding.copy(fit = Fit.NO, problem = "Computers take safetensors files only.")
 
     private fun probe(file: FindFile): Finding =
         app.http.get(file.url, mapOf("Range" to "bytes=0-${Header.LIMIT}")).use { reply ->

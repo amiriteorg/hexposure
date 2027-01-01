@@ -266,4 +266,44 @@ class PlanTest {
         assertEquals("_.._etc_passwd", Library.clean("../../etc/passwd").also { assertFalse('/' in it) })
         assertEquals("model", Library.clean("..."))
     }
+
+    /** The list that the station on a computer gives to the app. It is the same kind of list as the phone's own. */
+    private val station = Catalogue.read(File("../station/catalogue.json").readText())
+
+    @Test fun ordersFromAComputer() {
+        val video = station.family("ltx25")!!
+        val here = video.parts.filter { it.extra == null }.map { Library.item(video, it).copy(sha256 = it.file.sha256) } + Library.item(video, video.variants.last())
+        val outline = Outline(station, Listed(here))
+        val wish = Wish("ltx25", here.last().file, "A fox", shape = Shape.WIDE, quality = "best")
+        val plan = outline.order(wish)
+        assertEquals(listOf(1280, 704, 121, 24, 8), listOf(plan.width, plan.height, plan.frames, plan.fps, plan.steps))
+        assertEquals("ltx25-4bit", video.variants.first { 12.9 >= it.ram }.id)
+        assertEquals("Second pass is missing. Open Models and finish the download.", assertThrows(CantPlan::class.java) { Outline(station, Listed(here.filter { it.role != "hires_model" })).order(wish) }.message)
+        assertEquals("The model is no longer there.", assertThrows(CantPlan::class.java) { outline.order(wish.copy(model = "x")) }.message)
+        val own = Installed("civitai_1/x.safetensors", "Own", Kind.MODEL, "model", "sdxl", base = "SDXL Lightning")
+        assertEquals(station.family("sdxl")!!.faster.first { f -> f.match.any { it == "SDXL Lightning" } }.steps, Outline(station, Listed(listOf(own))).order(Wish("sdxl", own.file, "A fox")).steps)
+    }
+
+    @Test fun everyFamilyOfTheComputerHasGoodSizes() {
+        val outline = Outline(station, Listed(emptyList()))
+        for (family in station.families) for (quality in family.qualities) for (shape in Shape.entries) {
+            val size = outline.size(family, quality, shape)
+            assertTrue("${family.id} $size", size.width % family.recipe.sizeStep == 0 && size.height % family.recipe.sizeStep == 0)
+            assertTrue("${family.id} ${quality.id} $shape $size", (size.width.toLong() * size.height).toDouble() / quality.pixels in 0.75..1.3)
+        }
+        for (family in station.families.filter { it.video }) for (seconds in family.seconds) assertEquals(1, outline.frames(family, seconds) % family.recipe.frameStep)
+    }
+
+    @Test fun findsTheHalvesOfALora() {
+        val names = mapOf(
+            "a/style_high_noise.safetensors" to Half.HIGH, "a/Style-HN-v2.safetensors" to Half.HIGH, "a/wan22-style-H-e8.safetensors" to Half.HIGH, "a/WAN22LowNoise_x.safetensors" to Half.LOW,
+            "a/low_poly.safetensors" to null, "a/lowpoly_high.safetensors" to Half.HIGH, "a/style.safetensors" to null, "a/highlights.safetensors" to null, "a/slow_motion_LN.safetensors" to Half.LOW,
+            "a/high_quality_low.safetensors" to Half.LOW, "a/Morphi2vHigh.safetensors" to Half.HIGH, "a/SlowPan.safetensors" to null, "a/XLR_look.safetensors" to null,
+        )
+        assertEquals(names, names.mapValues { Half.of(it.key) })
+        val page = listOf("pan_v1_high.safetensors", "pan_v1_low.safetensors", "pan_v2_high.safetensors", "pan_v2_low.safetensors", "pan.safetensors")
+        assertEquals("pan_v2_low.safetensors", Half.twin(page[2], page) { it })
+        assertEquals("pan_v1_high.safetensors", Half.twin(page[1], page) { it })
+        assertEquals(null, Half.twin(page[4], page) { it })
+    }
 }

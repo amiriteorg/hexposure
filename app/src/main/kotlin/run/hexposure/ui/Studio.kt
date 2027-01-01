@@ -1,6 +1,7 @@
 package run.hexposure.ui
 
 import android.app.Application
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,11 +26,13 @@ import run.hexposure.core.Shape
 import run.hexposure.core.Wish
 import run.hexposure.data.Pictures
 import run.hexposure.engine.Job
-import run.hexposure.engine.JobPicture
 import run.hexposure.engine.Made
-import run.hexposure.engine.Native
 import run.hexposure.engine.Stage
 import run.hexposure.engine.Upscale
+import run.hexposure.place.Computer
+import run.hexposure.place.ComputerService
+import run.hexposure.place.Known
+import run.hexposure.place.Place
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -55,19 +58,25 @@ data class Form(
     val start: String? = null,
     val end: String? = null,
     val references: List<String> = emptyList(),
+    val improve: Boolean = true,
 )
 
 class Studio(application: Application) : AndroidViewModel(application) {
     val app = application as App
     var screen by mutableStateOf(Screen.CREATE)
-    var form by mutableStateOf(app.settings.draft?.let { runCatching { Catalogue.json.decodeFromString(Form.serializer(), it) }.getOrNull() } ?: Form())
+    /** Where the work is done, and whose models the screens show. */
+    var place by mutableStateOf(app.computers.value.firstOrNull { it.key == app.settings.place } ?: app.here)
+        private set
+    var form by mutableStateOf(draft(place))
         private set
     var message by mutableStateOf<String?>(null)
     /** The result that the Create screen shows. */
     var shown by mutableStateOf<Made?>(null)
     /** Something that was finished while another tab was open. */
     var fresh by mutableStateOf<Made?>(null)
-    val hunt = Hunt(app, viewModelScope) { message = it }
+    val hunt = Hunt(app, viewModelScope, { place }) { message = it }
+    /** A computer that a link offers. The user decides. */
+    var offer by mutableStateOf<String?>(null)
     /** A link that somebody shared with the app, for the Models screen. */
     var link by mutableStateOf<String?>(null)
 
@@ -82,39 +91,81 @@ class Studio(application: Application) : AndroidViewModel(application) {
                 val now = state.now ?: return@collect
                 if (!now.over || now.id == last) return@collect
                 last = now.id
-                finished(now.id, now.stage, now.family, now.expected, now.seconds - now.rested)
+                if (now.stage == Stage.DONE) finished(now.id, now.family, now.expected, now.seconds - now.rested)
+            }
+        }
+        viewModelScope.launch {
+            val known = HashMap<Computer, kotlinx.coroutines.Job>()
+            app.computers.collect { all ->
+                (known.keys - all.toSet()).forEach { known.remove(it)?.cancel() }
+                for (one in all - known.keys) known[one] = viewModelScope.launch {
+                    launch { one.troubles.collect { message = it } }
+                    one.ended.collect { end ->
+                        val made = end.made ?: return@collect
+                        val family = one.catalogue.family(made.family) ?: return@collect
+                        finished(made.id, one.clock(family, made.wish?.quality.orEmpty()), end.expected, made.seconds)
+                    }
+                }
             }
         }
     }
 
-    private fun finished(id: String, stage: Stage, family: String, expected: Double, seconds: Double) = viewModelScope.launch {
-        if (stage != Stage.DONE) return@launch
+    private fun finished(id: String, clock: String, expected: Double, seconds: Double) = viewModelScope.launch {
         withContext(Dispatchers.IO) { app.gallery.refresh() }
         val made = app.gallery.items.value.firstOrNull { it.id == id } ?: return@launch
         shown = made
         if (screen != Screen.CREATE) fresh = made
-        if (expected > 0) app.settings.times = app.settings.times.run { learn(family, expected, seconds, factor(family)) }
+        if (expected > 0) app.settings.times = app.settings.times.run { learn(clock, expected, seconds, factor(clock)) }
         if (app.settings.saveToPhotos) save(made, false)
+    }
+
+    private fun draft(of: Place): Form = app.settings.draft(of.key)?.let { runCatching { Catalogue.json.decodeFromString(Form.serializer(), it) }.getOrNull() } ?: Form()
+
+    /** Goes on in another place. What the user wrote and chose to see comes along, the model and its settings are the ones from last time there. */
+    fun go(next: Place) {
+        if (next === place) return
+        val now = form
+        place = next
+        app.settings.place = next.key
+        change(draft(next).copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references))
+        hunt.leave()
+    }
+
+    fun add(known: Known) {
+        go(app.add(known).also { it.listen() })
+        message = "${known.name} is ready. Get a model for it first."
+        screen = Screen.MODELS
+    }
+
+    fun forget(computer: Computer) {
+        if (place === computer) go(app.here)
+        app.forget(computer)
     }
 
     fun change(next: Form) {
         // No model reads more than about a thousand words, and the engine takes only so much at once.
         form = next.copy(prompt = next.prompt.take(WORDS), negative = next.negative.take(WORDS))
-        app.settings.draft = Catalogue.json.encodeToString(Form.serializer(), form)
+        app.settings.setDraft(place.key, Catalogue.json.encodeToString(Form.serializer(), form))
     }
 
     /** When the app comes to the screen: what was going on without it is shown, and waiting downloads go on. */
     fun wake() {
         app.engine.bind()
+        app.computers.value.forEach { it.listen() }
         app.scope.launch { app.downloads.wake(); app.gallery.refresh() }
     }
 
-    val models: List<Installed> get() = app.models.value.filter { it.kind == Kind.MODEL }
+    /** The app left the screen. */
+    fun sleep() {
+        app.engine.unbind()
+        app.computers.value.forEach { it.quiet() }
+    }
+
     fun model(all: List<Installed>): Installed? = all.firstOrNull { it.file == form.model && it.kind == Kind.MODEL } ?: all.firstOrNull { it.kind == Kind.MODEL && ready(it) }
-    fun family(model: Installed?): Family? = app.catalogue.family(model?.family)
+    fun family(model: Installed?): Family? = place.catalogue.family(model?.family)
 
     /** All parts that the model needs are there. */
-    fun ready(model: Installed): Boolean = app.catalogue.family(model.family)?.let { app.library.missing(it, null).isEmpty() } ?: false
+    fun ready(model: Installed): Boolean = place.catalogue.family(model.family)?.let { place.stock.missing(it, null).isEmpty() } ?: false
 
     fun wish(model: Installed, family: Family): Wish = with(form) {
         val pictures = ArrayList<Given>()
@@ -124,7 +175,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         Wish(
             family.id, model.file, prompt, negative, shape, quality, seconds.takeIf { it in family.seconds } ?: family.seconds.getOrNull(1) ?: 0,
             seed ?: Random.nextLong(0, Int.MAX_VALUE.toLong()), steps, cfg, strength,
-            loras.filter { use -> app.models.value.any { it.file == use.file && it.family == family.id } }, pictures,
+            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve,
         )
     }
 
@@ -132,23 +183,25 @@ class Studio(application: Application) : AndroidViewModel(application) {
     fun expect(plan: Plan): String? = when {
         plan.seconds <= 0 -> null
         plan.from == "this phone" -> "about " + about(plan.seconds)
-        app.phone().npu == null -> null
+        !place.far && app.phone().npu == null -> null
         else -> "maybe " + about(plan.seconds)
     }
 
     /** The plan for the present form, for its size and time; the error says what is missing. */
-    fun plan(model: Installed, family: Family): Result<Plan> = runCatching { app.planner.plan(wish(model, family), app.phone(), app.settings.times.factor(family.id)) }
+    fun plan(model: Installed, family: Family): Result<Plan> = runCatching { place.plan(wish(model, family)) }
 
     fun make() {
-        val model = model(app.models.value) ?: run { message = "Choose a model first."; return }
+        val where = place
+        val model = model(where.models.value) ?: run { message = "Choose a model first."; return }
         val family = family(model) ?: run { message = "Hexposure has no settings for this model's family."; return }
         if (form.prompt.isBlank()) { message = "Write what you want to see."; return }
         viewModelScope.launch {
             try {
                 val wish = wish(model, family)
-                val job = withContext(Dispatchers.IO) { job(wish, app.planner.plan(wish, app.phone(), app.settings.times.factor(family.id)), model, family) }
+                withContext(Dispatchers.IO) { where.make(name(), wish, model, family) }
                 shown = null
-                app.engine.add(job)
+                // Keeps the line open when the app is closed.
+                if (where.far) app.startForegroundService(Intent(app, ComputerService::class.java))
             } catch (e: CantPlan) {
                 message = e.message
             } catch (e: Exception) {
@@ -158,21 +211,6 @@ class Studio(application: Application) : AndroidViewModel(application) {
     }
 
     private fun name(): String = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(Date())
-
-    private fun job(wish: Wish, plan: Plan, model: Installed, family: Family): Job {
-        val id = name()
-        val pictures = wish.pictures.mapIndexed { i, given ->
-            val role = when (given.role) { "start" -> Native.START; "end" -> Native.END; "mask" -> Native.MASK; else -> Native.REFERENCE }
-            val from = File(given.path)
-            if (!from.isFile) throw CantPlan("One of the pictures is gone. Choose it again.")
-            if (role == Native.REFERENCE) JobPicture(role, from.path)
-            else JobPicture(role, Pictures.fit(from, plan.width, plan.height, File(app.cacheDir, "jobs/$id-$i.png")).path)
-        }
-        return Job(
-            id, wish.prompt.trim().lineSequence().first().take(60), family.video, File(app.gallery.folder, id).path, plan.open, plan.run, plan.width, plan.height, plan.fps,
-            plan.steps, plan.secondSteps, pictures, null, wish, model.title, family.id, plan.seconds,
-        )
-    }
 
     /** Puts a photo from the phone into the form. */
     fun give(role: String, uri: Uri) = viewModelScope.launch {
@@ -199,8 +237,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
 
     /** Starts a new video or picture from something already made. */
     fun use(made: Made, role: String, video: Boolean) = viewModelScope.launch {
-        val all = app.models.value
-        fun fits(model: Installed) = app.catalogue.family(model.family)?.let { it.video == video && it.can(role) } == true && ready(model)
+        val all = place.models.value
+        fun fits(model: Installed) = place.catalogue.family(model.family)?.let { it.video == video && it.can(role) } == true && ready(model)
         val model = all.firstOrNull { it.file == form.model && it.kind == Kind.MODEL && fits(it) } ?: all.firstOrNull { it.kind == Kind.MODEL && fits(it) }
         if (model == null) {
             message = if (video) "Get a video model first, such as LTX-2.5." else "Get a model that can edit first, such as FLUX.2 Klein."
@@ -208,7 +246,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
             return@launch
         }
         val path = withContext(Dispatchers.IO) { if (made.video) app.gallery.lastFrame(made).path else app.gallery.file(made).path }
-        val quality = app.catalogue.family(model.family)!!.qualities.let { q -> q.firstOrNull { it.id == form.quality } ?: q.first() }.id
+        val quality = place.catalogue.family(model.family)!!.qualities.let { q -> q.firstOrNull { it.id == form.quality } ?: q.first() }.id
         change(form.copy(model = model.file, prompt = if (made.video) made.wish?.prompt.orEmpty() else "", start = null, end = null, references = emptyList(), quality = quality))
         give(role, path, Shape.near(made.width, made.height))
         shown = null
@@ -218,6 +256,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
     /** Fills the form with the settings of a result. */
     fun again(made: Made) {
         val wish = made.wish ?: run { message = "There are no settings kept for this one."; return }
+        (listOf(app.here) + app.computers.value).firstOrNull { it.name == (made.place ?: app.here.name) }?.let(::go)
         fun path(role: String) = wish.pictures.firstOrNull { it.role == role }?.path?.takeIf { File(it).isFile }
         change(
             Form(
@@ -282,10 +321,12 @@ class Studio(application: Application) : AndroidViewModel(application) {
     }
 
     fun remove(item: Installed) = viewModelScope.launch {
-        if (app.engine.state.value.now?.over != false) app.engine.rest()
-        withContext(Dispatchers.IO) { app.library.remove(item) }
-        app.refresh()
-        change(form.copy(loras = form.loras.filter { it.file != item.file }))
+        try {
+            withContext(Dispatchers.IO) { place.remove(item) }
+            change(form.copy(loras = form.loras.filter { it.file != item.file }))
+        } catch (e: Exception) {
+            message = e.message ?: "It could not be deleted."
+        }
     }
 
     private companion object { const val WORDS = 6000 }

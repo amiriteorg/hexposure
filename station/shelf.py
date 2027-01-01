@@ -200,10 +200,11 @@ class Downloads:
     async def lane(self, wake, small):
         while True:
             wake.clear()
-            download = next((d for d in self.items if d["progress"] == "WAITING" and (0 < d["size"] <= SMALL) == small and d["item"]["file"] not in self.tasks), None)
-            if not download:
+            waiting = [d for d in self.items if d["progress"] == "WAITING" and (0 < d["size"] <= SMALL) == small and d["item"]["file"] not in self.tasks]
+            if not waiting:
                 await wake.wait()
                 continue
+            download = min(waiting, key=lambda d: d["size"]) if small else waiting[0]
             file = download["item"]["file"]
             task = self.tasks[file] = asyncio.create_task(self.one(download))
             try:

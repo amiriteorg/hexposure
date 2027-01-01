@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,28 +36,39 @@ import kotlinx.coroutines.delay
 import run.hexposure.data.Progress
 import run.hexposure.engine.JobState
 import run.hexposure.engine.Stage
+import run.hexposure.place.Place
 
 /** What goes on while another tab is open. Each line leads to the tab where it belongs. */
 @Composable
 fun Working(studio: Studio) {
-    val engine by studio.app.engine.state.collectAsStateWithLifecycle()
-    val downloads by studio.app.downloads.items.collectAsStateWithLifecycle()
+    val computers by studio.app.computers.collectAsStateWithLifecycle()
     LaunchedEffect(studio.screen) { if (studio.screen == Screen.CREATE) studio.fresh = null }
-    if (studio.screen != Screen.CREATE) {
+    val made = studio.fresh
+    if (studio.screen != Screen.CREATE && made != null) {
+        Strip(if (made.video) "Your video is ready" else "Your picture is ready", made.wish?.prompt.orEmpty().ifBlank { "Tap to see it" }, 1f) { studio.screen = Screen.CREATE }
+    }
+    for (place in listOf(studio.app.here) + computers) key(place.key) { Working(studio, place) }
+}
+
+@Composable
+private fun Working(studio: Studio, place: Place) {
+    val engine by place.state.collectAsStateWithLifecycle()
+    val downloads by place.downloads.collectAsStateWithLifecycle()
+    val shown = place === studio.place
+    val where = if (place.far) "${place.name} · " else ""
+    fun open(screen: Screen) { studio.go(place); studio.screen = screen }
+    if (studio.screen != Screen.CREATE || !shown) {
         val job = engine.now?.takeIf { !it.over }
-        val made = studio.fresh
         if (job != null) {
             val clock = clock(job)
             val left = timeLeft(job, clock)
-            Strip(job.title, stageText(job) + (if (left > 3) " · about ${about(left)} left" else ""), partDone(job, clock)) { studio.screen = Screen.CREATE }
-        } else if (made != null) {
-            Strip(if (made.video) "Your video is ready" else "Your picture is ready", made.wish?.prompt.orEmpty().ifBlank { "Tap to see it" }, 1f) { studio.screen = Screen.CREATE }
-        } else if (engine.now?.stage == Stage.FAILED) {
-            Strip("It did not work", engine.now?.error ?: "Tap to see why", 0f) { studio.screen = Screen.CREATE }
+            Strip(job.title, where + stageText(job) + (if (left > 3) " · about ${about(left)} left" else ""), partDone(job, clock)) { open(Screen.CREATE) }
+        } else if (engine.now?.stage == Stage.FAILED && studio.fresh == null) {
+            Strip("It did not work", where + (engine.now?.error ?: "Tap to see why"), 0f) { open(Screen.CREATE) }
         }
     }
     val waits = downloads.filter { it.waits }
-    if (studio.screen != Screen.MODELS && waits.isNotEmpty()) {
+    if ((studio.screen != Screen.MODELS || !shown) && waits.isNotEmpty()) {
         val now = waits.firstOrNull { it.progress != Progress.WAITING } ?: waits.first()
         val total = waits.sumOf { it.size }
         val left = waits.sumOf { maxOf(0, it.size - it.bytes) }
@@ -65,7 +77,7 @@ fun Working(studio: Studio) {
             now.speed > 0 -> "Downloading, about ${about(left.toDouble() / now.speed)} left" + if (waits.size > 1) " · ${waits.size} files" else ""
             else -> "Connecting"
         }
-        Strip(now.item.title, text, if (total > 0) (1 - left.toDouble() / total).toFloat() else null) { studio.screen = Screen.MODELS }
+        Strip(now.item.title, where + text, if (total > 0) (1 - left.toDouble() / total).toFloat() else null) { open(Screen.MODELS) }
     }
 }
 
@@ -130,5 +142,6 @@ fun stageText(job: JobState): String = if (job.resting) "Waiting for the phone t
     Stage.DRAWING -> if (job.steps > 0) "Drawing, step ${minOf(job.step + 1, job.steps)} of ${job.steps}" else "Drawing"
     Stage.REFINING -> if (job.steps > 0) "Adding detail, step ${minOf(job.step + 1, job.steps)} of ${job.steps}" else "Adding detail"
     Stage.DECODING -> if (job.video) "Turning it into a video" else "Turning it into a picture"
+    Stage.FETCHING -> "Bringing it to this phone" + if (job.step > 0) ", ${job.step}%" else ""
     else -> "Saving"
 }

@@ -48,6 +48,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import run.hexposure.place.WebDoor
+import run.hexposure.ui.AddComputer
 import run.hexposure.ui.AskToStay
 import run.hexposure.ui.CreateScreen
 import run.hexposure.ui.GalleryScreen
@@ -71,7 +73,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(saved)
         if (saved == null) take(intent)
         setContent {
-            val state by studio.app.engine.state.collectAsStateWithLifecycle()
+            val state by studio.place.state.collectAsStateWithLifecycle()
             val working = state.now?.over == false
             LaunchedEffect(working) {
                 // Watching a picture appear should not end with a dark screen.
@@ -94,11 +96,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        studio.app.engine.unbind()
+        studio.sleep()
     }
 
     /** Photos and links that other apps share with this one. */
     private fun take(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW && intent.scheme == "hexposure") {
+            studio.offer = try { WebDoor.address(intent.data?.getQueryParameter("at").orEmpty()) } catch (e: java.io.IOException) { studio.message = e.message; null }
+            return
+        }
         if (intent?.action != Intent.ACTION_SEND) return
         if (intent.type?.startsWith("image/") == true) {
             @Suppress("DEPRECATION")
@@ -121,7 +127,8 @@ private fun Frame(studio: Studio) = Surface(color = Ink.ground, contentColor = I
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 // Each tab stays where it was while another one is open.
                 val here = studio.screen
-                tabs.SaveableStateProvider(here) {
+                // Each place has other models, so nothing of one may stay open over the other.
+                tabs.SaveableStateProvider(here.name + studio.place.key) {
                     when (here) {
                         Screen.CREATE -> CreateScreen(studio)
                         Screen.GALLERY -> GalleryScreen(studio)
@@ -157,5 +164,6 @@ private fun Frame(studio: Studio) = Surface(color = Ink.ground, contentColor = I
         }
     }
     AskToStay(studio)
+    studio.offer?.let { AddComputer(studio, it) { studio.offer = null } }
     BackHandler(studio.screen != Screen.CREATE) { studio.screen = Screen.CREATE }
 }

@@ -84,7 +84,8 @@ internal fun JsonElement?.yes(): Boolean = (this as? JsonPrimitive)?.booleanOrNu
 class HuggingFace(private val http: Http, private val catalogue: Catalogue) : Hub {
     override fun search(search: Search, next: String?): Page {
         val filter = when {
-            search.family != null && search.kind == Kind.LORA -> "base_model:adapter:" + search.family.hub.first()
+            // Without the second tag, ControlNets come first.
+            search.family != null && search.kind == Kind.LORA -> "base_model:adapter:${search.family.hub.first()},lora"
             search.family != null -> "base_model:" + search.family.hub.first()
             search.kind == Kind.LORA -> "lora"
             else -> null
@@ -97,7 +98,7 @@ class HuggingFace(private val http: Http, private val catalogue: Catalogue) : Hu
             "sort" to "downloads", "limit" to "30",
         ) + fields)
         val (body, reply) = http.json(url, Site.HUGGING_FACE)
-        val finds = body.list().mapNotNull { it.obj() }.map { read(it, search.kind) }.filter { search.adult || !it.adult }
+        val finds = body.list().mapNotNull { it.obj() }.map { read(it, search.kind) }.filter { (search.adult || !it.adult) && (search.kind != Kind.LORA || OTHERS.none { o -> it.id.contains(o, true) }) }
         val link = reply.header("link")?.let { Regex("<([^>]+)>;\\s*rel=\"next\"").find(it)?.groupValues?.get(1) }
         return Page(finds, link)
     }
@@ -156,6 +157,8 @@ class HuggingFace(private val http: Http, private val catalogue: Catalogue) : Hu
 
     companion object {
         private const val HOME = "https://huggingface.co"
+        /** People mark these as LoRAs too, but they need a pose, a depth picture or another video beside the words. */
+        private val OTHERS = listOf("controlnet", "ic-lora")
         fun fileUrl(repo: String, path: String, rev: String = "main"): String =
             "$HOME/$repo/resolve/$rev/" + path.split('/').joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
     }

@@ -1,9 +1,7 @@
 package run.hexposure.engine
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -19,7 +17,7 @@ import android.os.RemoteCallbackList
 import android.os.SystemClock
 import android.system.Os
 import android.util.Log
-import run.hexposure.MainActivity
+import run.hexposure.data.Notes
 import run.hexposure.R
 import run.hexposure.core.Catalogue
 import run.hexposure.core.Pace
@@ -62,7 +60,7 @@ class EngineService : Service() {
             // What ended while nobody looked is told once, also when this process has started again since.
             if (state.now == null) seen()?.let { state = state.copy(now = it) }
             unseen.delete()
-            notes.cancel(FINISHED)
+            notes.cancel(Notes.FINISHED_NOTE)
             listener.changed(json.encodeToString(EngineState.serializer(), state))
         }
 
@@ -96,8 +94,7 @@ class EngineService : Service() {
     override fun onCreate() {
         super.onCreate()
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hexposure:engine").apply { setReferenceCounted(false) }
-        notes.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_engine), NotificationManager.IMPORTANCE_LOW))
-        notes.createNotificationChannel(NotificationChannel(CHANNEL_FINISHED, getString(R.string.channel_finished), NotificationManager.IMPORTANCE_DEFAULT))
+        Notes.prepare(this)
         heat = HeatGuard(this, ::warmth) { state.now?.takeIf { !it.over }?.run { "$stage $step/$steps" } ?: "nothing" }
         thread.start()
         work = Handler(thread.looper)
@@ -425,44 +422,14 @@ class EngineService : Service() {
         notes.notify(WORKING, note(null))
         if (watched || now.stage == Stage.STOPPED) return
         try { unseen.writeText(json.encodeToString(JobState.serializer(), now)) } catch (e: Exception) { Log.e(TAG, "unseen", e) }
-        val done = now.stage == Stage.DONE
-        val picture = if (done) BitmapFactory.decodeFile(job.out + ".jpg") else null
-        val title = getString(if (!done) R.string.stage_failed else if (job.video) R.string.video_ready else R.string.picture_ready)
-        notes.notify(
-            FINISHED,
-            Notification.Builder(this, CHANNEL_FINISHED).setSmallIcon(R.drawable.ic_note).setContentTitle(title)
-                .setContentText(if (done) job.title else now.error).setContentIntent(open()).setAutoCancel(true)
-                .apply { if (picture != null) setLargeIcon(picture).setStyle(Notification.BigPictureStyle().bigPicture(picture).bigLargeIcon(null as Bitmap?)) }.build(),
-        )
+        Notes.finished(this, now.stage == Stage.DONE, job.video, if (now.stage == Stage.DONE) job.title else now.error, job.out + ".jpg")
     }
 
-    private fun open() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-
-    private fun note(job: JobState?): Notification {
-        val text = if (job?.resting == true) getString(R.string.resting) else when (job?.stage) {
-            null, Stage.WAITING -> getString(R.string.engine_ready)
-            Stage.LOADING -> getString(R.string.stage_loading)
-            Stage.READING -> getString(R.string.stage_reading)
-            Stage.DRAWING -> if (job.steps > 0) getString(R.string.stage_drawing_step, minOf(job.step + 1, job.steps), job.steps) else getString(R.string.stage_drawing)
-            Stage.REFINING -> if (job.steps > 0) getString(R.string.stage_refining_step, minOf(job.step + 1, job.steps), job.steps) else getString(R.string.stage_refining)
-            Stage.DECODING -> getString(R.string.stage_decoding)
-            Stage.SAVING -> getString(R.string.stage_saving)
-            Stage.DONE -> getString(R.string.stage_done)
-            Stage.STOPPED -> getString(R.string.stage_stopped)
-            Stage.FAILED -> getString(R.string.stage_failed)
-        }
-        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentTitle(job?.title ?: getString(R.string.app_name))
-            .setContentText(text).setContentIntent(open()).setOnlyAlertOnce(true).setOngoing(job?.over == false)
-            .apply { if (job != null && !job.over) setProgress(job.steps, job.step, job.steps == 0) }
-            .build()
-    }
+    private fun note(job: JobState?): Notification = Notes.working(this, job)
 
     private companion object {
         const val TAG = "hexposure"
-        const val CHANNEL = "engine"
-        const val CHANNEL_FINISHED = "finished"
         const val WORKING = 1
-        const val FINISHED = 3
         /** One step of a large video can take a few minutes. */
         const val STUCK = 4 * 60 * 1000L
         const val READY = 3 * 60 * 1000L

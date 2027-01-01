@@ -5,9 +5,11 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import kotlinx.serialization.builtins.ListSerializer
 import run.hexposure.core.Catalogue
 import run.hexposure.core.Keys
 import run.hexposure.core.Times
+import run.hexposure.place.Known
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -41,10 +43,22 @@ class Settings(context: Context) {
         get() = store.getString("times", null)?.let { runCatching { Catalogue.json.decodeFromString(Times.serializer(), it) }.getOrNull() } ?: Times()
         set(value) = store.edit().putString("times", Catalogue.json.encodeToString(Times.serializer(), value)).apply()
 
-    /** The last form on the Create screen. */
-    var draft: String?
-        get() = store.getString("draft", null)
-        set(value) = store.edit().putString("draft", value).apply()
+    /** The last form on the Create screen, one for each place. The phone's own has no address. */
+    fun draft(place: String): String? = store.getString("draft$place", null)
+    fun setDraft(place: String, form: String) = store.edit().putString("draft$place", form).apply()
+
+    /** The place that is chosen, this phone when empty. */
+    var place: String
+        get() = store.getString("place", "").orEmpty()
+        set(value) = store.edit().putString("place", value).apply()
+
+    var computers: List<Known>
+        get() = store.getString("computers", null)?.let { runCatching { Catalogue.json.decodeFromString(ListSerializer(Known.serializer()), it) }.getOrNull() } ?: emptyList()
+        set(value) = store.edit().putString("computers", Catalogue.json.encodeToString(ListSerializer(Known.serializer()), value)).apply()
+
+    /** A name for this phone that says nothing about it. A computer keeps results for the phone that asked for them. */
+    val device: String
+        get() = store.getString("device", null) ?: java.util.UUID.randomUUID().toString().take(13).also { store.edit().putString("device", it).apply() }
 
     fun keys(): Keys = Keys(read("hf"), read("civitai"))
     fun has(name: String): Boolean = store.contains("key_$name")

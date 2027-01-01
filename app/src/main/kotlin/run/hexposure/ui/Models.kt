@@ -44,16 +44,19 @@ import run.hexposure.core.Variant
 import run.hexposure.data.Download
 import run.hexposure.data.Progress
 
-enum class Shelf(val title: String) { READY("Ready-made"), FIND("Find"), HERE("On this phone") }
+enum class Shelf(val title: String) { READY("Ready-made"), FIND("Find"), HERE("Yours") }
 
 @Composable
 fun ModelsScreen(studio: Studio) {
     var shelf by rememberSaveable { mutableStateOf(Shelf.READY) }
     LaunchedEffect(studio.link) { if (studio.link != null) shelf = Shelf.FIND }
     Column(Modifier.fillMaxSize()) {
-        Tabs(Shelf.entries.map { it to it.title }, shelf, Modifier.padding(horizontal = 20.dp)) { shelf = it }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Tabs(Shelf.entries.map { it to it.title }, shelf, Modifier.weight(1f)) { shelf = it }
+            PlaceChip(studio)
+        }
         Line()
-        val downloads by studio.app.downloads.items.collectAsStateWithLifecycle()
+        val downloads by studio.place.downloads.collectAsStateWithLifecycle()
         Running(studio, downloads)
         when (shelf) {
             Shelf.READY -> Ready(studio)
@@ -66,27 +69,29 @@ fun ModelsScreen(studio: Studio) {
 /** Models that were chosen for this kind of phone, each with everything it needs. */
 @Composable
 private fun Ready(studio: Studio) {
-    val all by studio.app.models.collectAsStateWithLifecycle()
-    val downloads by studio.app.downloads.items.collectAsStateWithLifecycle()
-    val phone = remember { studio.app.phone() }
+    val place = studio.place
+    val all by place.models.collectAsStateWithLifecycle()
+    val downloads by place.downloads.collectAsStateWithLifecycle()
+    val memory = remember { place.gigabytes }
     var chosen by remember { mutableStateOf<Family?>(null) }
-    val free = remember(all, downloads.size) { studio.app.library.folder.usableSpace }
+    val free = remember(all, downloads.size) { place.free }
+    if (place.catalogue.families.isEmpty()) return Soft("Its list of models appears when ${place.name} answers.", Modifier.padding(20.dp), MaterialTheme.typography.bodyMedium)
     LazyColumn(Modifier.fillMaxSize()) {
         for (video in listOf(true, false)) {
             item { Text(if (video) "Video" else "Pictures", Modifier.padding(horizontal = 20.dp).padding(top = 22.dp, bottom = 6.dp), style = MaterialTheme.typography.headlineSmall) }
-            items(studio.app.catalogue.families.filter { it.video == video && it.variants.isNotEmpty() }, key = { it.id }) { family ->
-                val variant = suited(family, phone.gigabytes)
-                val here = remember(all) { family.variants.any { studio.app.library.missing(family, it).isEmpty() } }
+            items(place.catalogue.families.filter { it.video == video && it.variants.isNotEmpty() }, key = { it.id }) { family ->
+                val variant = suited(family, memory)
+                val here = remember(all) { family.variants.any { place.stock.missing(family, it).isEmpty() } }
                 val coming = downloads.any { d -> d.waits && family.variants.any { it.file.sha256 == d.sha256 } }
                 Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { chosen = family }.padding(horizontal = 20.dp, vertical = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(family.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                         Text(
                             when {
-                                here -> "On this phone"
+                                here -> if (place.far) "On ${place.name}" else "On this phone"
                                 coming -> "Downloading"
-                                phone.gigabytes < variant.ram -> "Needs ${variant.ram + 1} GB memory"
-                                else -> Downloader.bytes(studio.app.library.missing(family, variant).sumOf { it.size })
+                                memory < variant.ram -> "Needs ${variant.ram + 1} GB memory"
+                                else -> Downloader.bytes(place.stock.missing(family, variant).sumOf { it.size })
                             },
                             color = if (here) Ink.light else Ink.soft, style = MaterialTheme.typography.labelMedium,
                         )
@@ -96,33 +101,34 @@ private fun Ready(studio: Studio) {
                 Line(Modifier.padding(horizontal = 20.dp))
             }
         }
-        item { Soft("${Downloader.bytes(free)} free on this phone. SDXL and Stable Diffusion 1.5 models are under Find.", Modifier.padding(20.dp)) }
+        item { Soft("${Downloader.bytes(free)} free on ${if (place.far) place.name else "this phone"}. ${if (place.far) "SDXL models, such as Illustrious and Pony, are" else "SDXL and Stable Diffusion 1.5 models are"} under Find.", Modifier.padding(20.dp)) }
     }
-    chosen?.let { About(studio, it, phone.gigabytes) { chosen = null } }
+    chosen?.let { About(studio, it, memory) { chosen = null } }
 }
 
-/** The most exact version that this phone has the memory for. They are listed from large to small. */
+/** The most exact version that this place has the memory for. They are listed from large to small. */
 private fun suited(family: Family, gigabytes: Double): Variant = family.variants.firstOrNull { gigabytes >= it.ram } ?: family.variants.last()
 
 @Composable
 private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -> Unit) = Sheet(family.title, close) {
     val context = LocalContext.current
-    val library = studio.app.library
+    val place = studio.place
+    val library = place.stock
     var variant by remember(family.id) { mutableStateOf(family.variants.firstOrNull { library.missing(family, it).isEmpty() } ?: suited(family, gigabytes)) }
-    val downloads by studio.app.downloads.items.collectAsStateWithLifecycle()
+    val downloads by place.downloads.collectAsStateWithLifecycle()
     val missing = library.missing(family, variant)
     val size = missing.sumOf { it.size }
-    val short = size + Downloader.SPARE - library.folder.usableSpace
+    val short = size + place.spare - place.free
     Text(family.line, Modifier.padding(horizontal = 20.dp).padding(bottom = 10.dp), style = MaterialTheme.typography.bodyMedium)
     if (family.variants.size > 1) for (one in family.variants) Choice(one.title, one == variant, one.line) { variant = one }
     Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp)) {
         if (family.variants.size == 1) Soft("${variant.title}. ${variant.line}")
-        if (gigabytes < variant.ram) Text("This phone has less memory than this version needs. It may stop halfway.", color = Ink.light, style = MaterialTheme.typography.bodyMedium)
+        if (gigabytes < variant.ram) Text(if (place.far) "This graphics card has less memory than this version needs. It works, but much slower." else "This phone has less memory than this version needs. It may stop halfway.", color = Ink.light, style = MaterialTheme.typography.bodyMedium)
         family.speed?.let { speed ->
-            val side = studio.app.planner.size(family, family.qualities.minBy { kotlin.math.abs(it.pixels - speed.pixels) }, if (family.video) Shape.WIDE else Shape.SQUARE)
+            val side = place.outline.size(family, family.qualities.minBy { kotlin.math.abs(it.pixels - speed.pixels) }, if (family.video) Shape.WIDE else Shape.SQUARE)
             Soft(
                 "About ${about(speed.seconds)} for ${if (family.video) "${speed.frames / family.recipe.fps} seconds of" else "a picture of"} ${side.width} × ${side.height}. " +
-                    if (speed.from == "guess") "This is a guess: nobody has measured it on a phone like this yet." else "From: ${speed.from}.",
+                    if (speed.from == "guess") "This is a guess: nobody has measured it yet." else "From: ${speed.from}.",
             )
         }
         Column {
@@ -143,7 +149,7 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
                         Text("Extra: ${part.title}", style = MaterialTheme.typography.bodyMedium)
                         Soft(part.extra.orEmpty())
                     }
-                    if (here || coming) Soft(if (here) "Here" else "Downloading") else QuietButton("Get ${Downloader.bytes(part.file.size)}") { studio.app.downloads.add(family, part) }
+                    if (here || coming) Soft(if (here) "Here" else "Downloading") else QuietButton("Get ${Downloader.bytes(part.file.size)}") { place.get(family, part) }
                 }
                 Line()
             }
@@ -155,8 +161,8 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
                 studio.screen = Screen.CREATE
                 close()
             }
-            short > 0 -> MainButton("Free ${Downloader.bytes(short)} first", enabled = false) {}
-            else -> MainButton("Download", detail = Downloader.bytes(size)) { studio.app.downloads.add(family, variant); close() }
+            short > 0 -> MainButton(if (place.far) "Free ${Downloader.bytes(short)} on ${place.name} first" else "Free ${Downloader.bytes(short)} first", enabled = false) {}
+            else -> MainButton(if (place.far) "Download to ${place.name}" else "Download", detail = Downloader.bytes(size)) { place.get(family, variant); close() }
         }
         Gap(4.dp)
     }
@@ -166,7 +172,7 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
 @Composable
 private fun Running(studio: Studio, downloads: List<Download>) {
     if (downloads.isEmpty()) return
-    val work = studio.app.downloads
+    val work = studio.place
     var open by rememberSaveable { mutableStateOf(false) }
     val total = downloads.sumOf { it.size }
     val left = downloads.sumOf { maxOf(0, it.size - it.bytes) }
@@ -213,7 +219,8 @@ private fun Running(studio: Studio, downloads: List<Download>) {
 
 @Composable
 private fun Here(studio: Studio) {
-    val all by studio.app.models.collectAsStateWithLifecycle()
+    val place = studio.place
+    val all by place.models.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf<Installed?>(null) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) studio.bring(uri) }
     val groups = listOf(Kind.MODEL to "Models", Kind.LORA to "LoRAs", Kind.UPSCALER to "For larger pictures", Kind.PART to "Parts", Kind.OTHER to "Other files")
@@ -221,10 +228,10 @@ private fun Here(studio: Studio) {
         item {
             Row(Modifier.fillMaxWidth().padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(Downloader.bytes(maxOf(1000, all.sumOf { it.size })) + " of models", style = MaterialTheme.typography.titleMedium)
-                    Soft("${Downloader.bytes(studio.app.library.folder.usableSpace)} free")
+                    Text(Downloader.bytes(maxOf(1000, all.sumOf { it.size })) + " of models on " + if (place.far) place.name else "this phone", style = MaterialTheme.typography.titleMedium)
+                    Soft("${Downloader.bytes(place.free)} free")
                 }
-                QuietButton("Add a file") { files.launch(arrayOf("*/*")) }
+                if (!place.far) QuietButton("Add a file") { files.launch(arrayOf("*/*")) }
             }
         }
         for ((kind, title) in groups) {
@@ -236,7 +243,7 @@ private fun Here(studio: Studio) {
                     if (item.picture != null) Photo(item.picture, Modifier.padding(end = 14.dp).size(52.dp).clip(Round), 200)
                     Column(Modifier.weight(1f)) {
                         Text(item.title, style = MaterialTheme.typography.titleMedium, maxLines = 2)
-                        Soft(listOfNotNull(Downloader.bytes(maxOf(1000, item.size)), studio.app.catalogue.family(item.family)?.title, item.formats.ifEmpty { null }).joinToString(" · "), lines = 1)
+                        Soft(listOfNotNull(Downloader.bytes(maxOf(1000, item.size)), place.catalogue.family(item.family)?.title, item.formats.ifEmpty { null }).joinToString(" · "), lines = 1)
                         item.note?.let { Soft(it) }
                     }
                 }
