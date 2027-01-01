@@ -336,6 +336,22 @@
   ],
   "end": false
  },
+ "ImageCropV2": {
+  "inputs": {
+   "image": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "crop_region": {
+    "type": "BOUNDING_BOX",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
  "KSampler": {
   "inputs": {
    "model": {

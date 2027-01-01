@@ -229,6 +229,11 @@ def ltx25(g, job):
             halves = g.add("LTXVSeparateAVLatent", av_latent=draw("REFINING", begin(video[0], 1.0), halves[1], LTX_SECOND, 42, both, sampler)[0])
         drawn, heard = halves[0], halves[1]
     images = g.add("VAEDecodeTiled", "DECODING", samples=drawn, vae=vae[0], **ltx_tiles(job.width, job.height, job.frames, job.memory))
+    if 1088 in (job.width, job.height):
+        # It draws in steps of 32. Full HD has 1080 lines, and the first two of the 1088 are often wrong.
+        wide = job.height == 1088
+        cut = dict(x=0, y=4, width=job.width, height=1080) if wide else dict(x=4, y=0, width=1080, height=job.height)
+        images = g.add("ImageCropV2", "DECODING", image=images[0], crop_region=cut)
     save_video(g, job, images[0], job.fps, g.add("LTXVAudioVAEDecode", "DECODING", samples=heard, audio_vae=sound[0])[0])
 
 

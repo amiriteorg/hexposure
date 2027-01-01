@@ -135,6 +135,16 @@ class Recipes(unittest.TestCase):
         self.assertEqual([(v["width"], v["height"]) for v in of(build(self.family["ltx25"], "quick"), "EmptyLTXVLatentVideo")], [(384, 256)])
         self.assertEqual(len(of(build(self.family["ltx25"], "good"), "SamplerCustomAdvanced")), 2)
 
+    def test_full_hd_has_1080_lines(self):
+        """The model works in steps of 32, so it draws 1088, and its first two lines are often wrong."""
+        for size, cut in (((1920, 1088), {"x": 0, "y": 4, "width": 1920, "height": 1080}), ((1088, 1920), {"x": 4, "y": 0, "width": 1080, "height": 1920})):
+            one = ask(self.family["ltx25"], "most") | dict(zip(("width", "height"), size))
+            parts = {p["role"]: p["role"] + ".safetensors" for p in self.family["ltx25"]["parts"]}
+            graph = recipes.build("ltx25", recipes.Job(one, "main.safetensors", parts, [], {}, self.family["ltx25"]))
+            self.assertEqual(faults(graph), [])
+            self.assertEqual([c["crop_region"] for c in of(graph, "ImageCropV2")], [cut])
+        self.assertEqual(of(build(self.family["ltx25"], "best"), "ImageCropV2"), [])
+
     def test_what_is_missing_is_said(self):
         with self.assertRaisesRegex(recipes.CantMake, "start picture"):
             build(self.family["wan14b"])
