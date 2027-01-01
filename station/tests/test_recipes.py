@@ -111,6 +111,13 @@ class Recipes(unittest.TestCase):
         }
         self.assertEqual({n: recipes.half(n) for n in names}, names)
 
+    def test_loras_work_beside_the_compressed_model(self):
+        graph = build(self.family["ltx25"], loras=[("1.safetensors", 1.0, "pan.safetensors"), ("2.safetensors", 0.5, "grain.safetensors")])
+        node, = of(graph, "HexposureLoras")
+        self.assertEqual(json.loads(node["loras"]), [["1.safetensors", 1.0], ["2.safetensors", 0.5]])
+        self.assertEqual(graph.nodes[node["model"][0]]["class_type"], "UNETLoader")
+        self.assertEqual(of(build(self.family["ltx25"]), "HexposureLoras"), [])
+
     def test_a_lora_goes_to_its_half_of_wan(self):
         loras = [("1.safetensors", 1.0, "pan_high.safetensors"), ("2.safetensors", 1.0, "pan_low.safetensors"), ("3.safetensors", 0.5, "grain.safetensors")]
         graph = build(self.family["wan14b"], loras=loras, start="s.png")

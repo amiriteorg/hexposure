@@ -45,7 +45,7 @@ civitai.red. A LoRA for Wan 2.2 has two halves. The app finds the second one, an
 
 `station.py` is a small server. It keeps the models, the downloads and the queue. For the drawing it starts
 [ComfyUI](https://github.com/Comfy-Org/ComfyUI) with the workflows in `recipes.py`, and ends it after ten idle minutes, so
-that the card is free for games again. It installs no custom nodes.
+that the card is free for games again. The only custom node it loads is its own, [nodes/hexposure_nodes](nodes/hexposure_nodes/__init__.py).
 
 - The server listens only on the computer itself, at 127.0.0.1:4390. Tailscale makes it reachable for your own devices.
 - It lets in only the Tailscale account that set it up. Other people in the same Tailscale network are turned away.

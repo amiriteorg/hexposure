@@ -1865,5 +1865,21 @@
    "LATENT"
   ],
   "end": false
+ },
+ "HexposureLoras": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "loras": {
+    "type": "STRING",
+    "must": true
+   }
+  },
+  "outputs": [
+   "MODEL"
+  ],
+  "end": false
  }
 }

@@ -4,6 +4,7 @@ Each one follows ComfyUI's own template for that model, with the settings its ma
 app and returns ComfyUI's list of nodes, together with what each slow node is doing, so that the app can show it.
 """
 
+import json
 import math
 import re
 
@@ -110,12 +111,14 @@ def half(name):
     return None if bool(high) == bool(low) else "high" if high else "low"
 
 
-def model(g, job, name=None, which=None):
-    """The main model with the user's LoRAs."""
+def model(g, job, name=None, which=None, beside=False):
+    """The main model with the user's LoRAs: in it, or with our own node beside it, which is much faster when the model is compressed to 4 bits."""
     if job.whole and not name:
         node = g.add("CheckpointLoaderSimple", "LOADING", ckpt_name=job.model)
     else:
         node = g.add("UNETLoader", "LOADING", unet_name=name or job.model, weight_dtype="default")
+    if beside and job.loras:
+        return g.add("HexposureLoras", "LOADING", model=node[0], loras=json.dumps([[file, weight] for file, weight, _ in job.loras]))
     for file, weight, title in job.loras:
         if which and half(title) not in (None, which):
             continue
@@ -175,7 +178,7 @@ def ltx_tiles(width, height, frames, memory):
 
 def ltx25(g, job):
     """LTX-2.5: a small video first, then the same in twice the size. With an end picture it is drawn once, in full size."""
-    unet = model(g, job)
+    unet = model(g, job, beside=True)
     clip = g.add("CLIPLoader", "LOADING", clip_name=job.part("llm"), type="ltxv", device="default")
     vae = g.add("VAELoader", "LOADING", vae_name=job.part("vae"))
     sound = g.add("VAELoader", "LOADING", vae_name=job.part("audio_vae"))

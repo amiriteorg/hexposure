@@ -4,15 +4,19 @@ import asyncio
 import collections
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 import aiohttp
 import psutil
 
 from shelf import Trouble
+
+NODES = "hexposure_nodes"  # our own, and the only ones that ComfyUI may load besides its own
 
 
 class Stopped(Exception):
@@ -28,8 +32,8 @@ class Comfy:
         self.home, self.port, self.process = home, port, None
         self.log, self.mark = home / "comfy.log", home / "comfy.json"
         self.command = [
-            str(python), str(main), "--listen", "127.0.0.1", "--port", str(port), "--base-directory", str(home), "--disable-all-custom-nodes", "--offline",
-            "--disable-metadata", "--disable-auto-launch", "--preview-method", "latent2rgb", "--preview-size", "512", *more,
+            str(python), str(main), "--listen", "127.0.0.1", "--port", str(port), "--base-directory", str(home), "--disable-all-custom-nodes",
+            "--whitelist-custom-nodes", NODES, "--offline", "--disable-metadata", "--disable-auto-launch", "--preview-method", "latent2rgb", "--preview-size", "512", *more,
         ]
         for folder in ("input", "output", "temp"):
             (home / folder).mkdir(parents=True, exist_ok=True)
@@ -53,6 +57,7 @@ class Comfy:
         if self.running:
             return
         self.tidy()
+        shutil.copytree(Path(__file__).resolve().parent / "nodes" / NODES, self.home / "custom_nodes" / NODES, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__"))
         with open(self.log, "wb") as log:
             self.process = subprocess.Popen(
                 self.command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, cwd=self.home,

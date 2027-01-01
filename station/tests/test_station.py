@@ -154,6 +154,7 @@ class Jobs(Base):
         # Another request for the same job, after an answer that got lost on the way, must not draw it again.
         await self.send(self.ask("j1", "zimage", model))
         self.assertEqual(self.station.work.queue, [])
+        self.assertTrue((self.home / "custom_nodes/hexposure_nodes/__init__.py").exists(), "ComfyUI finds our own nodes there")
 
     async def test_somebodys_own_workflow(self):
         model = self.family("zimage")
