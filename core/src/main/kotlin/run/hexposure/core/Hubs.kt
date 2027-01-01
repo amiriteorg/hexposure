@@ -166,6 +166,8 @@ class Civitai(private val http: Http, private val catalogue: Catalogue, private 
     private val home = site.home
 
     override fun search(search: Search, next: String?): Page {
+        // Without a name to filter by, the site would answer with files for every other model.
+        if (search.family != null && search.family.civitai.isEmpty()) return Page(emptyList(), null)
         val types = when (search.kind) {
             Kind.LORA -> listOf("LORA", "LoCon", "DoRA")
             Kind.UPSCALER -> listOf("Upscaler")

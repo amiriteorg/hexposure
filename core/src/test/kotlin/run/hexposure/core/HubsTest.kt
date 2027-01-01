@@ -27,6 +27,12 @@ class HubsTest {
         assertEquals("https://civitai.com/api/v1/models?limit=2&cursor=991%7C67", page.next)
     }
 
+    @Test fun findsNothingForAModelThatCivitaiDoesNotKnow() {
+        val http = FakeHttp { Triple(200, saved("civitai.json"), emptyMap()) }
+        assertEquals(0, Civitai(http, catalogue, Site.CIVITAI).search(Search(kind = Kind.LORA, family = catalogue.family("kandinsky6"))).finds.size)
+        assertTrue(http.asked.isEmpty())
+    }
+
     @Test fun keepsAdultModelsAwayUnlessAskedForOnCivitaiRed() {
         val adult = saved("civitai.json").replace("\"nsfw\": false", "\"nsfw\": true")
         fun find(text: String, site: Site, wanted: Boolean) =

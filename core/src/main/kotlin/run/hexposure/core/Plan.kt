@@ -131,7 +131,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         if (main.fit == Fit.CONVERTED || main.role == "model") recipe.weightType?.let { open += "weight_type=$it" }
 
         val fast = family.faster.firstOrNull { f -> f.match.any { m -> main.base.equals(m, true) || main.file.contains(m, true) } }
-        val steps = boost?.steps ?: wish.steps ?: fast?.steps ?: recipe.steps
+        val steps = boost?.steps ?: wish.steps ?: fast?.steps ?: quality.steps ?: recipe.steps
         val cfg = wish.cfg ?: fast?.cfg ?: recipe.cfg
         val own = wish.steps != null && wish.steps != recipe.steps
         val second = recipe.secondPass?.takeIf { quality.secondPass }
@@ -142,7 +142,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
             run += "frames=$frames"
             run += "fps=${recipe.fps}"
         }
-        run += "prompt=${prompt(wish)}"
+        run += "prompt=${prompt(wish, recipe)}"
         if (family.can("negative") && cfg > 1.0 && wish.negative.isNotBlank()) run += "negative=${wish.negative.trim()}"
         run += "width=${target.width / (second?.scale ?: 1)}"
         run += "height=${target.height / (second?.scale ?: 1)}"
@@ -199,7 +199,17 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         }
     }
 
-    private fun prompt(wish: Wish): String = wish.prompt.trim()
+    /** Some models want marks around speech and sound. People write quotation marks, and a line that begins with "Sound:". */
+    private fun prompt(wish: Wish, recipe: Recipe): String {
+        var text = wish.prompt.trim()
+        recipe.speech?.takeIf { (open, close) -> open.trim() !in text && close.trim() !in text }?.let { (open, close) ->
+            text = QUOTE.replace(text) { open + it.groupValues[1].trim() + close }
+        }
+        recipe.sound?.takeIf { (open, close) -> open.trim() !in text && close.trim() !in text }?.let { (open, close) ->
+            text = SOUND.replace(text) { open + it.groupValues[1].trim() + close }
+        }
+        return text
+    }
 
     /** Where each part works and where it waits. Parts that don't fit together are read from storage when it's their turn. */
     fun placement(files: List<Pair<String, Long>>, phone: Phone, decoding: Long = 0): List<String> {
@@ -245,9 +255,11 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
 
     companion object {
         val textRoles = setOf("llm", "llm_vision", "t5xxl", "clip_l", "clip_g")
-        private val decoderRoles = setOf("vae", "audio_vae")
+        private val decoderRoles = setOf("vae", "tae", "audio_vae")
         /** Width and height of the pieces when a video is too large to decode whole. They overlap, so no line shows. */
         private const val PART = 0.625
+        private val QUOTE = Regex("[\"“”„]([^\"“”„\\n]*[^\"“”„\\s][^\"“”„\\n]*)[\"“”]")
+        private val SOUND = Regex("(?im)^[ \\t]*sound:[ \\t]*(\\S.*)$")
     }
 }
 

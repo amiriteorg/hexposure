@@ -95,6 +95,7 @@ object Detect {
             has("video_patch_proj.weight") && has("audio_patch_proj.weight") -> "MiniMax-H3"
             has("adaln_single.emb.timestep_embedder.linear_1.bias") && starts("transformer_blocks.0.audio_") -> "LTXAV"
             has("adaln_single.emb.timestep_embedder.linear_1.bias") -> "LTXAV"
+            has("audio_text_transformer_blocks.0.attn.key_norm.weight") && has("audio_text_embeddings.in_layer.weight") -> "Kandinsky 6"
             has("cap_embedder.0.weight") -> "Z-Image"
             has("transformer_blocks.0.img_mod.1.weight") -> "Qwen Image"
             has("double_stream_modulation_img.lin.weight") -> if (has("single_blocks.47.linear1.weight")) "Flux.2" else "Flux.2 klein"
@@ -137,6 +138,7 @@ object Detect {
             architecture in setOf("qwen3", "qwen3vl", "qwen2vl", "gemma3", "gemma4", "llama", "mistral3") || names.contains("token_embd.weight") ||
                 names.contains("model.layers.0.self_attn.q_proj.weight") || any("language_model.layers.0.self_attn.q_proj.weight") -> "llm"
             any("vocoder.") || fileName.contains("audio-vae") || fileName.contains("audio_vae") -> "audio_vae"
+            "decoder.1.weight" in names && "decoder.3.conv.0.weight" in names -> "tae"
             any("text_model.encoder.layers.31.") -> "clip_g"
             any("text_model.encoder.layers.0.") -> "clip_l"
             any("decoder.conv_in.") || any("decoder.conv1.") || any("decoder.up_blocks.0.") || any("decoder.middle.0.") -> "vae"

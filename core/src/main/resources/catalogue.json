@@ -99,7 +99,8 @@
     "sigmas": "1.0,0.99375,0.9875,0.98125,0.975,0.909375,0.725,0.421875,0.0",
     "secondPass": {"scale": 2, "sigmas": "0.85,0.725,0.421875,0.0"},
     "boost": {"sampler": "euler_a", "sigmas": "1.0,0.909375,0.0"},
-    "sizeStep": 32, "decode": 3400,
+    "sizeStep": 32,
+    "decode": 3400,
     "frameStep": 8,
     "fps": 24
    },
@@ -114,6 +115,103 @@
    "speed": {"pixels": 399360, "frames": 121, "steps": 8, "seconds": 190, "from": "guess"},
    "civitai": ["LTXV 2.5"],
    "hub": ["Lightricks/LTX-2.5"]
+  },
+  {
+   "id": "kandinsky6",
+   "title": "Kandinsky 6 Lite",
+   "makes": "video",
+   "line": "Video with sound and speech, from words or a picture. The smallest files of the good video models.",
+   "engine": "Kandinsky 6",
+   "licence": {"name": "MIT", "url": "https://huggingface.co/kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers"},
+   "variants": [
+    {
+     "id": "kandinsky6-int8",
+     "title": "Distilled, 8-bit",
+     "line": "10 steps.",
+     "ram": 12,
+     "role": "diffusion",
+     "file": {
+      "repo": "kabachuha/Kandinsky-6.0-Lite-distill-5s-int8-convrot",
+      "path": "Kandinsky-6.0-Lite-Distilled-5s-int8-convrot.safetensors",
+      "rev": "d7775ea4be90bb478f77db56ca09908e62f1ef96",
+      "size": 3249679210,
+      "sha256": "6c09f22ff695c8f5a000ff96f81efe21a5489c3a235cde3b2c1e9081c9af3451",
+      "gated": false
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "llm",
+     "title": "Text model",
+     "file": {
+      "repo": "unsloth/Qwen2.5-VL-7B-Instruct-GGUF",
+      "path": "Qwen2.5-VL-7B-Instruct-Q4_0.gguf",
+      "rev": "68bb8bc4b7df5289c143aaec0ab477a7d4051aab",
+      "size": 4444119936,
+      "sha256": "7d450c23023b219e433fffdc1060f1c31f8f382be6d6ce78d5e4b679e18601ce",
+      "gated": false
+     }
+    },
+    {
+     "role": "clip_l",
+     "title": "Small text model",
+     "file": {
+      "repo": "comfyanonymous/flux_text_encoders",
+      "path": "clip_l.safetensors",
+      "rev": "6af2a98e3f615bdfa612fbd85da93d1ed5f69ef5",
+      "size": 246144152,
+      "sha256": "660c6f5b1abae9dc498ac2d21e1347d2abdb0cf6c0c0c8576cd796491d9a6cdd",
+      "gated": false
+     }
+    },
+    {
+     "role": "tae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "Apostate-Research/hexposure",
+      "path": "parts/taehv-hunyuan-f16.safetensors",
+      "rev": "3f8b6d45688fc56871ffa6cf8617b5ccb8749635",
+      "size": 22644278,
+      "sha256": "dc0013f39c23fc52f4bc00ed4958ba2226abe22b1a56ce17e240315c697dfa5f",
+      "gated": false
+     }
+    },
+    {
+     "role": "audio_vae",
+     "title": "Sound decoder",
+     "file": {
+      "repo": "kabachuha/kandinsky6_audio_vae",
+      "path": "kandinsky6_audio_vae.safetensors",
+      "rev": "bebd51aabaaaf3d21651820c5af47f04f070baa7",
+      "size": 1194068644,
+      "sha256": "533a65ec9c4843014eb2e8bce710e5da48a2ce1bb71a1f3c32b074370804c3a2",
+      "gated": false
+     }
+    }
+   ],
+   "recipe": {
+    "steps": 10,
+    "cfg": 1,
+    "sampler": "euler",
+    "sizeStep": 16,
+    "frameStep": 4,
+    "fps": 24,
+    "decode": 3500,
+    "decodeStep": 2,
+    "speech": ["<S> ", " <E>"],
+    "sound": ["<AUDCAP> ", " <ENDAUDCAP>"]
+   },
+   "qualities": [
+    {"id": "quick", "title": "Quick", "pixels": 163840, "steps": 6},
+    {"id": "good", "title": "Good", "pixels": 245760},
+    {"id": "best", "title": "Best", "pixels": 393216}
+   ],
+   "seconds": [2, 3, 5],
+   "abilities": ["start", "sound"],
+   "speed": {"pixels": 163840, "frames": 121, "steps": 10, "seconds": 470, "from": "guess"},
+   "civitai": [],
+   "hub": ["kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers", "kandinskylab/Kandinsky-6.0-Lite-5s-Diffusers"]
   },
   {
    "id": "klein4",
@@ -397,8 +495,7 @@
      }
     }
    ],
-   "recipe": {"steps": 8, "cfg": 1, "sampler": "euler",
-    "sigmas": "1.0,0.978453,0.95418,0.926626,0.89508,0.845148,0.704534,0.414568,0.0", "sizeStep": 32},
+   "recipe": {"steps": 8, "cfg": 1, "sampler": "euler", "sigmas": "1.0,0.978453,0.95418,0.926626,0.89508,0.845148,0.704534,0.414568,0.0", "sizeStep": 32},
    "qualities": [
     {"id": "quick", "title": "Quick", "pixels": 262144},
     {"id": "good", "title": "Good", "pixels": 589824},
@@ -524,7 +621,18 @@
      }
     }
    ],
-   "recipe": {"steps": 3, "cfg": 1, "sampler": "lcm", "shift": 5, "sigmas": "1.0,0.757,0.522,0.0", "decode": 8000, "decodeStep": 1, "sizeStep": 32, "frameStep": 4, "fps": 24},
+   "recipe": {
+    "steps": 3,
+    "cfg": 1,
+    "sampler": "lcm",
+    "shift": 5,
+    "sigmas": "1.0,0.757,0.522,0.0",
+    "decode": 8000,
+    "decodeStep": 1,
+    "sizeStep": 32,
+    "frameStep": 4,
+    "fps": 24
+   },
    "qualities": [
     {"id": "quick", "title": "Quick", "pixels": 262144},
     {"id": "good", "title": "Good", "pixels": 399360},

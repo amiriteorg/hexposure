@@ -12,6 +12,8 @@ class CatalogueTest {
     private val roles = setOf("model", "diffusion", "high_noise", "clip_l", "clip_g", "t5xxl", "llm", "llm_vision", "vae", "audio_vae", "tae", "hires_model")
     // Becomes a LoRA in run().
     private val extras = setOf("boost")
+    // Civitai has no name for these. Looked up on 1 January 2027.
+    private val notOnCivitai = setOf("kandinsky6")
 
     @Test fun everyFileIsPinnedAndHasAChecksum() {
         val files = catalogue.families.flatMap { f -> f.variants.map { it.file } + f.parts.map { it.file } } + catalogue.upscalers.map { it.file }
@@ -31,7 +33,7 @@ class CatalogueTest {
             assertTrue(family.id, family.makes == "picture" || family.makes == "video")
             assertTrue(family.id, family.qualities.isNotEmpty())
             assertTrue(family.id, family.licence.url.startsWith("https://"))
-            assertTrue(family.id, family.civitai.isNotEmpty() && family.hub.isNotEmpty())
+            assertTrue(family.id, family.hub.isNotEmpty() && (family.civitai.isNotEmpty() || family.id in notOnCivitai))
             assertTrue(family.id, (family.variants.map { it.role } + family.parts.filter { it.extra == null }.map { it.role }).all { it in roles })
             assertTrue(family.id, family.parts.filter { it.extra != null }.all { it.role in extras })
             assertEquals(family.id, family.qualities.any { it.boost }, family.recipe.boost != null && family.parts.any { it.role == "boost" })

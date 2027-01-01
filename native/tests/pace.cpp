@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <thread>
 
@@ -22,13 +23,14 @@ static void expect(const char* what, int got, int want) {
 
 int main() {
     setenv("GGML_HEXAGON_POWER", "0", 1);
+    setenv("GGML_HEXAGON_PROFILE", "4", 1);
     auto* reg     = ggml_backend_hexagon_reg();
     auto* dev     = ggml_backend_reg_dev_get(reg, 0);
     auto* backend = ggml_backend_dev_init(dev, nullptr);
     if (!backend) return 1;
     auto* power = reinterpret_cast<int (*)()>(dlsym(dlopen("libcdsprpc.so", RTLD_NOW | RTLD_NOLOAD), "hexdry_power"));
     if (!power) return 1;
-    for (const char* name : {"ggml_backend_hexagon_set_power", "ggml_backend_hexagon_set_pause", "ggml_backend_hexagon_rest"})
+    for (const char* name : {"ggml_backend_hexagon_set_power", "ggml_backend_hexagon_set_pause", "ggml_backend_hexagon_rest", "ggml_backend_hexagon_times"})
         expect(name, ggml_backend_reg_get_proc_address(reg, name) != nullptr, 1);
 
     auto* ctx = ggml_init({16 << 20, nullptr, true});
@@ -77,6 +79,15 @@ int main() {
     ggml_backend_hexagon_set_power(0);
     ggml_backend_graph_compute(backend, graph);
     expect("never works at rest", power(), 1);
+
+    char text[2000], cut[8];
+    ggml_backend_hexagon_times(nullptr, 0, true);
+    expect("has no times after a reset", (int) ggml_backend_hexagon_times(text, sizeof(text), false), 0);
+    ggml_backend_graph_compute(backend, graph);
+    const size_t whole = ggml_backend_hexagon_times(text, sizeof(text), false);
+    expect("counts every step of one kind", strstr(text, "200 x  MUL_MAT  1024:1024 x 1024:64 -> 1024:64") != nullptr, 1);
+    expect("never writes more than it may", ggml_backend_hexagon_times(cut, sizeof(cut), true) == whole && strlen(cut) == 7, 1);
+    printf("%s", text);
 
     ggml_backend_buffer_free(buffer);
     ggml_backend_free(backend);

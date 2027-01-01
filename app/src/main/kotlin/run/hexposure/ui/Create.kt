@@ -76,6 +76,7 @@ fun CreateScreen(studio: Studio) {
                     form.prompt, if (family?.video == true) "What happens? Say what moves, how the camera moves, and what is heard." else "What do you want to see?",
                     Modifier.fillMaxWidth(), lines = 10, minLines = 2,
                 ) { studio.change(form.copy(prompt = it)) }
+                if (family?.recipe?.speech != null) Soft("Words in \"quotation marks\" are spoken. A line that begins with \"Sound:\" says what else is heard.", Modifier.padding(top = 8.dp))
             }
             if (family != null) Given(studio, form, family, ::photo)
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
@@ -268,7 +269,7 @@ private fun More(studio: Studio, form: Form, family: Family, close: () -> Unit) 
         if (family.can("negative")) Field(form.negative, "What should not be in it", lines = 4) { studio.change(form.copy(negative = it)) }
         if (!family.video && family.can("start") && form.start != null) Turn("How much may change", form.strength, 0.1..1.0) { studio.change(form.copy(strength = it)) }
         Number("Seed. The same number and the same settings give the same picture.", form.seed?.toString().orEmpty(), "Random") { studio.change(form.copy(seed = it.toLongOrNull()?.takeIf { n -> n in 0..4294967295L })) }
-        Number("Steps. This model was made for ${family.recipe.steps}.", form.steps?.toString().orEmpty(), "${family.recipe.steps}") { studio.change(form.copy(steps = it.toIntOrNull()?.coerceIn(1, 60))) }
+        Number("Steps. This model was made for ${family.recipe.steps}.", form.steps?.toString().orEmpty(), "${studio.app.planner.quality(family, form.quality).steps ?: family.recipe.steps}") { studio.change(form.copy(steps = it.toIntOrNull()?.coerceIn(1, 60))) }
         if (family.can("negative")) Number("How strictly it follows your words", form.cfg?.toString().orEmpty(), "${family.recipe.cfg}", KeyboardType.Decimal) { studio.change(form.copy(cfg = it.toDoubleOrNull()?.coerceIn(1.0, 20.0))) }
     }
     Row(Modifier.padding(20.dp), Arrangement.spacedBy(8.dp)) {

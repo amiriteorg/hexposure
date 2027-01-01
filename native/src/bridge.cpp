@@ -72,6 +72,28 @@ struct Rest {
     ~Rest() { npu("ggml_backend_hexagon_rest"); }
 };
 
+// Writes into the report where the NPU's time went, for everything between its making and its end.
+struct Times {
+    using Call = size_t (*)(char*, size_t, bool);
+    static Call call() {
+        ggml_backend_reg_t reg = ggml_backend_reg_by_name("HTP");
+        return reg ? reinterpret_cast<Call>(ggml_backend_reg_get_proc_address(reg, "ggml_backend_hexagon_times")) : nullptr;
+    }
+    Times() {
+        if (Call times = call()) times(nullptr, 0, true);
+    }
+    ~Times() {
+        Call times = call();
+        if (!times) return;
+        std::vector<char> text(12000);
+        if (times(text.data(), text.size(), true) == 0) return;
+        std::stringstream lines(text.data());
+        std::string line;
+        log_line(ANDROID_LOG_INFO, "Where the time went on the AI processor:");
+        for (int i = 0; i < 40 && std::getline(lines, line); ++i) log_line(ANDROID_LOG_INFO, line.c_str());
+    }
+};
+
 // --- settings ---
 class Settings {
 public:
@@ -408,6 +430,7 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_run(JNIEnv* env, jclass,
     auto* ctx = reinterpret_cast<sd_ctx_t*>(handle);
     if (!ctx || !target) return -1;
     Rest rest;
+    Times times;
     Settings s(env, settings);
     Listener listener(env, target);
     listener.ctx = ctx;

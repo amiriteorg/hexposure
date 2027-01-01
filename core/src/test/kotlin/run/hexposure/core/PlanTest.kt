@@ -106,6 +106,25 @@ class PlanTest {
         assertEquals(3, plan.steps)
     }
 
+    @Test fun plansKandinsky() {
+        fun words(text: String) = planner.plan(wish("kandinsky6").copy(prompt = text), onePlus15).run("prompt").single()
+        val plan = planner.plan(wish("kandinsky6", "quick").copy(seconds = 3), onePlus15)
+        assertEquals(Triple(544, 304, 73), Triple(plan.width, plan.height, plan.frames))
+        assertEquals(listOf("6"), plan.run("steps")); assertEquals(6, plan.steps)
+        assertEquals(listOf("10"), planner.plan(wish("kandinsky6", "good"), onePlus15).run("steps"))
+        assertEquals(listOf("12"), planner.plan(wish("kandinsky6", "quick").copy(steps = 12), onePlus15).run("steps"))
+        // The engine has the list of steps that the model was distilled for, and uses it when nobody gives another one.
+        assertTrue(plan.run("sigmas").isEmpty() && plan.run("scheduler").isEmpty() && plan.run("shift").isEmpty())
+        assertTrue(plan.open("tae")!!.endsWith("taehv-hunyuan-f16.safetensors"))
+        assertEquals(null, plan.open("vae"))
+        assertEquals(null, plan.open("max_vram"))
+        assertEquals("She smiles: <S> Good morning. <E> Then “ ” and a cup.", words("She smiles: \"Good morning.\" Then “ ” and a cup."))
+        assertEquals("A man says <S> hi <E>\n<AUDCAP> rain on a roof <ENDAUDCAP>", words("A man says “hi”\nSound: rain on a roof"))
+        // Marks that somebody wrote stay as they are.
+        assertEquals("<S> hi <E> \"no\"", words("<S> hi <E> \"no\""))
+        assertEquals("a \"b\"", planner.plan(wish("ltx25").copy(prompt = "a \"b\""), onePlus15).run("prompt").single())
+    }
+
     /** The engine's own list ends with a step from 0.001 to 0. It takes as long as the others and changes nothing. */
     @Test fun wastesNoStep() {
         val picture = arrayOf(Given("start", "/a.jpg"))

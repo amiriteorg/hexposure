@@ -108,7 +108,7 @@ class EngineService : Service() {
                 Os.setenv("ADSP_LIBRARY_PATH", "$folder;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp", true)
                 System.loadLibrary("hexposure")
                 // At rest until there is work: otherwise the AI processor would run at its highest clock from the first video until the app is closed.
-                Native.start(Native.bytes(listOf("ADSP_LIBRARY_PATH=$folder;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp", "GGML_HEXAGON_POWER=0")))
+                Native.start(Native.bytes(listOf("ADSP_LIBRARY_PATH=$folder;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp", "GGML_HEXAGON_POWER=0", "GGML_HEXAGON_PROFILE=4")))
                 ready = true
                 val (devices, version) = Native.devices() to Native.version()
                 tell { it.copy(devices = devices, version = version) }

@@ -46,6 +46,16 @@ class DetectTest {
         assertEquals(Fit.CONVERTED, look(gguf("lumina2", Triple("cap_embedder.0.weight", 12, listOf(2560, 64)))).fit)
     }
 
+    @Test fun knowsKandinskyAndItsParts() {
+        val main = look(safetensors(
+            Triple("audio_text_transformer_blocks.0.attn.key_norm.weight", "F32", listOf(64)), Triple("audio_text_embeddings.in_layer.weight", "F32", listOf(896, 3584)),
+            Triple("transformer_blocks.0.feed_forward.in_layer.weight", "I8", listOf(7168, 1792)), notes = mapOf("convrot" to "true"),
+        ))
+        assertEquals("Kandinsky 6", main.engine); assertEquals("diffusion", main.role); assertEquals(Fit.FAST, main.fit)
+        val small = look(safetensors(Triple("encoder.0.weight", "F16", listOf(64, 3, 3, 3)), Triple("decoder.1.weight", "F16", listOf(256, 16, 3, 3)), Triple("decoder.3.conv.0.weight", "F16", listOf(256, 512, 3, 3))))
+        assertEquals("tae", small.role); assertEquals(Kind.PART, small.kind)
+    }
+
     @Test fun tellsLorasApart() {
         fun lora(name: String, width: Long) = look(safetensors(Triple(name, "F16", listOf(16, width))))
         assertEquals("Z-Image", lora("diffusion_model.layers.0.attention.to_q.lora_A.weight", 3840).engine)

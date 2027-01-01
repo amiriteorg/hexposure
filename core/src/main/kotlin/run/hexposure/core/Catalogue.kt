@@ -117,6 +117,10 @@ data class Recipe(
     val decode: Int = 0,
     /** How many of the model's own pictures the decoder takes at once, where its usual number needs too much memory. */
     val decodeStep: Int? = null,
+    /** What the model wants to see before and after words that somebody says. */
+    val speech: List<String>? = null,
+    /** The same around a description of what is heard. */
+    val sound: List<String>? = null,
 )
 
 @Serializable
@@ -125,7 +129,15 @@ data class SecondPass(val scale: Int, val sigmas: String) {
 }
 
 @Serializable
-data class Quality(val id: String, val title: String, val pixels: Long, val secondPass: Boolean = false, val boost: Boolean = false)
+data class Quality(
+    val id: String,
+    val title: String,
+    val pixels: Long,
+    val secondPass: Boolean = false,
+    val boost: Boolean = false,
+    /** Where fewer steps than the recipe's lose little. */
+    val steps: Int? = null,
+)
 
 /** Fewer steps, with the LoRA that the family has as the part `boost`. */
 @Serializable
