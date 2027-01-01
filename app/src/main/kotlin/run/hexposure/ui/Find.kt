@@ -224,7 +224,15 @@ private fun Line(studio: Studio, find: Find, file: FindFile, finding: Finding?, 
             finding?.fit == Fit.NO -> finding.problem ?: "This phone can't use it."
             else -> line
         },
-        enabled = !here && !checking, trailing = { if (!here) Box(Modifier.padding(start = 12.dp)) { Soft(if (finding != null && finding.fit != Fit.NO) "Added" else "Get") } },
+        enabled = !here && !checking, trailing = {
+            if (!here) Box(Modifier.padding(start = 12.dp)) {
+                when {
+                    checking || finding?.fit == Fit.NO -> Unit
+                    finding != null -> Soft("Added")
+                    else -> Text("Get", color = Ink.light, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        },
         onClick = get,
     )
 }

@@ -11,7 +11,8 @@ leaves the phone.
   it downloads it, and says if the phone can use it.
 
 **Status, 1 January 2027: early.** The app works from start to finish in an emulator, on its ordinary processor. Nobody has
-run it on a phone's AI processor yet, so the speed is unknown and there is no download yet.
+run it on a phone's AI processor yet, so the speed is unknown. There is a [test build](https://github.com/amiriteorg/hexposure/releases) for
+people who don't mind problems.
 
 It is made for the Snapdragon 8 Elite Gen 5 with 16 GB memory (OnePlus 15). Phones with the 8 Elite, 8 Gen 3 and 8 Gen 2
 have the needed processor too, but less memory and speed.
