@@ -10,9 +10,10 @@ leaves the phone.
 - **Models and LoRAs** straight from Hugging Face, Civitai and Civitai Red. The app reads the start of each file before
   it downloads it, and says if the phone can use it.
 
-**Status, 1 January 2027: early.** The app works from start to finish in an emulator, on its ordinary processor. Nobody has
-run it on a phone's AI processor yet, so the speed is unknown. There is a [test build](https://github.com/amiriteorg/hexposure/releases) for
-people who don't mind problems.
+**Status, 1 January 2027: early, but it runs on a phone.** The first video on a phone's AI processor was made that day, on a
+OnePlus 15: five seconds at 544 × 736 with Wan 2.2 5B, in less than three and a half minutes. It had lines through the middle,
+which version 0.1.1 repairs. LTX-2.5 hasn't been tried on a phone yet. There is a
+[test build](https://github.com/amiriteorg/hexposure/releases) for people who don't mind problems.
 
 It is made for the Snapdragon 8 Elite Gen 5 with 16 GB memory (OnePlus 15). Phones with the 8 Elite, 8 Gen 3 and 8 Gen 2
 have the needed processor too, but less memory and speed.
@@ -46,8 +47,9 @@ With `HOST=root@server tools/apk.sh phone`, the engine is built on a server and 
 ## Tests
 
 ```sh
-./gradlew :app:connectedPhoneDebugAndroidTest   # writes videos on a phone or emulator and reads them back
 ./gradlew :core:test                        # fast, without a network
+./gradlew :app:connectedPhoneDebugAndroidTest   # on a phone or emulator: writes videos and reads them back, and the download list
+sh tools/test-native.sh                     # how large pictures are cut into pieces, with the real engine code
 HEXPOSURE_ONLINE=1 ./gradlew :core:test     # also asks Hugging Face and Civitai, and reads every model's header
 python3 tools/testlog.py
 ```

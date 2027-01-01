@@ -1,7 +1,36 @@
 # What we found
 
 Everything here was checked between 31 December 2026 and 1 January 2027. **Measured** means that we ran it ourselves.
-**Read** means that it is on the maker's page. Nothing has been measured on a phone yet.
+**Read** means that it is on the maker's page. Only one job has been measured on a phone so far.
+
+## The first video from a phone
+
+OnePlus 15 (Snapdragon 8 Elite Gen 5, 16 GB), version 0.1.0, Wan 2.2 5B with 3 steps, 544 × 736, 121 frames. It took at most
+3 minutes and 26 seconds, from the times of two files. We have no log of it yet, so we can't say what each part took.
+
+It had a line down the middle, one across, and looked soft. The line is explained and repaired:
+
+- The decoder wanted 5.7 GB in one go, and the phone refused. The engine then tried again with four pieces of exactly half the
+  width and height. Its sum for the overlap of the pieces gave **zero** there, so nothing hid the joins. We measured the jump
+  in the phone's video: 17 and 19 at the lines, 2.3 elsewhere. `native/tests/tiling.cpp` shows the fault and the repair.
+- The app now asks for one frame at a time from the start, which needs a third of the memory, and no pieces.
+
+The softness has a second cause: we had used the wrong sampler. See Wan 2.2 5B under the settings below.
+
+## Memory that turning it into a video needs
+
+Measured with the stand-in for the phone's driver. The model itself comes on top.
+
+| Model, size | All at once | The engine's own parts | Our parts |
+| --- | --- | --- | --- |
+| Wan 2.2 5B, 544 × 736, 5 s | 5.7 GB | 6.3 GB | **1.8 GB** |
+| Wan 2.2 5B, 1280 × 704, 5 s | | 11.4 GB | **3.6 GB** |
+| Wan 2.2 14B, 832 × 480, 5 s | | fails, see below | **1.0 GB** |
+| LTX-2.5, 832 × 480, 5 s | 5.3 GB | 1.3 GB | 1.3 GB |
+| LTX-2.5, 1280 × 704, 10 s | | 2.7 GB | 2.7 GB, or 1.2 GB in pieces |
+
+The finished frames take ordinary memory too: 3.3 GB for ten seconds at 1280 × 704. The engine held them twice while it
+joined the parts. Now it holds them once.
 
 ## Which video model
 
@@ -10,11 +39,28 @@ Everything here was checked between 31 December 2026 and 1 January 2027. **Measu
 | **LTX-2.5 distilled** (22B) | Our main model. Picture and sound together, from words or a start picture. Nearest to MiniMax H3 among the models that the EU may use | LTX-2.x Community: free for companies under $10 million a year |
 | **Wan 2.2 5B** (FastWan, 3 steps) | The light choice. No sound | Apache 2.0 |
 | **Wan 2.2 14B, picture to video** (4 steps) | Strong movement, but two files of 8.6 GB and no sound | Apache 2.0 |
-| **Kandinsky 6.0 Lite, distilled** | Next to try: 5 seconds with sound at 864 × 480 in a file of 3.25 GB (`kabachuha/Kandinsky-6.0-Lite-distill-5s-int8-convrot`). The engine doesn't know it yet | MIT |
+| **Kandinsky 6.0 Lite, distilled** (3B) | Small in memory: a file of 3.25 GB, with sound and lip movement, 864 × 480. Not small in work: see the next table. The engine doesn't know it yet, and we haven't seen its videos ourselves | MIT |
 | **Wan 2.2 Animate 2** (14B) | Later: a character that moves like somebody in another video. The engine doesn't know it yet | Apache 2.0 |
 | **MiniMax H3** | Not used. Its licence leaves out the EU, the UK, South Korea and the US, also for the finished videos | MiniMax |
 | **MAGI-2** | 965 GB | |
 | **Stand-In** | Only for Wan's models that start from words | Apache 2.0 |
+
+### How much work each one is
+
+Worked out from the size of each model, the number of steps and the number of places it looks at, for about 5 seconds. Not
+measured. Our clip from a phone with Wan 2.2 5B is 1.
+
+| Model and quality | Size | Work |
+| --- | --- | --- |
+| Wan 2.2 5B, Good | 544 × 736 | 1 |
+| LTX-2.5, Fast (two steps) | 768 × 448 | 1 |
+| LTX-2.5, Good (two passes) | 768 × 448 | 2.4 |
+| LTX-2.5, Best (two passes) | 1280 × 704 | 7 |
+| Kandinsky 6.0 Lite, 10 steps | 864 × 480 | 17 |
+
+LTX-2.5 looks at blocks of 32 × 32 dots and 8 frames, Kandinsky at blocks of 16 × 16 dots and 4 frames. That's eight times as
+many blocks, and the work grows faster than their number. LTX-2.5 also has to read its 21.5 GB from storage in every step, which
+this table leaves out.
 
 ## Files that the AI processor can read
 
@@ -30,8 +76,11 @@ The exact files, with version, size and SHA-256, are in `core/src/main/resources
 | --- | --- | --- |
 | LTX-2.5 distilled | 8 steps at `1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0`, Euler, no guidance | Measured: clearly better than the engine's own schedule |
 | LTX-2.5, second pass | The ×2 enlarger, then 3 steps at `0.85, 0.725, 0.421875, 0.0` | Measured: 384 × 256 became a sharp 768 × 512 with steady movement |
-| LTX-2.5, two steps | The LoRA `lvladikov/LTX-2.5-Stage1-Distill-2step-LoRA` with `1.0, 0.909375, 0.0`. Its maker calls it good for previews only | Being tried |
+| LTX-2.5, two steps (the quality "Fast") | The LoRA `lvladikov/LTX-2.5-Stage1-Distill-2step-LoRA` with `1.0, 0.909375, 0.0` and Euler a. Its maker calls it good for previews | Measured at 512 × 320 from words: as good as eight steps to our eyes. From a start picture, the animal changed halfway |
 | Qwen Image 2.1 Turbo | `1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0` | Measured: the engine's own schedule gives a bad picture. This one is being tried |
+| Wan 2.2 5B (FastWan) | **LCM** sampler, 3 steps at `1.0, 0.757, 0.522, 0.0`, no guidance. Not Euler: this model guesses the finished video at each step and adds new noise | Read on its page; the comparison is running |
+| Wan 2.2 14B (lightx2v, 4 steps) | Euler at `1.0, 0.9375, 0.8333, 0.625, 0.0`, two steps with each half | Read in the makers' code |
+| Z-Image Turbo, Krea 2 Turbo | 8 even steps with a shift of 3, and of 3.158 (Krea's "mu 1.15"). The engine's own list ends with a step from 0.001 to 0, which takes as long as the others and changes nothing | Read; the comparison is running |
 | FLUX.2 Klein 4B, Z-Image Turbo, FLUX.3 Image Klein | 4, 8 and 4 steps | Measured at 4 bits and 512 × 512: very good, very good, and good with a slight texture |
 | FLUX.2 Klein 4B, editing | Same model, with a photo and "make it winter" | Measured: very good |
 
@@ -55,6 +104,10 @@ far was 4.4 in 100,000.
 
 Not reported yet.
 
+- Pieces of exactly half the picture get no overlap, so a large video has a line through the middle.
+- With one frame at a time, the decoder of Wan 2.1 and Wan 2.2 14B returns its memory of the last frame instead of the
+  picture. The same happens when a single frame is left over at the end, as with 81 frames and the engine's own setting.
+- The parts of a long video are held in memory twice while they are joined.
 - LTX-2.5 files in BF16 crash the engine.
 - The ordinary-processor attention reads F16 wrongly.
 - Converting a file squeezes the shape of its norm weights.
