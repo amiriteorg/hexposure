@@ -109,6 +109,9 @@ def make(station, family, args):
     stage = None
     for state in station.follow():
         now = state["now"]
+        # When another job waits, it takes the place of this one at once.
+        if any(m["id"] == number for m in state["ready"]):
+            break
         if not now or now["id"] != number:
             continue
         here = (now["stage"], now["step"] if args.steps_too else None)
@@ -117,8 +120,6 @@ def make(station, family, args):
             print(f"{now['seconds']:7.1f} s  {now['stage']} {now['step'] or ''}{'/' + str(now['steps']) if now['steps'] else ''} {now['stepSeconds'] or ''}", flush=True)
         if now["stage"] in ("FAILED", "STOPPED"):
             sys.exit(now.get("error") or "stopped")
-        if now["stage"] == "DONE":
-            break
     made = next(m for m in state["ready"] if m["id"] == number)
     folder = Path(args.out)
     folder.mkdir(parents=True, exist_ok=True)
