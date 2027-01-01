@@ -1,0 +1,758 @@
+{
+ "format": 1,
+ "families": [
+  {
+   "id": "ltx25",
+   "title": "LTX-2.5",
+   "makes": "video",
+   "line": "Video with sound, from words or pictures. The best all-round choice.",
+   "engine": "LTXAV",
+   "licence": {
+    "name": "LTX-2.x Community",
+    "url": "https://huggingface.co/Lightricks/LTX-2.5",
+    "note": "Free for people, and for companies that earn less than $10 million a year."
+   },
+   "variants": [
+    {
+     "id": "ltx25-8bit",
+     "title": "8-bit",
+     "line": "Closest to the original. Twice as large, for graphics cards with 16 GB or more.",
+     "ram": 15,
+     "role": "diffusion",
+     "file": {
+      "repo": "comfyicu/LTX-2.5",
+      "path": "diffusion_models/ltx-2.5-22b-distilled-transformer-comfy-int8-convrot.safetensors",
+      "rev": "1026e00f808dbd9601911479b22d65b760737dc8",
+      "size": 21504034224,
+      "sha256": "c4279eeff115cbeaca494bd2183e7d768c38fe85a184dc6afbb7159157c44334"
+     }
+    },
+    {
+     "id": "ltx25-4bit",
+     "title": "4-bit",
+     "line": "Fits a card with 12 GB. Details differ a little from the original.",
+     "role": "diffusion",
+     "file": {
+      "repo": "neuregex/LTX-2.5-w4a8-comfy",
+      "path": "diffusion_models/ltx-2.5-22b-distilled-transformer-w4a8.safetensors",
+      "rev": "3ed7991ccda2b07db86e9ba197e2049fde768070",
+      "size": 12520363000,
+      "sha256": "03b7d238782ba662eafdf69153a0a0431329f64796f34b6b6d2b8e458b406c3b"
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "llm",
+     "title": "Text model",
+     "file": {
+      "repo": "neuregex/LTX-2.5-w4a8-comfy",
+      "path": "text_encoders/gemma4-12b-with-proj-ltx-2.5-w4a8.safetensors",
+      "rev": "3ed7991ccda2b07db86e9ba197e2049fde768070",
+      "size": 10604341102,
+      "sha256": "7f648e141124a46b64deecab34132f6b97bbc65dd9738081761e815455bc89c1"
+     }
+    },
+    {
+     "role": "vae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "comfyicu/LTX-2.5",
+      "path": "vae/ltx-2.5-video-vae-bf16.safetensors",
+      "rev": "1026e00f808dbd9601911479b22d65b760737dc8",
+      "size": 1472223346,
+      "sha256": "847e14ca7f3355debca0cea4eaa24ac0fbcdf0061da054ac89ca638a869ddba3"
+     }
+    },
+    {
+     "role": "audio_vae",
+     "title": "Sound decoder",
+     "file": {
+      "repo": "comfyicu/LTX-2.5",
+      "path": "vae/ltx-2.5-audio-vae-bf16.safetensors",
+      "rev": "1026e00f808dbd9601911479b22d65b760737dc8",
+      "size": 364866540,
+      "sha256": "c52733d37f6a7fb7949c3dc0fb468c6cb2169e4d836983a73babb9f0d54837a5"
+     }
+    },
+    {
+     "role": "hires_model",
+     "title": "Second pass",
+     "file": {
+      "repo": "comfyicu/LTX-2.5",
+      "path": "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+      "rev": "1026e00f808dbd9601911479b22d65b760737dc8",
+      "size": 995778752,
+      "sha256": "eb5a71fe4068ee87ccdb1c3aa635e547ca76bd2d30ae20ae889f2c325c0677e8"
+     }
+    },
+    {
+     "role": "helper",
+     "title": "Writes your words out",
+     "file": {
+      "repo": "Comfy-Org/gemma-4",
+      "path": "text_encoders/gemma4_e2b_it_int8_convrot.safetensors",
+      "rev": "63d0f7c476756b88910170c1df75e2384ea1af31",
+      "size": 5199997904,
+      "sha256": "efeca0fcad2f863e5ed0a75e3af952b72bc963604c1dda6d20aee87a32b17566"
+     },
+     "extra": "Turns a short description into the long one that LTX-2.5 works best with."
+    }
+   ],
+   "recipe": {
+    "steps": 8,
+    "cfg": 1.0,
+    "sizeStep": 64,
+    "frameStep": 8,
+    "fps": 24
+   },
+   "qualities": [
+    {
+     "id": "quick",
+     "title": "Quick",
+     "pixels": 368640
+    },
+    {
+     "id": "good",
+     "title": "Good",
+     "pixels": 589824,
+     "secondPass": true
+    },
+    {
+     "id": "best",
+     "title": "Best",
+     "pixels": 921600,
+     "secondPass": true
+    },
+    {
+     "id": "most",
+     "title": "Full HD",
+     "pixels": 2073600,
+     "secondPass": true
+    }
+   ],
+   "seconds": [
+    3,
+    5,
+    8,
+    10
+   ],
+   "abilities": [
+    "start",
+    "end",
+    "sound",
+    "lora",
+    "improve"
+   ],
+   "civitai": [
+    "LTXV 2.5"
+   ],
+   "hub": [
+    "Lightricks/LTX-2.5"
+   ]
+  },
+  {
+   "id": "wan14b",
+   "title": "Wan 2.2 14B, from a picture",
+   "makes": "video",
+   "line": "Makes your picture move. Civitai has the most LoRAs for this one.",
+   "engine": "Wan 2.2 I2V",
+   "licence": {
+    "name": "Apache 2.0",
+    "url": "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B"
+   },
+   "variants": [
+    {
+     "id": "wan14b-fp8",
+     "title": "8-bit",
+     "line": "Four steps. Two models of 14 GB take turns.",
+     "role": "diffusion",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 14294742832,
+      "sha256": "5471a457b6ac404202a5fbe6c11595a3d5641fc766b00f38763f72303fffc21e"
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "high_noise",
+     "title": "First half of the model",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 14294742832,
+      "sha256": "6122e79d55e0f235698d11d657f3b196c5273c830da00b2b013c5a048d5e6a42"
+     }
+    },
+    {
+     "role": "t5xxl",
+     "title": "Text model",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/text_encoders/umt5_xxl_int8_convrot.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 5690749617,
+      "sha256": "79e9ab4946df522669350682a59efd9d9cf4f5db84b2e6f7e4e56d3647247c57"
+     }
+    },
+    {
+     "role": "vae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/vae/wan_2.1_vae.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 253815318,
+      "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b"
+     }
+    },
+    {
+     "role": "fast_high",
+     "title": "Four steps, first half",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 1226977424,
+      "sha256": "d176c808d6fc461999b68e321efcb7501b20b8c3797523ed0df14f7d1deff11e"
+     }
+    },
+    {
+     "role": "fast_low",
+     "title": "Four steps, second half",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 1226977424,
+      "sha256": "024f21de095bc8fad9809ded3e9e49a2e170dcf27075da8145ba7d60d8aab7f9"
+     }
+    },
+    {
+     "role": "between",
+     "title": "Smooth movement",
+     "file": {
+      "repo": "Comfy-Org/frame_interpolation",
+      "path": "frame_interpolation/rife_v4.26.safetensors",
+      "rev": "aa7009be4d1471ea0bac91d6fe4d7e4b637cbbfc",
+      "size": 22674688,
+      "sha256": "151874592c877740e5db11522f4514df569eeafb0a0fcb2696f16e9e8d317c94"
+     }
+    }
+   ],
+   "recipe": {
+    "steps": 4,
+    "cfg": 1.0,
+    "sizeStep": 16,
+    "frameStep": 4,
+    "fps": 16,
+    "needs": "start"
+   },
+   "qualities": [
+    {
+     "id": "quick",
+     "title": "Quick",
+     "pixels": 262144
+    },
+    {
+     "id": "good",
+     "title": "Good",
+     "pixels": 399360
+    },
+    {
+     "id": "best",
+     "title": "Best",
+     "pixels": 921600
+    }
+   ],
+   "seconds": [
+    2,
+    3,
+    5
+   ],
+   "abilities": [
+    "start",
+    "end",
+    "negative",
+    "lora"
+   ],
+   "civitai": [
+    "Wan Video 2.2 I2V-A14B"
+   ],
+   "hub": [
+    "Wan-AI/Wan2.2-I2V-A14B"
+   ]
+  },
+  {
+   "id": "wan14b_words",
+   "title": "Wan 2.2 14B, from words",
+   "makes": "video",
+   "line": "Video from a description alone. No sound.",
+   "engine": "Wan 2.x",
+   "licence": {
+    "name": "Apache 2.0",
+    "url": "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B"
+   },
+   "variants": [
+    {
+     "id": "wan14b_words-fp8",
+     "title": "8-bit",
+     "line": "Four steps. Two models of 14 GB take turns.",
+     "role": "diffusion",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp8_scaled.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 14293923632,
+      "sha256": "e71b96d7c82e638694c5e7fb98fac4bfb0e4ddc5fbbb4b1df40da8f0f1278a97"
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "high_noise",
+     "title": "First half of the model",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp8_scaled.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 14293923632,
+      "sha256": "cad711ae211c8b23455ec68cd6a190a33a3d874234a77eb57266d73f8f0e6c9f"
+     }
+    },
+    {
+     "role": "t5xxl",
+     "title": "Text model",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/text_encoders/umt5_xxl_int8_convrot.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 5690749617,
+      "sha256": "79e9ab4946df522669350682a59efd9d9cf4f5db84b2e6f7e4e56d3647247c57"
+     }
+    },
+    {
+     "role": "vae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/vae/wan_2.1_vae.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 253815318,
+      "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b"
+     }
+    },
+    {
+     "role": "fast_high",
+     "title": "Four steps, first half",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 1226977424,
+      "sha256": "698321cb86bd30c4af06c9b84e656a1048c8cb54e06d50694536fb5de37fde41"
+     }
+    },
+    {
+     "role": "fast_low",
+     "title": "Four steps, second half",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/loras/wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 1226977424,
+      "sha256": "ec95216e614b3c132c11bfb387b11feedf62163150ccc9068bca8a189771e75a"
+     }
+    },
+    {
+     "role": "between",
+     "title": "Smooth movement",
+     "file": {
+      "repo": "Comfy-Org/frame_interpolation",
+      "path": "frame_interpolation/rife_v4.26.safetensors",
+      "rev": "aa7009be4d1471ea0bac91d6fe4d7e4b637cbbfc",
+      "size": 22674688,
+      "sha256": "151874592c877740e5db11522f4514df569eeafb0a0fcb2696f16e9e8d317c94"
+     }
+    }
+   ],
+   "recipe": {
+    "steps": 4,
+    "cfg": 1.0,
+    "sizeStep": 16,
+    "frameStep": 4,
+    "fps": 16
+   },
+   "qualities": [
+    {
+     "id": "quick",
+     "title": "Quick",
+     "pixels": 262144
+    },
+    {
+     "id": "good",
+     "title": "Good",
+     "pixels": 399360
+    },
+    {
+     "id": "best",
+     "title": "Best",
+     "pixels": 921600
+    }
+   ],
+   "seconds": [
+    2,
+    3,
+    5
+   ],
+   "abilities": [
+    "negative",
+    "lora"
+   ],
+   "civitai": [
+    "Wan Video 2.2 T2V-A14B"
+   ],
+   "hub": [
+    "Wan-AI/Wan2.2-T2V-A14B"
+   ]
+  },
+  {
+   "id": "krea2",
+   "title": "Krea 2 Turbo",
+   "makes": "picture",
+   "line": "Natural, photographic pictures with many styles to add.",
+   "engine": "Krea2",
+   "licence": {
+    "name": "Krea 2 Community",
+    "url": "https://huggingface.co/krea/Krea-2-Turbo",
+    "note": "Read the licence before you use the pictures in a business."
+   },
+   "variants": [
+    {
+     "id": "krea2-8bit",
+     "title": "8-bit",
+     "line": "Eight steps.",
+     "role": "diffusion",
+     "file": {
+      "repo": "Comfy-Org/Krea-2",
+      "path": "diffusion_models/krea2_turbo_int8_convrot.safetensors",
+      "rev": "588feaf955b08b9ac4723eeb751752ab045dba71",
+      "size": 13492686496,
+      "sha256": "8e4eeda70dd5037ab1ba2bef6b417f9f901e26093117cf397f741fc1fdaaf3f1"
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "llm",
+     "title": "Text model",
+     "file": {
+      "repo": "Comfy-Org/Krea-2",
+      "path": "text_encoders/qwen3vl_4b_int8_convrot.safetensors",
+      "rev": "588feaf955b08b9ac4723eeb751752ab045dba71",
+      "size": 4858559240,
+      "sha256": "32de113cbf8282b02cbff0794b637b9d6676da09314a1db5a30bcea9bf4ee01c"
+     }
+    },
+    {
+     "role": "vae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "Comfy-Org/Krea-2",
+      "path": "vae/qwen_image_vae.safetensors",
+      "rev": "588feaf955b08b9ac4723eeb751752ab045dba71",
+      "size": 253806246,
+      "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+     }
+    }
+   ],
+   "recipe": {
+    "steps": 8,
+    "cfg": 1.0,
+    "sizeStep": 16
+   },
+   "qualities": [
+    {
+     "id": "quick",
+     "title": "Quick",
+     "pixels": 589824
+    },
+    {
+     "id": "good",
+     "title": "Good",
+     "pixels": 1048576
+    },
+    {
+     "id": "best",
+     "title": "Best",
+     "pixels": 2359296
+    }
+   ],
+   "abilities": [
+    "lora"
+   ],
+   "civitai": [
+    "Krea 2",
+    "Krea 2 Turbo"
+   ],
+   "hub": [
+    "krea/Krea-2-Raw",
+    "krea/Krea-2-Turbo"
+   ]
+  },
+  {
+   "id": "zimage",
+   "title": "Z-Image Turbo",
+   "makes": "picture",
+   "line": "Fast and small, good with written words in a picture.",
+   "engine": "Z-Image",
+   "licence": {
+    "name": "Apache 2.0",
+    "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo"
+   },
+   "variants": [
+    {
+     "id": "zimage-8bit",
+     "title": "8-bit",
+     "line": "Eight steps.",
+     "role": "diffusion",
+     "file": {
+      "repo": "Comfy-Org/z_image_turbo",
+      "path": "split_files/diffusion_models/z_image_turbo_int8_convrot.safetensors",
+      "rev": "6fc90a3b1b653e935a0d175e260736de25b84df5",
+      "size": 6201001296,
+      "sha256": "be517ebd47c912a5626a588e1aeea43e6be4a43c0cdcd2b48a2a780d9f358635"
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "llm",
+     "title": "Text model",
+     "file": {
+      "repo": "Comfy-Org/z_image_turbo",
+      "path": "split_files/text_encoders/qwen_3_4b_fp8_mixed.safetensors",
+      "rev": "6fc90a3b1b653e935a0d175e260736de25b84df5",
+      "size": 5631994051,
+      "sha256": "72450b19758172c5a7273cf7de729d1c17e7f434a104a00167624cba94f68f15"
+     }
+    },
+    {
+     "role": "vae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "Comfy-Org/z_image_turbo",
+      "path": "split_files/vae/ae.safetensors",
+      "rev": "6fc90a3b1b653e935a0d175e260736de25b84df5",
+      "size": 335304388,
+      "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
+     }
+    }
+   ],
+   "recipe": {
+    "steps": 8,
+    "cfg": 1.0,
+    "sizeStep": 16
+   },
+   "qualities": [
+    {
+     "id": "quick",
+     "title": "Quick",
+     "pixels": 589824
+    },
+    {
+     "id": "good",
+     "title": "Good",
+     "pixels": 1048576
+    },
+    {
+     "id": "best",
+     "title": "Best",
+     "pixels": 2359296
+    }
+   ],
+   "abilities": [
+    "start",
+    "lora"
+   ],
+   "civitai": [
+    "ZImageTurbo",
+    "ZImageBase"
+   ],
+   "hub": [
+    "Tongyi-MAI/Z-Image-Turbo",
+    "Tongyi-MAI/Z-Image"
+   ]
+  },
+  {
+   "id": "qwenedit",
+   "title": "Qwen Image Edit 2511",
+   "makes": "picture",
+   "line": "Changes your pictures by a sentence: other clothes, another place, two people together.",
+   "engine": "Qwen Image",
+   "licence": {
+    "name": "Apache 2.0",
+    "url": "https://huggingface.co/Qwen/Qwen-Image-Edit-2511"
+   },
+   "variants": [
+    {
+     "id": "qwenedit-8bit",
+     "title": "8-bit",
+     "line": "Four steps.",
+     "role": "diffusion",
+     "file": {
+      "repo": "Comfy-Org/Qwen-Image-Edit_ComfyUI",
+      "path": "split_files/diffusion_models/qwen_image_edit_2511_int8_convrot.safetensors",
+      "rev": "f68ace85e60b4a02a323e394253731947657b7d2",
+      "size": 20499083824,
+      "sha256": "11b5af5ac601821d73930c84846c9a158e67177356daf927ce1c8d10f3963829"
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "llm",
+     "title": "Text model",
+     "file": {
+      "repo": "Comfy-Org/Qwen-Image_ComfyUI",
+      "path": "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      "rev": "1f12b17be14c89b026c51a91d67c32f84bb047bc",
+      "size": 9384670680,
+      "sha256": "cb5636d852a0ea6a9075ab1bef496c0db7aef13c02350571e388aea959c5c0b4"
+     }
+    },
+    {
+     "role": "vae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "Comfy-Org/Qwen-Image_ComfyUI",
+      "path": "split_files/vae/qwen_image_vae.safetensors",
+      "rev": "1f12b17be14c89b026c51a91d67c32f84bb047bc",
+      "size": 253806246,
+      "sha256": "a70580f0213e67967ee9c95f05bb400e8fb08307e017a924bf3441223e023d1f"
+     }
+    },
+    {
+     "role": "fast",
+     "title": "Four steps",
+     "file": {
+      "repo": "lightx2v/Qwen-Image-Edit-2511-Lightning",
+      "path": "Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors",
+      "rev": "107d238d68b8387e32843d0b4a2e24ceb0d3ad86",
+      "size": 849608296,
+      "sha256": "22226e8d05d354bb356627d428809f5afd7819399b077238a2b70a82883a904f"
+     }
+    }
+   ],
+   "recipe": {
+    "steps": 4,
+    "cfg": 1.0,
+    "sizeStep": 16,
+    "needs": "reference"
+   },
+   "qualities": [
+    {
+     "id": "good",
+     "title": "Good",
+     "pixels": 1048576
+    }
+   ],
+   "abilities": [
+    "reference",
+    "lora"
+   ],
+   "civitai": [
+    "Qwen",
+    "Qwen Image Edit"
+   ],
+   "hub": [
+    "Qwen/Qwen-Image-Edit-2511",
+    "Qwen/Qwen-Image-Edit-2509",
+    "Qwen/Qwen-Image-Edit"
+   ]
+  },
+  {
+   "id": "sdxl",
+   "title": "SDXL",
+   "makes": "picture",
+   "engine": "SDXL",
+   "licence": {
+    "name": "Set by each model",
+    "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0"
+   },
+   "civitai": [
+    "SDXL 1.0",
+    "SDXL 0.9",
+    "SDXL Lightning",
+    "SDXL Hyper",
+    "SDXL Turbo",
+    "SDXL 1.0 LCM",
+    "SDXL Distilled",
+    "Pony",
+    "Illustrious",
+    "NoobAI"
+   ],
+   "hub": [
+    "stabilityai/stable-diffusion-xl-base-1.0"
+   ],
+   "line": "Illustrious, Pony, NoobAI and thousands of others. Choose one under Find.",
+   "parts": [],
+   "recipe": {
+    "steps": 28,
+    "cfg": 5.5,
+    "sampler": "dpmpp_2m",
+    "scheduler": "karras",
+    "sizeStep": 64
+   },
+   "qualities": [
+    {
+     "id": "good",
+     "title": "Good",
+     "pixels": 1048576
+    }
+   ],
+   "abilities": [
+    "start",
+    "negative",
+    "lora"
+   ],
+   "faster": [
+    {
+     "match": [
+      "SDXL Lightning",
+      "SDXL Hyper",
+      "lightning",
+      "hyper"
+     ],
+     "steps": 8,
+     "cfg": 1.5,
+     "sampler": "euler",
+     "scheduler": "sgm_uniform"
+    },
+    {
+     "match": [
+      "SDXL Turbo",
+      "turbo"
+     ],
+     "steps": 6,
+     "cfg": 1.5,
+     "sampler": "euler_a"
+    },
+    {
+     "match": [
+      "SDXL 1.0 LCM",
+      "lcm"
+     ],
+     "steps": 8,
+     "cfg": 1.5,
+     "sampler": "lcm",
+     "scheduler": "sgm_uniform"
+    }
+   ]
+  }
+ ]
+}

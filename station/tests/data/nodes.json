@@ -1,0 +1,1853 @@
+{
+ "CFGNorm": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "strength": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "pre_cfg": {
+    "type": "BOOLEAN",
+    "must": false
+   }
+  },
+  "outputs": [
+   "MODEL"
+  ],
+  "end": false
+ },
+ "CLIPLoader": {
+  "inputs": {
+   "clip_name": {
+    "type": "COMBO",
+    "must": true
+   },
+   "type": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "stable_diffusion",
+     "stable_cascade",
+     "sd3",
+     "stable_audio",
+     "mochi",
+     "ltxv",
+     "pixart",
+     "cosmos",
+     "lumina2",
+     "wan",
+     "hidream",
+     "chroma",
+     "ace",
+     "omnigen2",
+     "qwen_image",
+     "hunyuan_image",
+     "flux2",
+     "ovis",
+     "longcat_image",
+     "cogvideox",
+     "lens",
+     "pixeldit",
+     "ideogram4",
+     "boogu",
+     "krea2",
+     "joyimage",
+     "mage",
+     "minimax",
+     "yue2",
+     "flux3",
+     "moss_image",
+     "fibo2",
+     "pan2"
+    ]
+   },
+   "device": {
+    "type": "COMBO",
+    "must": false,
+    "options": [
+     "default",
+     "cpu"
+    ]
+   }
+  },
+  "outputs": [
+   "CLIP"
+  ],
+  "end": false
+ },
+ "CLIPTextEncode": {
+  "inputs": {
+   "text": {
+    "type": "STRING",
+    "must": true
+   },
+   "clip": {
+    "type": "CLIP",
+    "must": true
+   }
+  },
+  "outputs": [
+   "CONDITIONING"
+  ],
+  "end": false
+ },
+ "CheckpointLoaderSimple": {
+  "inputs": {
+   "ckpt_name": {
+    "type": "COMBO",
+    "must": true
+   }
+  },
+  "outputs": [
+   "MODEL",
+   "CLIP",
+   "VAE"
+  ],
+  "end": false
+ },
+ "ConditioningZeroOut": {
+  "inputs": {
+   "conditioning": {
+    "type": "CONDITIONING",
+    "must": true
+   }
+  },
+  "outputs": [
+   "CONDITIONING"
+  ],
+  "end": false
+ },
+ "CreateVideo": {
+  "inputs": {
+   "images": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "fps": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "audio": {
+    "type": "AUDIO",
+    "must": false
+   },
+   "bit_depth": {
+    "type": "COMBO",
+    "must": false,
+    "options": [
+     "auto",
+     8,
+     10
+    ]
+   },
+   "color_space": {
+    "type": "COMBO",
+    "must": false,
+    "options": [
+     "sRGB",
+     "HDR",
+     "HDR PQ"
+    ]
+   },
+   "chroma_subsampling": {
+    "type": "COMBO",
+    "must": false,
+    "options": [
+     "auto",
+     "444",
+     "422",
+     "420",
+     "none"
+    ]
+   },
+   "codec": {
+    "type": "COMBO",
+    "must": false,
+    "options": [
+     "none",
+     "auto",
+     "h264",
+     "av1",
+     "prores"
+    ]
+   }
+  },
+  "outputs": [
+   "VIDEO"
+  ],
+  "end": false
+ },
+ "EmptyHunyuanLatentVideo": {
+  "inputs": {
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "length": {
+    "type": "INT",
+    "must": true
+   },
+   "batch_size": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "EmptyLTXVLatentVideo": {
+  "inputs": {
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "length": {
+    "type": "INT",
+    "must": true
+   },
+   "batch_size": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "EmptyLatentImage": {
+  "inputs": {
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "batch_size": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "EmptySD3LatentImage": {
+  "inputs": {
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "batch_size": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "FluxKontextImageScale": {
+  "inputs": {
+   "image": {
+    "type": "IMAGE",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
+ "FluxKontextMultiReferenceLatentMethod": {
+  "inputs": {
+   "conditioning": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "reference_latents_method": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "offset",
+     "index",
+     "uxo/uno",
+     "index_timestep_zero",
+     "index_timestep_zero_isolated",
+     "index_timestep_zero_text_start"
+    ]
+   }
+  },
+  "outputs": [
+   "CONDITIONING"
+  ],
+  "end": false
+ },
+ "FrameInterpolate": {
+  "inputs": {
+   "interp_model": {
+    "type": "INTERP_MODEL",
+    "must": true
+   },
+   "images": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "multiplier": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
+ "FrameInterpolationModelLoader": {
+  "inputs": {
+   "model_name": {
+    "type": "COMBO",
+    "must": true
+   }
+  },
+  "outputs": [
+   "INTERP_MODEL"
+  ],
+  "end": false
+ },
+ "KSampler": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "seed": {
+    "type": "INT",
+    "must": true
+   },
+   "steps": {
+    "type": "INT",
+    "must": true
+   },
+   "cfg": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "sampler_name": {
+    "type": "COMBO",
+    "must": true
+   },
+   "scheduler": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "simple",
+     "sgm_uniform",
+     "karras",
+     "exponential",
+     "ddim_uniform",
+     "beta",
+     "normal",
+     "linear_quadratic",
+     "kl_optimal"
+    ]
+   },
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "latent_image": {
+    "type": "LATENT",
+    "must": true
+   },
+   "denoise": {
+    "type": "FLOAT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "KSamplerAdvanced": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "add_noise": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "enable",
+     "disable"
+    ]
+   },
+   "noise_seed": {
+    "type": "INT",
+    "must": true
+   },
+   "steps": {
+    "type": "INT",
+    "must": true
+   },
+   "cfg": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "sampler_name": {
+    "type": "COMBO",
+    "must": true
+   },
+   "scheduler": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "simple",
+     "sgm_uniform",
+     "karras",
+     "exponential",
+     "ddim_uniform",
+     "beta",
+     "normal",
+     "linear_quadratic",
+     "kl_optimal"
+    ]
+   },
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "latent_image": {
+    "type": "LATENT",
+    "must": true
+   },
+   "start_at_step": {
+    "type": "INT",
+    "must": true
+   },
+   "end_at_step": {
+    "type": "INT",
+    "must": true
+   },
+   "return_with_leftover_noise": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "disable",
+     "enable"
+    ]
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "KSamplerSelect": {
+  "inputs": {
+   "sampler_name": {
+    "type": "COMBO",
+    "must": true
+   }
+  },
+  "outputs": [
+   "SAMPLER"
+  ],
+  "end": false
+ },
+ "LTXVAddGuide": {
+  "inputs": {
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   },
+   "latent": {
+    "type": "LATENT",
+    "must": true
+   },
+   "image": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "frame_idx": {
+    "type": "INT",
+    "must": true
+   },
+   "strength": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "attention_mask": {
+    "type": "MASK",
+    "must": false
+   },
+   "iclora_parameters": {
+    "type": "IC_LORA_PARAMETERS",
+    "must": false
+   }
+  },
+  "outputs": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "end": false
+ },
+ "LTXVAudioVAEDecode": {
+  "inputs": {
+   "samples": {
+    "type": "LATENT",
+    "must": true
+   },
+   "audio_vae": {
+    "type": "VAE",
+    "must": true
+   }
+  },
+  "outputs": [
+   "AUDIO"
+  ],
+  "end": false
+ },
+ "LTXVConcatAVLatent": {
+  "inputs": {
+   "video_latent": {
+    "type": "LATENT",
+    "must": true
+   },
+   "audio_latent": {
+    "type": "LATENT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "LTXVConditioning": {
+  "inputs": {
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "frame_rate": {
+    "type": "FLOAT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "CONDITIONING",
+   "CONDITIONING"
+  ],
+  "end": false
+ },
+ "LTXVCropGuides": {
+  "inputs": {
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "latent": {
+    "type": "LATENT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "end": false
+ },
+ "LTXVDualCFGGuider": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "video_cfg": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "audio_cfg": {
+    "type": "FLOAT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "GUIDER"
+  ],
+  "end": false
+ },
+ "LTXVEmptyLatentAudio": {
+  "inputs": {
+   "frames_number": {
+    "type": "INT",
+    "must": true
+   },
+   "frame_rate": {
+    "type": "FLOAT,INT",
+    "must": true
+   },
+   "batch_size": {
+    "type": "INT",
+    "must": true
+   },
+   "audio_vae": {
+    "type": "VAE",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "LTXVImgToVideoInplace": {
+  "inputs": {
+   "vae": {
+    "type": "VAE",
+    "must": true
+   },
+   "image": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "latent": {
+    "type": "LATENT",
+    "must": true
+   },
+   "strength": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "bypass": {
+    "type": "BOOLEAN",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "LTXVLatentUpsampler": {
+  "inputs": {
+   "samples": {
+    "type": "LATENT",
+    "must": true
+   },
+   "upscale_model": {
+    "type": "LATENT_UPSCALE_MODEL",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "LTXVPreprocess": {
+  "inputs": {
+   "image": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "img_compression": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
+ "LTXVSeparateAVLatent": {
+  "inputs": {
+   "av_latent": {
+    "type": "LATENT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT",
+   "LATENT"
+  ],
+  "end": false
+ },
+ "LatentUpscaleModelLoader": {
+  "inputs": {
+   "model_name": {
+    "type": "COMBO",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT_UPSCALE_MODEL"
+  ],
+  "end": false
+ },
+ "LoadImage": {
+  "inputs": {
+   "image": {
+    "type": "COMBO",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE",
+   "MASK"
+  ],
+  "end": false
+ },
+ "LoraLoader": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "clip": {
+    "type": "CLIP",
+    "must": true
+   },
+   "lora_name": {
+    "type": "COMBO",
+    "must": true
+   },
+   "strength_model": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "strength_clip": {
+    "type": "FLOAT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "MODEL",
+   "CLIP"
+  ],
+  "end": false
+ },
+ "LoraLoaderModelOnly": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "lora_name": {
+    "type": "COMBO",
+    "must": true
+   },
+   "strength_model": {
+    "type": "FLOAT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "MODEL"
+  ],
+  "end": false
+ },
+ "ManualSigmas": {
+  "inputs": {
+   "sigmas": {
+    "type": "STRING",
+    "must": true
+   }
+  },
+  "outputs": [
+   "SIGMAS"
+  ],
+  "end": false
+ },
+ "ModelSamplingAuraFlow": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "shift": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "sampling": {
+    "type": "COMBO",
+    "must": false,
+    "options": [
+     "flow",
+     "img_to_img_velocity"
+    ]
+   }
+  },
+  "outputs": [
+   "MODEL"
+  ],
+  "end": false
+ },
+ "ModelSamplingSD3": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "shift": {
+    "type": "FLOAT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "MODEL"
+  ],
+  "end": false
+ },
+ "PreviewAny": {
+  "inputs": {
+   "source": {
+    "type": "*",
+    "must": true
+   }
+  },
+  "outputs": [
+   "STRING"
+  ],
+  "end": true
+ },
+ "RandomNoise": {
+  "inputs": {
+   "noise_seed": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "NOISE"
+  ],
+  "end": false
+ },
+ "SamplerCustomAdvanced": {
+  "inputs": {
+   "noise": {
+    "type": "NOISE",
+    "must": true
+   },
+   "guider": {
+    "type": "GUIDER",
+    "must": true
+   },
+   "sampler": {
+    "type": "SAMPLER",
+    "must": true
+   },
+   "sigmas": {
+    "type": "SIGMAS",
+    "must": true
+   },
+   "latent_image": {
+    "type": "LATENT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT",
+   "LATENT"
+  ],
+  "end": false
+ },
+ "SamplerEulerAncestral": {
+  "inputs": {
+   "eta": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "s_noise": {
+    "type": "FLOAT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "SAMPLER"
+  ],
+  "end": false
+ },
+ "SaveImage": {
+  "inputs": {
+   "images": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "filename_prefix": {
+    "type": "STRING",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": true
+ },
+ "SaveVideo": {
+  "inputs": {
+   "video": {
+    "type": "VIDEO",
+    "must": true
+   },
+   "filename_prefix": {
+    "type": "STRING",
+    "must": true
+   },
+   "format": {
+    "type": "COMFY_DYNAMICCOMBO_V3",
+    "must": true,
+    "more": {
+     "options": [
+      {
+       "key": "auto",
+       "inputs": {
+        "required": {
+         "codec": [
+          "COMFY_DYNAMICCOMBO_V3",
+          {
+           "tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ.",
+           "options": [
+            {
+             "key": "auto",
+             "inputs": {
+              "required": {}
+             }
+            },
+            {
+             "key": "h264",
+             "inputs": {
+              "required": {},
+              "optional": {
+               "encoding": [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                 "display_name": "encoding mode",
+                 "tooltip": "Automatic preserves compatible H.264 streams. Re-encode applies custom encoding options.",
+                 "options": [
+                  {
+                   "key": "auto",
+                   "inputs": {
+                    "required": {}
+                   }
+                  },
+                  {
+                   "key": "re-encode",
+                   "inputs": {
+                    "required": {
+                     "crf": [
+                      "FLOAT",
+                      {
+                       "tooltip": "Lower values produce higher quality and larger files.",
+                       "default": 18.0,
+                       "min": 0.0,
+                       "max": 51.0,
+                       "step": 1.0
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 ]
+                }
+               ]
+              }
+             }
+            },
+            {
+             "key": "av1",
+             "inputs": {
+              "required": {},
+              "optional": {
+               "encoding": [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                 "display_name": "encoding mode",
+                 "tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options.",
+                 "options": [
+                  {
+                   "key": "auto",
+                   "inputs": {
+                    "required": {}
+                   }
+                  },
+                  {
+                   "key": "re-encode",
+                   "inputs": {
+                    "required": {
+                     "crf": [
+                      "FLOAT",
+                      {
+                       "tooltip": "Lower values produce higher quality and larger files.",
+                       "default": 24.0,
+                       "min": 0.0,
+                       "max": 63.0,
+                       "step": 1.0
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 ]
+                }
+               ]
+              }
+             }
+            },
+            {
+             "key": "prores",
+             "inputs": {
+              "required": {}
+             }
+            }
+           ]
+          }
+         ]
+        }
+       }
+      },
+      {
+       "key": "mp4",
+       "inputs": {
+        "required": {
+         "codec": [
+          "COMFY_DYNAMICCOMBO_V3",
+          {
+           "tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ.",
+           "options": [
+            {
+             "key": "auto",
+             "inputs": {
+              "required": {}
+             }
+            },
+            {
+             "key": "h264",
+             "inputs": {
+              "required": {},
+              "optional": {
+               "encoding": [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                 "display_name": "encoding mode",
+                 "tooltip": "Automatic preserves compatible H.264 streams. Re-encode applies custom encoding options.",
+                 "options": [
+                  {
+                   "key": "auto",
+                   "inputs": {
+                    "required": {}
+                   }
+                  },
+                  {
+                   "key": "re-encode",
+                   "inputs": {
+                    "required": {
+                     "crf": [
+                      "FLOAT",
+                      {
+                       "tooltip": "Lower values produce higher quality and larger files.",
+                       "default": 18.0,
+                       "min": 0.0,
+                       "max": 51.0,
+                       "step": 1.0
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 ]
+                }
+               ]
+              }
+             }
+            },
+            {
+             "key": "av1",
+             "inputs": {
+              "required": {},
+              "optional": {
+               "encoding": [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                 "display_name": "encoding mode",
+                 "tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options.",
+                 "options": [
+                  {
+                   "key": "auto",
+                   "inputs": {
+                    "required": {}
+                   }
+                  },
+                  {
+                   "key": "re-encode",
+                   "inputs": {
+                    "required": {
+                     "crf": [
+                      "FLOAT",
+                      {
+                       "tooltip": "Lower values produce higher quality and larger files.",
+                       "default": 24.0,
+                       "min": 0.0,
+                       "max": 63.0,
+                       "step": 1.0
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 ]
+                }
+               ]
+              }
+             }
+            }
+           ]
+          }
+         ]
+        }
+       }
+      },
+      {
+       "key": "mkv",
+       "inputs": {
+        "required": {
+         "codec": [
+          "COMFY_DYNAMICCOMBO_V3",
+          {
+           "tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ.",
+           "options": [
+            {
+             "key": "auto",
+             "inputs": {
+              "required": {}
+             }
+            },
+            {
+             "key": "h264",
+             "inputs": {
+              "required": {},
+              "optional": {
+               "encoding": [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                 "display_name": "encoding mode",
+                 "tooltip": "Automatic preserves compatible H.264 streams. Re-encode applies custom encoding options.",
+                 "options": [
+                  {
+                   "key": "auto",
+                   "inputs": {
+                    "required": {}
+                   }
+                  },
+                  {
+                   "key": "re-encode",
+                   "inputs": {
+                    "required": {
+                     "crf": [
+                      "FLOAT",
+                      {
+                       "tooltip": "Lower values produce higher quality and larger files.",
+                       "default": 18.0,
+                       "min": 0.0,
+                       "max": 51.0,
+                       "step": 1.0
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 ]
+                }
+               ]
+              }
+             }
+            },
+            {
+             "key": "av1",
+             "inputs": {
+              "required": {},
+              "optional": {
+               "encoding": [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                 "display_name": "encoding mode",
+                 "tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options.",
+                 "options": [
+                  {
+                   "key": "auto",
+                   "inputs": {
+                    "required": {}
+                   }
+                  },
+                  {
+                   "key": "re-encode",
+                   "inputs": {
+                    "required": {
+                     "crf": [
+                      "FLOAT",
+                      {
+                       "tooltip": "Lower values produce higher quality and larger files.",
+                       "default": 24.0,
+                       "min": 0.0,
+                       "max": 63.0,
+                       "step": 1.0
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 ]
+                }
+               ]
+              }
+             }
+            },
+            {
+             "key": "prores",
+             "inputs": {
+              "required": {}
+             }
+            }
+           ]
+          }
+         ]
+        }
+       }
+      },
+      {
+       "key": "webm",
+       "inputs": {
+        "required": {
+         "codec": [
+          "COMFY_DYNAMICCOMBO_V3",
+          {
+           "tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ.",
+           "options": [
+            {
+             "key": "auto",
+             "inputs": {
+              "required": {}
+             }
+            },
+            {
+             "key": "av1",
+             "inputs": {
+              "required": {},
+              "optional": {
+               "encoding": [
+                "COMFY_DYNAMICCOMBO_V3",
+                {
+                 "display_name": "encoding mode",
+                 "tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options.",
+                 "options": [
+                  {
+                   "key": "auto",
+                   "inputs": {
+                    "required": {}
+                   }
+                  },
+                  {
+                   "key": "re-encode",
+                   "inputs": {
+                    "required": {
+                     "crf": [
+                      "FLOAT",
+                      {
+                       "tooltip": "Lower values produce higher quality and larger files.",
+                       "default": 24.0,
+                       "min": 0.0,
+                       "max": 63.0,
+                       "step": 1.0
+                      }
+                     ]
+                    }
+                   }
+                  }
+                 ]
+                }
+               ]
+              }
+             }
+            }
+           ]
+          }
+         ]
+        }
+       }
+      },
+      {
+       "key": "mov",
+       "inputs": {
+        "required": {
+         "codec": [
+          "COMFY_DYNAMICCOMBO_V3",
+          {
+           "tooltip": "The output video codec. Auto preserves a compatible source stream. H.264 and AV1 re-encoding support SDR, HDR (HLG), and HDR PQ.",
+           "options": [
+            {
+             "key": "prores",
+             "inputs": {
+              "required": {}
+             }
+            }
+           ]
+          }
+         ]
+        }
+       }
+      }
+     ]
+    }
+   },
+   "codec": {
+    "type": "COMFY_DYNAMICCOMBO_V3",
+    "must": false,
+    "more": {
+     "options": [
+      {
+       "key": "auto",
+       "inputs": {
+        "required": {}
+       }
+      },
+      {
+       "key": "h264",
+       "inputs": {
+        "required": {},
+        "optional": {
+         "encoding": [
+          "COMFY_DYNAMICCOMBO_V3",
+          {
+           "display_name": "encoding mode",
+           "tooltip": "Automatic preserves compatible H.264 streams. Re-encode applies custom encoding options.",
+           "options": [
+            {
+             "key": "auto",
+             "inputs": {
+              "required": {}
+             }
+            },
+            {
+             "key": "re-encode",
+             "inputs": {
+              "required": {
+               "crf": [
+                "FLOAT",
+                {
+                 "tooltip": "Lower values produce higher quality and larger files.",
+                 "default": 18.0,
+                 "min": 0.0,
+                 "max": 51.0,
+                 "step": 1.0
+                }
+               ]
+              }
+             }
+            }
+           ]
+          }
+         ]
+        }
+       }
+      },
+      {
+       "key": "av1",
+       "inputs": {
+        "required": {},
+        "optional": {
+         "encoding": [
+          "COMFY_DYNAMICCOMBO_V3",
+          {
+           "display_name": "encoding mode",
+           "tooltip": "Automatic preserves compatible AV1 streams. Re-encode applies custom encoding options.",
+           "options": [
+            {
+             "key": "auto",
+             "inputs": {
+              "required": {}
+             }
+            },
+            {
+             "key": "re-encode",
+             "inputs": {
+              "required": {
+               "crf": [
+                "FLOAT",
+                {
+                 "tooltip": "Lower values produce higher quality and larger files.",
+                 "default": 24.0,
+                 "min": 0.0,
+                 "max": 63.0,
+                 "step": 1.0
+                }
+               ]
+              }
+             }
+            }
+           ]
+          }
+         ]
+        }
+       }
+      },
+      {
+       "key": "prores",
+       "inputs": {
+        "required": {}
+       }
+      }
+     ]
+    }
+   }
+  },
+  "outputs": [
+   "VIDEO"
+  ],
+  "end": true
+ },
+ "TextEncodeQwenImageEditPlus": {
+  "inputs": {
+   "clip": {
+    "type": "CLIP",
+    "must": true
+   },
+   "prompt": {
+    "type": "STRING",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": false
+   },
+   "image1": {
+    "type": "IMAGE",
+    "must": false
+   },
+   "image2": {
+    "type": "IMAGE",
+    "must": false
+   },
+   "image3": {
+    "type": "IMAGE",
+    "must": false
+   }
+  },
+  "outputs": [
+   "CONDITIONING"
+  ],
+  "end": false
+ },
+ "TextGenerateLTX2Prompt": {
+  "inputs": {
+   "clip": {
+    "type": "CLIP",
+    "must": true
+   },
+   "prompt": {
+    "type": "STRING",
+    "must": true
+   },
+   "max_length": {
+    "type": "INT",
+    "must": true
+   },
+   "sampling_mode": {
+    "type": "COMFY_DYNAMICCOMBO_V3",
+    "must": true,
+    "more": {
+     "options": [
+      {
+       "key": "on",
+       "inputs": {
+        "required": {
+         "temperature": [
+          "FLOAT",
+          {
+           "default": 0.7,
+           "min": 0.01,
+           "max": 2.0,
+           "step": 1e-06
+          }
+         ],
+         "top_k": [
+          "INT",
+          {
+           "default": 64,
+           "min": 0,
+           "max": 1000
+          }
+         ],
+         "top_p": [
+          "FLOAT",
+          {
+           "default": 0.95,
+           "min": 0.0,
+           "max": 1.0,
+           "step": 0.01
+          }
+         ],
+         "min_p": [
+          "FLOAT",
+          {
+           "default": 0.05,
+           "min": 0.0,
+           "max": 1.0,
+           "step": 0.01
+          }
+         ],
+         "repetition_penalty": [
+          "FLOAT",
+          {
+           "default": 1.05,
+           "min": 0.0,
+           "max": 5.0,
+           "step": 0.01
+          }
+         ],
+         "seed": [
+          "INT",
+          {
+           "default": 0,
+           "min": 0,
+           "max": 18446744073709551615
+          }
+         ]
+        },
+        "optional": {
+         "presence_penalty": [
+          "FLOAT",
+          {
+           "default": 0.0,
+           "min": 0.0,
+           "max": 5.0,
+           "step": 0.01
+          }
+         ]
+        }
+       }
+      },
+      {
+       "key": "off",
+       "inputs": {
+        "required": {}
+       }
+      }
+     ]
+    }
+   },
+   "image": {
+    "type": "IMAGE",
+    "must": false
+   },
+   "video": {
+    "type": "IMAGE",
+    "must": false
+   },
+   "audio": {
+    "type": "AUDIO",
+    "must": false
+   },
+   "thinking": {
+    "type": "BOOLEAN",
+    "must": false
+   },
+   "use_default_template": {
+    "type": "BOOLEAN",
+    "must": false
+   },
+   "mtp": {
+    "type": "COMBO",
+    "must": false,
+    "options": [
+     "auto",
+     "off",
+     "dflash8",
+     "dflash16",
+     "dflash auto",
+     "2",
+     "3",
+     "4",
+     "5",
+     "tree2s1",
+     "tree2s2",
+     "tree3s1",
+     "tree4s1m8"
+    ]
+   },
+   "system_prompt": {
+    "type": "STRING",
+    "must": false
+   }
+  },
+  "outputs": [
+   "STRING",
+   "STRING"
+  ],
+  "end": false
+ },
+ "UNETLoader": {
+  "inputs": {
+   "unet_name": {
+    "type": "COMBO",
+    "must": true
+   },
+   "weight_dtype": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "default",
+     "fp8_e4m3fn",
+     "fp8_e4m3fn_fast",
+     "fp8_e5m2"
+    ]
+   }
+  },
+  "outputs": [
+   "MODEL"
+  ],
+  "end": false
+ },
+ "VAEDecode": {
+  "inputs": {
+   "samples": {
+    "type": "LATENT",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
+ "VAEDecodeTiled": {
+  "inputs": {
+   "samples": {
+    "type": "LATENT",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   },
+   "tile_size": {
+    "type": "INT",
+    "must": true
+   },
+   "overlap": {
+    "type": "INT",
+    "must": true
+   },
+   "temporal_size": {
+    "type": "INT",
+    "must": true
+   },
+   "temporal_overlap": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
+ "VAEEncode": {
+  "inputs": {
+   "pixels": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT"
+  ],
+  "end": false
+ },
+ "VAELoader": {
+  "inputs": {
+   "vae_name": {
+    "type": "COMBO",
+    "must": true
+   }
+  },
+  "outputs": [
+   "VAE"
+  ],
+  "end": false
+ },
+ "WanFirstLastFrameToVideo": {
+  "inputs": {
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   },
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "length": {
+    "type": "INT",
+    "must": true
+   },
+   "batch_size": {
+    "type": "INT",
+    "must": true
+   },
+   "clip_vision_start_image": {
+    "type": "CLIP_VISION_OUTPUT",
+    "must": false
+   },
+   "clip_vision_end_image": {
+    "type": "CLIP_VISION_OUTPUT",
+    "must": false
+   },
+   "start_image": {
+    "type": "IMAGE",
+    "must": false
+   },
+   "end_image": {
+    "type": "IMAGE",
+    "must": false
+   }
+  },
+  "outputs": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "end": false
+ },
+ "WanImageToVideo": {
+  "inputs": {
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   },
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "length": {
+    "type": "INT",
+    "must": true
+   },
+   "batch_size": {
+    "type": "INT",
+    "must": true
+   },
+   "clip_vision_output": {
+    "type": "CLIP_VISION_OUTPUT",
+    "must": false
+   },
+   "start_image": {
+    "type": "IMAGE",
+    "must": false
+   },
+   "ref_pad_image": {
+    "type": "IMAGE",
+    "must": false
+   }
+  },
+  "outputs": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "end": false
+ }
+}

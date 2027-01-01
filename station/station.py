@@ -1,0 +1,254 @@
+"""Hexposure on a computer: lets the app on your phone use this computer's graphics card.
+
+It listens only on this computer itself. `tailscale serve` brings your own phone to it, over an encrypted line, and says
+who is asking. Nobody else can reach it.
+"""
+
+import argparse
+import asyncio
+import json
+import logging
+import logging.handlers
+import platform
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import psutil
+from aiohttp import web
+
+from comfy import QUIET, Comfy
+from shelf import FOLDERS, Downloads, Shelf, Trouble, header, kept
+from work import Work
+
+VERSION = "0.2.0"
+PORT = 4390
+HERE = Path(__file__).resolve().parent
+log = logging.getLogger("hexposure")
+
+
+class Station:
+    def __init__(self, home, config):
+        self.home, self.config = home, config
+        self.catalogue = json.loads((HERE / "catalogue.json").read_text(encoding="utf-8"))
+        self.news, self.card = asyncio.Event(), None
+        self.shelf = Shelf(home, self.changed)
+        self.downloads = Downloads(home, self.shelf, self.changed)
+        self.comfy = Comfy(home, config["python"], config["comfy"], config.get("comfyPort", PORT + 1), config.get("more", []))
+        self.work = Work(home, self.catalogue, self.shelf, self.comfy, self.changed)
+
+    def changed(self):
+        # Everybody who follows waits for this one; the next change gets a new one.
+        self.news.set()
+        self.news = asyncio.Event()
+
+    def app(self):
+        app = web.Application(middlewares=[self.guard], client_max_size=64 * 1024 * 1024)
+        app.add_routes([
+            web.get("/", self.page), web.get("/page.css", self.style), web.get("/v1/hello", self.hello), web.get("/v1/catalogue", self.models), web.get("/v1/library", self.library),
+            web.delete("/v1/library", self.forget), web.get("/v1/follow", self.follow), web.post("/v1/jobs", self.add), web.put("/v1/pictures/{sha}", self.take),
+            web.get("/v1/pictures/{sha}", self.have), web.post("/v1/jobs/{id}/stop", self.stop), web.get("/v1/preview", self.preview), web.get("/v1/made/{id}/{what}", self.result),
+            web.post("/v1/made/{id}/got", self.got), web.post("/v1/downloads", self.fetch), web.post("/v1/downloads/{what}", self.change), web.post("/v1/rest", self.rest),
+            web.get("/v1/log", self.words),
+        ])
+        app.on_startup.append(self.begin)
+        app.on_cleanup.append(self.end)
+        return app
+
+    async def begin(self, app):
+        self.comfy.tidy()
+        self.card = card()
+        self.tasks = [asyncio.create_task(self.work.work()), asyncio.create_task(self.downloads.work())]
+
+    async def end(self, app):
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+        await self.comfy.stop()
+
+    @web.middleware
+    async def guard(self, request, handler):
+        """Who may ask: the owner, as Tailscale says, and only from the app. A web page can't send the app's own header here."""
+        host = request.host.rsplit(":", 1)[0].lower()
+        try:
+            if not (host in ("127.0.0.1", "localhost") or host.endswith(".ts.net")):
+                return web.json_response({"error": "Wrong address."}, status=403)
+            if request.headers.get("Tailscale-User-Login", "").lower() not in self.config["owners"]:
+                return web.json_response({"error": "This computer doesn't know you. Sign in to Tailscale on the phone with the same account."}, status=403)
+            if request.path.startswith("/v1/") and "X-Hexposure" not in request.headers:
+                return web.json_response({"error": "Use the app for this."}, status=403)
+            return await handler(request)
+        except web.HTTPException:
+            raise
+        except Trouble as e:
+            return web.json_response({"error": str(e)}, status=409)
+        except (KeyError, TypeError, ValueError) as e:
+            log.warning("%s %s: %r", request.method, request.path, e)
+            return web.json_response({"error": "The computer didn't understand the app. Update Hexposure on both."}, status=400)
+
+    async def page(self, request):
+        """What the browser shows: one button, which tells the app on the phone about this computer."""
+        text = (HERE / "page.html").read_text(encoding="utf-8").replace("{{at}}", f"https://{request.host}").replace("{{name}}", re.sub(r"[^\w .-]", "", self.config["name"]))
+        return web.Response(text=text, content_type="text/html", headers={
+            "Content-Security-Policy": "default-src 'none'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+        })
+
+    async def style(self, request):
+        return web.Response(text=(HERE / "page.css").read_text(encoding="utf-8"), content_type="text/css")
+
+    async def hello(self, request):
+        battery = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
+        return web.json_response({
+            "name": self.config["name"], "version": VERSION, "card": self.card["name"], "vram": self.card["memory"], "ram": psutil.virtual_memory().total,
+            "free": self.shelf.free(), "plugged": battery.power_plugged if battery else True,
+        })
+
+    async def models(self, request):
+        return web.json_response(self.catalogue)
+
+    async def library(self, request):
+        return web.json_response(self.shelf.public())
+
+    async def forget(self, request):
+        now = self.work.now
+        if now and now["stage"] not in ("DONE", "STOPPED", "FAILED"):
+            raise Trouble("The computer is drawing. Wait until it is ready, then delete the model.")
+        # Windows keeps a file that ComfyUI has open.
+        await self.comfy.stop()
+        self.shelf.remove(request.query["file"])
+        return web.json_response({})
+
+    async def follow(self, request):
+        """One line for each change, for as long as the app listens, and an empty one from time to time to show that the line is open."""
+        device = request.query["from"]
+        reply = web.StreamResponse(headers={"Content-Type": "application/x-ndjson", "Cache-Control": "no-store"})
+        await reply.prepare(request)
+        last = None
+        try:
+            while True:
+                news = self.news
+                self.shelf.items()
+                text = json.dumps({
+                    "now": self.work.now, "waiting": self.work.waiting(), "preview": self.work.turn, "ready": self.work.ready(device), "library": self.shelf.turn,
+                    "downloads": self.downloads.items, "free": self.shelf.free() // 50_000_000 * 50_000_000,
+                }, ensure_ascii=False)
+                await reply.write((text if text != last else "").encode() + b"\n")
+                last = text
+                try:
+                    await asyncio.wait_for(news.wait(), 10)
+                    await asyncio.sleep(0.2)
+                except asyncio.TimeoutError:
+                    pass
+        except ConnectionError:
+            pass
+        return reply
+
+    async def add(self, request):
+        ask = await request.json()
+        log.info("job %s, %s, %sx%s, %s pictures", ask["id"], ask["family"], ask["width"], ask["height"], ask["frames"])
+        self.work.add(ask)
+        return web.json_response({})
+
+    async def have(self, request):
+        return web.json_response({"here": bool(re.fullmatch("[0-9a-f]{64}", request.match_info["sha"])) and self.work.picture(request.match_info["sha"]).is_file()})
+
+    async def take(self, request):
+        sha = request.match_info["sha"]
+        if not re.fullmatch("[0-9a-f]{64}", sha):
+            raise ValueError("sha")
+        data = await request.read()
+        await asyncio.get_running_loop().run_in_executor(None, self.work.take, sha, data)
+        return web.json_response({})
+
+    async def stop(self, request):
+        self.work.stop(request.match_info["id"])
+        return web.json_response({})
+
+    async def preview(self, request):
+        return web.Response(body=self.work.preview, content_type="image/jpeg") if self.work.preview else web.Response(status=404)
+
+    async def result(self, request):
+        made = next((m for m in self.work.results if m["id"] == request.match_info["id"]), None)
+        name = {"file": made["file"], "small": made["id"] + ".jpg"}.get(request.match_info["what"]) if made else None
+        return web.FileResponse(self.work.made / name) if name else web.Response(status=404)
+
+    async def got(self, request):
+        self.work.got(request.match_info["id"])
+        return web.json_response({})
+
+    async def fetch(self, request):
+        ask = await request.json()
+        self.downloads.add(ask["items"], ask.get("keys") or {})
+        return web.json_response({})
+
+    async def change(self, request):
+        ask, what = await request.json(), request.match_info["what"]
+        if what == "resume":
+            self.downloads.resume(ask.get("file"), ask.get("keys") or {})
+        elif what == "pause":
+            self.downloads.pause(ask.get("file"))
+        elif what == "drop":
+            await self.downloads.drop(ask["file"])
+        else:
+            return web.Response(status=404)
+        return web.json_response({})
+
+    async def rest(self, request):
+        now = self.work.now
+        if not now or now["stage"] in ("DONE", "STOPPED", "FAILED"):
+            await self.comfy.stop()
+        return web.json_response({})
+
+    async def words(self, request):
+        """For the report in the app's settings. No key and no description is ever written to these logs."""
+        own = (self.home / "station.log").read_text(encoding="utf-8", errors="replace")[-10_000:] if (self.home / "station.log").exists() else ""
+        return web.Response(text=f"Hexposure {VERSION} on {platform.platform()}, {self.card}\n-- station --\n{own}\n-- ComfyUI --\n{self.comfy.words()}")
+
+
+def card():
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=20, check=True, **QUIET,
+        ).stdout.splitlines()[0].split(", ")
+        return {"name": out[0].replace("NVIDIA ", "").replace("GeForce ", "").replace(" Laptop GPU", ""), "memory": int(out[1]) * 1024 * 1024, "driver": out[2]}
+    except (OSError, subprocess.SubprocessError, IndexError, ValueError):
+        return {"name": "no NVIDIA card", "memory": 0, "driver": None}
+
+
+def main():
+    ask = argparse.ArgumentParser(description=__doc__)
+    ask.add_argument("--home", type=Path, required=True, help="folder for models, results and settings")
+    jobs = ask.add_subparsers(dest="job", required=True)
+    jobs.add_parser("serve", help="start the station")
+    take = jobs.add_parser("take", help="use a model file that is already on this computer, without a second copy")
+    take.add_argument("file", type=Path)
+    take.add_argument("--title", required=True)
+    take.add_argument("--family", required=True)
+    take.add_argument("--role", required=True, choices=sorted(FOLDERS))
+    take = ask.parse_args()
+    home = take.home.resolve()
+    home.mkdir(parents=True, exist_ok=True)
+    if take.job == "take":
+        header(take.file)
+        kind = "LORA" if take.role == "lora" else "MODEL"
+        Shelf(home).add({"file": f"own/{take.file.name}", "title": take.title, "kind": kind, "role": take.role, "family": take.family}, take.file.resolve(), link=True)
+        print(f"{take.title} is in the library.")
+        return
+    # Without a window there is nobody to read what a program prints, so it goes into a file.
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", handlers=[logging.handlers.RotatingFileHandler(home / "station.log", maxBytes=500_000, backupCount=1, encoding="utf-8")])
+    logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+    config = kept(home / "config.json", None)
+    if not config:
+        sys.exit("There is no config.json. Run install.ps1 first.")
+    config["owners"] = [o.lower() for o in config["owners"]]
+    log.info("Hexposure %s begins", VERSION)
+    web.run_app(build(home, config), host="127.0.0.1", port=config.get("port", PORT), print=None, shutdown_timeout=3)
+
+
+async def build(home, config):
+    return Station(home, config).app()
+
+
+if __name__ == "__main__":
+    main()

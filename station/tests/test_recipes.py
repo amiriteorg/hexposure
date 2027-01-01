@@ -1,0 +1,131 @@
+"""Checks each workflow against ComfyUI's own description of its nodes, which `data/nodes.json` holds for the version we use."""
+
+import json
+import sys
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+
+import recipes  # noqa: E402
+
+NODES = json.loads((HERE / "data/nodes.json").read_text())
+CATALOGUE = json.loads((HERE.parent / "catalogue.json").read_text(encoding="utf-8"))
+PLAIN = {"INT": int, "FLOAT": (int, float), "STRING": str, "BOOLEAN": bool}
+
+
+def ask(family, quality="good", **wish):
+    video = family["makes"] == "video"
+    return {
+        "id": "20270101-120000-000", "video": video, "width": 768, "height": 512, "frames": 49 if video else 1, "fps": family["recipe"].get("fps", 24),
+        "wish": {"prompt": " a cat ", "seed": 5, "quality": quality, **wish},
+    }
+
+
+def build(family, quality="good", loras=(), **more):
+    pictures = {"reference": more.pop("reference", []), **{k: more.pop(k) for k in ("start", "end") if k in more}}
+    parts = {p["role"]: p["role"] + ".safetensors" for p in family["parts"] if p["role"] not in more.pop("without", ())}
+    return recipes.build(family["id"], recipes.Job(ask(family, quality, **more), "main.safetensors", parts, list(loras), pictures, family, whole=not family.get("variants")))
+
+
+def faults(graph):
+    """What ComfyUI would refuse: unknown nodes and inputs, missing ones, wrong links, wrong values and unused work."""
+    used, found = set(), []
+    for name, node in graph.nodes.items():
+        known = NODES.get(node["class_type"])
+        if not known:
+            found.append(f"no node {node['class_type']}")
+            continue
+        for key, value in node["inputs"].items():
+            what = known["inputs"].get(key.split(".")[0])
+            # A dot leads into a choice that has settings of its own.
+            if "." in key or what is None:
+                if what is None and not (node["class_type"] == "TextEncodeQwenImageEditPlus" and key.startswith("image")):
+                    found.append(f"{node['class_type']} has no input {key}")
+            elif isinstance(value, list):
+                used.add(value[0])
+                given = NODES[graph.nodes[value[0]]["class_type"]]["outputs"][value[1]]
+                if "*" not in (given, what["type"]) and given not in what["type"].split(","):
+                    found.append(f"{node['class_type']}.{key} wants {what['type']}, gets {given}")
+            elif what["type"] == "COMBO":
+                if "options" in what and value not in what["options"]:
+                    found.append(f"{node['class_type']}.{key} has no choice {value}")
+            elif what["type"] in PLAIN and not isinstance(value, PLAIN[what["type"]]):
+                found.append(f"{node['class_type']}.{key} gets {value!r}")
+        found += [f"{node['class_type']} needs {key}" for key, what in known["inputs"].items() if what["must"] and key not in node["inputs"]]
+    found += [f"nobody uses {n['class_type']}" for k, n in graph.nodes.items() if k not in used and not NODES.get(n["class_type"], {}).get("end")]
+    return found
+
+
+def of(graph, kind):
+    return [n["inputs"] for n in graph.nodes.values() if n["class_type"] == kind]
+
+
+class Recipes(unittest.TestCase):
+    def setUp(self):
+        self.family = {f["id"]: f for f in CATALOGUE["families"]}
+
+    def test_comfyui_takes_every_workflow(self):
+        for family in CATALOGUE["families"]:
+            can = family["abilities"]
+            for quality in family["qualities"]:
+                for start in (None, "s.png") if "start" in can else (None,):
+                    for end in (None, "e.png") if "end" in can else (None,):
+                        if family["recipe"].get("needs") == "start" and not start:
+                            continue
+                        graph = build(
+                            family, quality["id"], [("x.safetensors", 0.8, "x")], start=start, end=end, reference=["r.png"] if "reference" in can else [], improve=True,
+                        )
+                        with self.subTest(family=family["id"], quality=quality["id"], start=start, end=end):
+                            self.assertEqual(faults(graph), [])
+                            self.assertEqual(len(of(graph, "SaveVideo") + of(graph, "SaveImage")), 1)
+
+    def test_every_family_has_a_recipe_and_its_files_are_fixed(self):
+        for family in CATALOGUE["families"]:
+            self.assertIn(family["id"], recipes.RECIPES)
+            for file in [v["file"] for v in family.get("variants", [])] + [p["file"] for p in family["parts"]]:
+                self.assertRegex(file["sha256"], "^[0-9a-f]{64}$")
+                self.assertRegex(file["rev"], "^[0-9a-f]{40}$")
+                self.assertTrue(file["path"].endswith(".safetensors"))
+
+    def test_halves_of_wan(self):
+        names = {
+            "style_high_noise.safetensors": "high", "Style-HN-v2.safetensors": "high", "wan22-style-H-e8.safetensors": "high", "WAN22LowNoise_x.safetensors": "low", "low_poly.safetensors": None,
+            "lowpoly_high.safetensors": "high", "style.safetensors": None, "highlights.safetensors": None, "slow_motion_LN.safetensors": "low", "glow.safetensors": None, "high_quality_low.safetensors": "low",
+            "Morphi2vHigh.safetensors": "high", "finger(hight)wan22.safetensors": "high", "V2_high_Camera Tilt-down_e48.safetensors": "high", "SlowPan.safetensors": None, "XLR_look.safetensors": None,
+        }
+        self.assertEqual({n: recipes.half(n) for n in names}, names)
+
+    def test_a_lora_goes_to_its_half_of_wan(self):
+        loras = [("1.safetensors", 1.0, "pan_high.safetensors"), ("2.safetensors", 1.0, "pan_low.safetensors"), ("3.safetensors", 0.5, "grain.safetensors")]
+        graph = build(self.family["wan14b"], loras=loras, start="s.png")
+
+        def chain(node):
+            found = []
+            while True:
+                now = graph.nodes[node]
+                if now["class_type"] == "UNETLoader":
+                    return now["inputs"]["unet_name"], found
+                if "lora_name" in now["inputs"]:
+                    found.append(now["inputs"]["lora_name"])
+                node = now["inputs"]["model"][0]
+
+        first, second = of(graph, "KSamplerAdvanced")
+        self.assertEqual(chain(first["model"][0]), ("high_noise.safetensors", ["fast_high.safetensors", "3.safetensors", "1.safetensors"]))
+        self.assertEqual(chain(second["model"][0]), ("main.safetensors", ["fast_low.safetensors", "3.safetensors", "2.safetensors"]))
+
+    def test_ltx_draws_small_first_and_then_in_full_size(self):
+        self.assertEqual([(v["width"], v["height"]) for v in of(build(self.family["ltx25"], "good"), "EmptyLTXVLatentVideo")], [(384, 256)])
+        self.assertEqual([(v["width"], v["height"]) for v in of(build(self.family["ltx25"], "quick"), "EmptyLTXVLatentVideo")], [(768, 512)])
+        self.assertEqual(len(of(build(self.family["ltx25"], "good"), "SamplerCustomAdvanced")), 2)
+
+    def test_what_is_missing_is_said(self):
+        with self.assertRaisesRegex(recipes.CantMake, "start picture"):
+            build(self.family["wan14b"])
+        with self.assertRaisesRegex(recipes.CantMake, "picture to change"):
+            build(self.family["qwenedit"])
+
+
+if __name__ == "__main__":
+    unittest.main()
