@@ -64,7 +64,7 @@ import java.security.MessageDigest
 data class Known(val address: String, val name: String, val card: String = "", val vram: Long = 0, val ram: Long = 0)
 
 @Serializable
-private data class Hello(val name: String, val version: String = "", val card: String = "", val vram: Long = 0, val ram: Long = 0, val free: Long = 0, val plugged: Boolean = true)
+private data class Hello(val name: String, val version: String = "", val card: String = "", val vram: Long = 0, val ram: Long = 0, val free: Long = 0, val plugged: Boolean = true, val note: String? = null)
 
 /** What the computer says whenever something changes. */
 @Serializable
@@ -123,10 +123,13 @@ class Computer(
     override val stock get() = Listed(_models.value)
     override val outline get() = Outline(catalogue, stock)
     override val gigabytes get() = known.vram / 1e9
-    override val spare = 9_000_000_000L
+    override val spare = 13_000_000_000L
     @Volatile override var free: Long = Long.MAX_VALUE / 2
         private set
     @Volatile var plugged = true
+        private set
+    /** What would make the computer better at this, in its own words. */
+    @Volatile var note: String? = null
         private set
     @Volatile private var version = NEEDS
     /** The computer has an older Hexposure than this app needs. */
@@ -217,6 +220,7 @@ class Computer(
         free = hello.free
         plugged = hello.plugged
         version = hello.version
+        note = hello.note
         val next = known.copy(card = hello.card, vram = hello.vram, ram = hello.ram)
         if (next != known) learned(next)
         val list = ask("GET", "/v1/catalogue").use { it.text() }

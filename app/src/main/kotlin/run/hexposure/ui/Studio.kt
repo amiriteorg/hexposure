@@ -9,8 +9,10 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import run.hexposure.App
 import run.hexposure.core.CantPlan
@@ -64,6 +66,8 @@ data class Form(
 class Studio(application: Application) : AndroidViewModel(application) {
     val app = application as App
     var screen by mutableStateOf(Screen.CREATE)
+    /** The part of Models that is open. */
+    var shelf by mutableStateOf(Shelf.READY)
     /** Where the work is done, and whose models the screens show. */
     var place by mutableStateOf(app.computers.value.firstOrNull { it.key == app.settings.place } ?: app.here)
         private set
@@ -132,8 +136,18 @@ class Studio(application: Application) : AndroidViewModel(application) {
     }
 
     fun add(known: Known) {
-        go(app.add(known).also { it.listen() })
-        message = "${known.name} is ready. Get a model for it first."
+        val computer = app.add(known).also { it.listen() }
+        go(computer)
+        viewModelScope.launch {
+            withTimeoutOrNull(5000) { computer.reach.first { it == Computer.Reach.THERE } }
+            val some = computer.models.value.any { it.kind == Kind.MODEL }
+            message = if (some) "${known.name} is ready." else "${known.name} is ready. Get a model for it first."
+            if (some) screen = Screen.CREATE else shop(Shelf.READY)
+        }
+    }
+
+    fun shop(shelf: Shelf) {
+        this.shelf = shelf
         screen = Screen.MODELS
     }
 
@@ -241,8 +255,9 @@ class Studio(application: Application) : AndroidViewModel(application) {
         fun fits(model: Installed) = place.catalogue.family(model.family)?.let { it.video == video && it.can(role) } == true && ready(model)
         val model = all.firstOrNull { it.file == form.model && it.kind == Kind.MODEL && fits(it) } ?: all.firstOrNull { it.kind == Kind.MODEL && fits(it) }
         if (model == null) {
-            message = if (video) "Get a video model first, such as LTX-2.5." else "Get a model that can edit first, such as FLUX.2 Klein."
-            screen = Screen.MODELS
+            val one = place.catalogue.families.firstOrNull { it.video == video && it.can(role) && it.variants.isNotEmpty() }?.title
+            message = (if (video) "Get a video model first" else "Get a model that can edit first") + if (one == null) "." else ", such as $one."
+            shop(Shelf.READY)
             return@launch
         }
         val path = withContext(Dispatchers.IO) { if (made.video) app.gallery.lastFrame(made).path else app.gallery.file(made).path }

@@ -22,7 +22,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, Downloads, Shelf, Trouble, header, kept
 from work import Work
 
-VERSION = "0.2.6"
+VERSION = "0.2.7"
 PORT = 4390
 HERE = Path(__file__).resolve().parent
 log = logging.getLogger("hexposure")
@@ -101,7 +101,7 @@ class Station:
     async def hello(self, request):
         battery = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
         return web.json_response({
-            "name": self.config["name"], "version": VERSION, "card": self.card["name"], "vram": self.card["memory"], "ram": psutil.virtual_memory().total,
+            "name": self.config["name"], "version": VERSION, "card": self.card["name"], "vram": self.card["memory"], "ram": psutil.virtual_memory().total, "note": note(self.card["driver"]),
             "free": self.shelf.free(), "plugged": battery.power_plugged if battery else True,
         })
 
@@ -231,6 +231,12 @@ def card():
         return {"name": out[0].replace("NVIDIA ", "").replace("GeForce ", "").replace(" Laptop GPU", ""), "memory": int(out[1]) * 1024 * 1024, "driver": out[2]}
     except (OSError, subprocess.SubprocessError, IndexError, ValueError):
         return {"name": "no NVIDIA card", "memory": 0, "driver": None}
+
+
+def note(driver):
+    """What the owner can do to make the computer faster."""
+    if driver and int(driver.split(".")[0]) < 580:
+        return f"This computer could be faster. Its graphics driver is {driver}. Install version 580 or newer with the NVIDIA app there. Then update Hexposure."
 
 
 def main():

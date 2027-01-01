@@ -22,7 +22,7 @@ FOLDERS = {
     "between": "frame_interpolation", "hires_model": "latent_upscale_models", "upscaler": "upscale_models",
 }
 SITES = {"huggingface.co": "huggingface", "civitai.com": "civitai", "civitai.red": "civitai"}
-SPARE = 8_000_000_000  # Windows gets slow and strange on a full disk.
+SPARE = 12_000_000_000  # On a computer with 32 GB of memory, Windows' swap file grew by 10 GB while LTX-2.5 worked.
 PIECE = 64 * 1024 * 1024
 LINES = 8
 SMALL = 1_500_000_000  # A file up to this size, such as a LoRA, doesn't wait for a large one.

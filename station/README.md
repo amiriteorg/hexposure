@@ -75,7 +75,7 @@ That stops it and takes away the two things outside. Then delete the folder, if 
 | It can't be found | Switch on Tailscale on the phone |
 | It doesn't answer | Wake the computer and sign in to Windows once. It starts with your desktop |
 | The computer ran out of memory | Close games and other programs that use the graphics card, or choose *Quick* |
-| The disk is too full | 8 GB always stay free. Delete models in the app under *Yours* |
+| The disk is too full | 12 GB always stay free, because Windows needs them while a large model works. Delete models in the app under *Yours* |
 
 In the app, *Settings, Your computers, Copy its report* has what a bug report needs. From a terminal, `tools/ask.py` asks the
 same things as the app, and measures.

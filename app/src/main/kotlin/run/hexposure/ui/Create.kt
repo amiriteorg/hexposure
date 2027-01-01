@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -82,7 +83,7 @@ fun CreateScreen(studio: Studio) {
                 if (family?.recipe?.speech != null) Soft("Words in \"quotation marks\" are spoken. A line that begins with \"Sound:\" says what else is heard.", Modifier.padding(top = 8.dp))
             }
             if (family != null) Given(studio, form, family, ::photo)
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp)) {
+            FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 PlaceChip(studio)
                 Chip(model?.title ?: "Choose a model", icon = Icons.down, on = model == null) { pick = Pick.MODEL }
                 if (family != null) {
@@ -104,7 +105,7 @@ fun CreateScreen(studio: Studio) {
             when {
                 reach == Computer.Reach.AWAY -> Away(studio, place as Computer)
                 model == null && reach == Computer.Reach.LOOKING -> MainButton("Looking for ${place.name}", enabled = false) {}
-                model == null -> MainButton("Get a model") { studio.screen = Screen.MODELS }
+                model == null -> MainButton("Get a model") { studio.shop(Shelf.READY) }
                 family == null -> MainButton("This model can't be used", enabled = false) {}
                 plan?.isFailure == true && form.start == null && family.recipe.needs == "start" -> MainButton("Choose a start picture") { photo("start") }
                 plan?.isFailure == true -> MainButton(plan.exceptionOrNull()?.message ?: "This does not work", enabled = false) {}
@@ -127,7 +128,7 @@ fun CreateScreen(studio: Studio) {
                     close()
                 }
             }
-            Choice(if (models.isEmpty()) "Get a model" else "Get more models", false) { studio.screen = Screen.MODELS; close() }
+            Choice(if (models.isEmpty()) "Get a model" else "Get more models", false) { studio.shop(Shelf.READY); close() }
         }
         Pick.SHAPE -> Sheet("Shape", close) {
             for (shape in Shape.entries) Choice(shape.title, shape == form.shape, family?.let { f -> place.outline.size(f, place.outline.quality(f, form.quality), shape).let { "${it.width} × ${it.height}" } }, trailing = { Outline(shape) }) {
@@ -264,7 +265,7 @@ private fun Loras(studio: Studio, form: Form, family: Family, loras: List<Instal
         }
         if (use != null) Turn("Strength", use.weight, 0.0..1.5, Modifier.padding(horizontal = 20.dp)) { weight -> studio.change(form.copy(loras = form.loras.map { l -> if (both.any { it.file == l.file }) l.copy(weight = weight) else l })) }
     }
-    Choice("Find LoRAs", false) { studio.screen = Screen.MODELS; close() }
+    Choice("Find LoRAs", false) { studio.hunt.look(kind = Kind.LORA, familyId = family.id, asked = ""); studio.hunt.text = ""; studio.shop(Shelf.FIND); close() }
     if (!studio.place.far) Soft("With a LoRA the phone needs about a third more time.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
 }
 

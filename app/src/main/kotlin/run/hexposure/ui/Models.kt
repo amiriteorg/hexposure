@@ -48,17 +48,16 @@ enum class Shelf(val title: String) { READY("Ready-made"), FIND("Find"), HERE("Y
 
 @Composable
 fun ModelsScreen(studio: Studio) {
-    var shelf by rememberSaveable { mutableStateOf(Shelf.READY) }
-    LaunchedEffect(studio.link) { if (studio.link != null) shelf = Shelf.FIND }
+    LaunchedEffect(studio.link) { if (studio.link != null) studio.shelf = Shelf.FIND }
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-            Tabs(Shelf.entries.map { it to it.title }, shelf, Modifier.weight(1f)) { shelf = it }
+            Tabs(Shelf.entries.map { it to it.title }, studio.shelf, Modifier.weight(1f)) { studio.shelf = it }
             PlaceChip(studio)
         }
         Line()
         val downloads by studio.place.downloads.collectAsStateWithLifecycle()
         Running(studio, downloads)
-        when (shelf) {
+        when (studio.shelf) {
             Shelf.READY -> Ready(studio)
             Shelf.FIND -> FindScreen(studio)
             Shelf.HERE -> Here(studio)

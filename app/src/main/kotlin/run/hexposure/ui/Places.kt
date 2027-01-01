@@ -108,7 +108,9 @@ private fun About(studio: Studio, one: Computer, close: () -> Unit) = Sheet(one.
         Soft(listOf(about(one.known), one.key.removePrefix("https://")).joinToString(" · "))
         if (reach == Computer.Reach.AWAY) Text(why.orEmpty(), style = MaterialTheme.typography.bodyMedium)
         if (reach == Computer.Reach.THERE) {
-            if (one.old) MainButton("Update Hexposure on ${one.name}") { one.update(); studio.message = "${one.name} gets the new version. It is back in a minute or two."; close() }
+            one.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+            val update = { one.update(); studio.message = "${one.name} gets the new version. It is back in a minute or two."; close() }
+            if (one.old) MainButton("Update Hexposure on ${one.name}", onClick = update) else QuietButton("Update Hexposure there", Modifier.fillMaxWidth(), onClick = update)
             QuietButton("Free its memory", Modifier.fillMaxWidth()) { one.rest(); studio.message = "The model is put away."; close() }
             QuietButton("Copy its report", Modifier.fillMaxWidth()) {
                 scope.launch {
@@ -150,7 +152,7 @@ fun AddComputer(studio: Studio, offered: String?, close: () -> Unit) = Sheet(if 
     }
     Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
         if (offered == null) {
-            Text("It needs Windows, an NVIDIA card with 8 GB or more, and Tailscale, which connects your own devices. One command installs the rest.", style = MaterialTheme.typography.bodyMedium)
+            Text("It needs Windows, an NVIDIA graphics card, for video with 12 GB or more, and Tailscale, which connects your own devices. One command installs the rest.", style = MaterialTheme.typography.bodyMedium)
             QuietButton("Show me how", Modifier.fillMaxWidth()) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(GUIDE))) }
             Field(text, "Its address, such as pc.name.ts.net", keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false), actions = KeyboardActions(onGo = { look(text) })) { text = it }
         } else {
