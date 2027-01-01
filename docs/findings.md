@@ -152,7 +152,7 @@ The runs for Quick, Good and Best had a description that was read already, so 7 
   happen again in seven runs, and the runs that were fast before stayed as fast.
 - **Full HD needs a cut.** The model draws in steps of 32, so 1088 lines, and the first two are often wrong: a thin line along the top. We cut it to 1080.
 - **Quick means smaller, not fewer passes.** One pass at the full size took as long as two passes at half and full size.
-- **The swap file grows by 10 GB** while the model works. With less free space on the disk than that, the job fails.
+- **The swap file grows by 10 to 14 GB** while the model works, and shrinks again within minutes after ComfyUI ends. With less free space on the disk than that, the job fails.
 - PyTorch for CUDA 12.6 has no code for the RTX 50 cards. Drivers from 570 to 579 need the version for CUDA 12.8, and drivers from 580 on the one for
   CUDA 13.0, which ComfyUI calls much faster. We haven't measured the second one.
 - On Windows, Python's `truncate` fills a new 12 GB file with zeros first. Nothing else moved for a minute and a half. Downloads now grow as they

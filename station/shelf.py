@@ -22,7 +22,7 @@ FOLDERS = {
     "between": "frame_interpolation", "hires_model": "latent_upscale_models", "upscaler": "upscale_models",
 }
 SITES = {"huggingface.co": "huggingface", "civitai.com": "civitai", "civitai.red": "civitai"}
-SPARE = 12_000_000_000  # On a computer with 32 GB of memory, Windows' swap file grew by 10 GB while LTX-2.5 worked.
+SPARE = 16_000_000_000  # On a computer with 32 GB of memory, Windows' swap file grew by up to 13.5 GB while LTX-2.5 worked.
 PIECE = 64 * 1024 * 1024
 LINES = 8
 SPARE_AT_WORK = 2_500_000_000  # Meanwhile the swap file has grown already. This is for small files only.
