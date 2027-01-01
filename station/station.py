@@ -22,7 +22,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, Downloads, Shelf, Trouble, header, kept
 from work import Work
 
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 PORT = 4390
 HERE = Path(__file__).resolve().parent
 log = logging.getLogger("hexposure")
@@ -59,6 +59,7 @@ class Station:
     async def begin(self, app):
         self.comfy.tidy()
         self.card = card()
+        self.work.memory = self.card["memory"] or self.work.memory
         self.tasks = [asyncio.create_task(self.work.work()), asyncio.create_task(self.downloads.work())]
 
     async def end(self, app):

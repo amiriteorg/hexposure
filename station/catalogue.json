@@ -110,7 +110,8 @@
     {
      "id": "quick",
      "title": "Quick",
-     "pixels": 368640
+     "pixels": 344064,
+     "secondPass": true
     },
     {
      "id": "good",
@@ -149,7 +150,14 @@
    ],
    "hub": [
     "Lightricks/LTX-2.5"
-   ]
+   ],
+   "speed": {
+    "pixels": 589824,
+    "frames": 121,
+    "steps": 8,
+    "seconds": 145,
+    "from": "RTX 5070 Ti Laptop"
+   }
   },
   {
    "id": "wan14b",
