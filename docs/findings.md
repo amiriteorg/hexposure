@@ -58,6 +58,8 @@ Measured with the stand-in for the phone's driver. The model itself comes on top
 | --- | --- | --- | --- |
 | Wan 2.2 5B, 544 × 736, 5 s | 5.7 GB | 6.3 GB | **1.8 GB** |
 | Wan 2.2 5B, 1280 × 704, 5 s | | 11.4 GB | **3.6 GB** |
+| Wan 2.2 5B, 544 × 736, with the super decoder | | | **0.6 GB** |
+| Wan 2.2 5B, 1280 × 704, with the super decoder | | | **1.4 GB** |
 | Wan 2.2 14B, 832 × 480, 5 s | | fails, see below | **1.0 GB** |
 | LTX-2.5, 832 × 480, 5 s | 5.3 GB | 1.3 GB | 1.3 GB |
 | LTX-2.5, 1280 × 704, 10 s | | 2.7 GB | 2.7 GB, or 1.2 GB in pieces |
@@ -72,7 +74,7 @@ joined the parts. Now it holds them once.
 | **LTX-2.5 distilled** (22B) | Our main model. Picture and sound together, from words or a start picture. Nearest to MiniMax H3 among the models that the EU may use | LTX-2.x Community: free for companies under $10 million a year |
 | **Wan 2.2 5B** (FastWan, 3 steps) | The light choice. No sound | Apache 2.0 |
 | **Wan 2.2 14B, picture to video** (4 steps) | Strong movement, but two files of 8.6 GB and no sound | Apache 2.0 |
-| **Kandinsky 6.0 Lite, distilled** (3B) | Small in memory: a file of 3.25 GB, with sound and lip movement, from words or a start picture. Not small in work: see the next table. In the app since version 0.1.3 | MIT |
+| **Kandinsky 6.0 Lite, distilled** (3B) | Small in memory: a file of 3.25 GB, with sound and lip movement, from words or a start picture. In Quick and Good it is less work than our first clip with Wan, see the next table. In the app since version 0.1.3 | MIT |
 | **Wan 2.2 Animate 2** (14B) | Later: a character that moves like somebody in another video. The engine doesn't know it yet | Apache 2.0 |
 | **MiniMax H3** | Not used. Its licence leaves out the EU, the UK, South Korea and the US, also for the finished videos | MiniMax |
 | **MAGI-2** | 965 GB | |
@@ -80,20 +82,25 @@ joined the parts. Now it holds them once.
 
 ### How much work each one is
 
-Worked out from the size of each model, the number of steps and the number of places it looks at, for about 5 seconds. Our four
-Kandinsky qualities are counted in a dry run of the whole clip. None of it is a measured time. Our clip from a phone with Wan 2.2 5B is 1.
+Counted in a dry run of the whole clip, 5 seconds long where nothing else is said, with everything that the app asks for: text, steps and
+decoder. A unit of work is a multiplication, and the phone is faster at some than at others, so **this is not a measured time**. The clip from a
+phone with Wan 2.2 5B is 1.
 
-| Model and quality | Size | Work |
-| --- | --- | --- |
-| Wan 2.2 5B, Good | 544 × 736 | 1 |
-| LTX-2.5, Fast (two steps) | 768 × 448 | 1 |
-| LTX-2.5, Good (two passes) | 768 × 448 | 2.4 |
-| LTX-2.5, Best (two passes) | 1280 × 704 | 7 |
-| Kandinsky 6.0 Lite, Quick (6 steps), 3 seconds | 512 × 320 | 0.9 |
-| Kandinsky 6.0 Lite, Quick (6 steps) | 512 × 320 | 1.7 |
-| Kandinsky 6.0 Lite, Good (two passes) | 816 × 432 | 2.9 |
-| Kandinsky 6.0 Lite, Best (two passes) | 1008 × 576 | 8 |
-| Kandinsky 6.0 Lite, as its makers run it (10 steps) | 864 × 480 | 17 |
+| Model and quality | Size | Work | Of that, turning it into pictures |
+| --- | --- | --- | --- |
+| Wan 2.2 5B, Good, with its own decoder (until 0.1.4) | 544 × 736 | 1 | **65%** |
+| Wan 2.2 5B, Good, with the super decoder (since 0.1.5) | 544 × 736 | **0.37** | 1% |
+| Wan 2.2 5B, Best, with the super decoder | 1280 × 704 | 1.2 | 1% |
+| LTX-2.5, Fast (two steps) | 768 × 448 | 0.35 | 27% |
+| LTX-2.5, Good (two passes) | 768 × 448 | 0.7 | 13% |
+| LTX-2.5, Best (two passes) | 1280 × 704 | 2 | 12% |
+| Kandinsky 6.0 Lite, Quick (6 steps), 3 seconds | 544 × 304 | 0.3 | 1% |
+| Kandinsky 6.0 Lite, Quick (6 steps) | 544 × 304 | 0.5 | 1% |
+| Kandinsky 6.0 Lite, Good (two passes) | 816 × 432 | 0.9 | 1% |
+| Kandinsky 6.0 Lite, Best (two passes) | 1008 × 576 | 2.5 | 1% |
+
+**An earlier version of this table was wrong.** It left out the decoders of Wan and LTX-2.5, and our stand-in counted a convolution over time as if
+it had 3 channels instead of up to 1,024. So it said that Kandinsky in Good is 2.9 times as much work as the Wan clip. It is less work.
 
 LTX-2.5 looks at blocks of 32 × 32 dots and 8 frames, Kandinsky at blocks of 16 × 16 dots and 4 frames. That's eight times as
 many blocks, and the work grows faster than their number. LTX-2.5 also has to read its 21.5 GB from storage in every step, which
@@ -115,12 +122,30 @@ The exact files, with version, size and SHA-256, are in `core/src/main/resources
 | LTX-2.5, second pass | The ×2 enlarger, then 3 steps at `0.85, 0.725, 0.421875, 0.0` | Measured: 384 × 256 became a sharp 768 × 512 with steady movement |
 | LTX-2.5, two steps (the quality "Fast") | The LoRA `lvladikov/LTX-2.5-Stage1-Distill-2step-LoRA` with `1.0, 0.909375, 0.0` and Euler a. Its maker calls it good for previews | Measured at 512 × 320 from words: as good as eight steps to our eyes. From a start picture, the animal changed halfway |
 | Qwen Image 2.1 Turbo | `1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0.0` | Measured by eye, one prompt: the engine's own schedule gives red marks and noise in the fur at 512 × 512. This one gives a clean picture at 768 × 768. We didn't try both at the same size |
-| Wan 2.2 5B (FastWan) | **LCM** sampler, 3 steps at `1.0, 0.757, 0.522, 0.0`, no guidance. Not Euler: this model guesses the finished video at each step and adds new noise | Read on its page; the comparison is running |
+| Wan 2.2 5B (FastWan) | **LCM** sampler, 3 steps at `1.0, 0.757, 0.522, 0.0`, no guidance. Not Euler: this model guesses the finished video at each step and adds new noise | Read on its page. Measured by eye, one prompt at 384 × 512: LCM is sharper and more colourful, Euler soft and dull. With LCM the first two to six pictures of a clip from words are too hard, so the app makes four more and leaves them out |
 | Wan 2.2 14B (lightx2v, 4 steps) | Euler at `1.0, 0.9375, 0.8333, 0.625, 0.0`, two steps with each half | Read in the makers' code |
 | Z-Image Turbo, Krea 2 Turbo | 8 even steps with a shift of 3, and of 3.158 (Krea's "mu 1.15"). The engine's own list ends with a step from 0.001 to 0, which takes as long as the others and changes nothing | Read. Measured by eye, one prompt at 512 × 512: equally good, with slightly more detail |
 | Kandinsky 6.0 Lite, distilled | Euler without guidance, with the maker's own list of steps (`1 - i / (steps - 0.5)`, then a shift of 5) and the maker's own way to take each step | Measured at 512 × 320, 3 seconds: 10 steps are very good, 6 nearly the same and a little softer, 5 still good. Good and Best add a second pass of two steps |
 | FLUX.2 Klein 4B, Z-Image Turbo, FLUX.3 Image Klein | 4, 8 and 4 steps | Measured at 4 bits and 512 × 512: very good, very good, and good with a slight texture |
 | FLUX.2 Klein 4B, editing | Same model, with a photo and "make it winter" | Measured: very good |
+
+## The decoder of Wan 2.2 5B
+
+We sent the same three clips, as the model's own numbers, through three decoders. One clip is 33 pictures of 544 × 736, on a server's
+ordinary processor with PyTorch.
+
+| Decoder | Time | Distance to the full one | Finest detail, compared with the full one |
+| --- | --- | --- | --- |
+| The full one (1.4 GB) | 180 s | 0 | 100% |
+| **TAEW2.2-Super** (41 MB), in the app since 0.1.5 | 6 s | 28 and 34 dB | 93% |
+| TAEW2.2 (23 MB) | 2 to 3 s | 26 and 31 dB | 76 to 81% |
+
+The distance and the detail are from two of the clips, a face and a running dog. Enlarged twice, we can't tell the super decoder from the full one.
+Both small ones are by Ollin Boer Bohan, who publishes them under MIT. The full file stays: it reads the start picture.
+
+Two whole clips with the app's settings, made on the server: five seconds of flowers from words are sharp and steady, with a bee that lands. Three
+seconds from a start picture keep the picture and the scene, but the fox jumps towards the camera in the first moment. For start pictures
+Kandinsky was better.
 
 ## What we changed in the engine
 
@@ -134,6 +159,9 @@ The changes are in `native/patches`. What they do for LTX-2.5:
 - **The sound** of LTX-2.5 is made on the AI processor now. Its file has 16-bit weights and the engine's sound steps want 32, so
   all of it ran on the ordinary processor: 19.6 s of work in a dry run, now 1.0 s.
 - **The text model** can be read from storage in 50 parts, so its 15 GB never have to be in memory together.
+- **The super decoder** for Wan 2.2 5B, with a new step on the AI processor: a filter of 7 × 7 dots for each channel on its own. In Qualcomm's
+  simulator it is exact to 1 in 4 million, on v75 and v81. The whole decoder gives the makers' pictures, with at most 1 of 255 between
+  them, and the same in pieces as all at once.
 - **Progress** has a kind now (loading, drawing, tiles), so the app can say what is going on.
 
 For Kandinsky 6.0 Lite, which the engine didn't know before (`kandinsky6.hpp`, written from diffusers' Apache-2.0 code):

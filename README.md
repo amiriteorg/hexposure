@@ -14,7 +14,9 @@ leaves the phone.
 **Status, 1 January 2027: early, but it runs on a phone.** The first video on a phone's AI processor was made that day, on a
 OnePlus 15: five seconds at 544 × 736 with Wan 2.2 5B, in less than three and a half minutes. It had lines through the middle,
 which version 0.1.1 repairs. Two such videos in a row made the phone very hot, because the AI processor stayed at its highest clock.
-Since version 0.1.2 it slows down, waits or stops before that. LTX-2.5 and Kandinsky 6 Lite haven't been tried on a phone yet.
+Since version 0.1.2 it slows down, waits or stops before that,
+and since 0.1.5 the same video is about a third of the work. Neither has been tried on a phone yet. LTX-2.5 and Kandinsky 6 Lite haven't
+run on one either.
 There is a [test build](https://github.com/amiriteorg/hexposure/releases) for people who don't mind problems.
 
 It is made for the Snapdragon 8 Elite Gen 5 with 16 GB memory (OnePlus 15). Phones with the 8 Elite, 8 Gen 3 and 8 Gen 2
