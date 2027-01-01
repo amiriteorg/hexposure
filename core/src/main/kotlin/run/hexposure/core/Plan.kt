@@ -95,7 +95,7 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         val frames = frames(family, wish.seconds)
         val fast = faster(family, main)
         val steps = wish.steps ?: fast?.steps ?: quality.steps ?: family.recipe.steps
-        val (seconds, from) = estimate(family, width.toLong() * height, frames, steps, null, learned, 0, wish)
+        val (seconds, from) = estimate(family, width.toLong() * height, frames, steps, null, learned, 0, wish, card = true)
         return Plan(emptyList(), emptyList(), width, height, frames, family.recipe.fps, steps, 0, seconds, from)
     }
 
@@ -112,13 +112,14 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
     fun faster(family: Family, main: Installed): Faster? = family.faster.firstOrNull { f -> f.match.any { m -> main.base.equals(m, true) || main.file.contains(m, true) } }
 
     protected fun estimate(
-        family: Family, pixels: Long, frames: Int, steps: Int, second: SecondPass?, learned: Double?, bytes: Long, wish: Wish,
+        family: Family, pixels: Long, frames: Int, steps: Int, second: SecondPass?, learned: Double?, bytes: Long, wish: Wish, card: Boolean = false,
     ): Pair<Double, String> {
         val speed = family.speed ?: return 0.0 to "guess"
         fun cost(p: Double, f: Int, s: Int): Double {
             val size = p * f / (speed.pixels.toDouble() * speed.frames)
             // Attention compares every part of the picture with every other, so time grows a bit faster than the size.
-            return speed.seconds / speed.steps * s * size * (0.75 + 0.25 * size)
+            // On a graphics card it doesn't: LTX-2.5 took 1:45 to 8:37 for sizes of 0.6 to 3.5, and a tenth was the same for all.
+            return speed.seconds / speed.steps * s * if (card) 0.1 + 0.9 * size else size * (0.75 + 0.25 * size)
         }
         var total = if (second == null) cost(pixels.toDouble(), frames, steps) else
             cost(pixels.toDouble() / (second.scale * second.scale), frames, steps) + cost(pixels.toDouble(), frames, second.steps)

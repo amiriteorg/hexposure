@@ -306,4 +306,14 @@ class PlanTest {
         assertEquals("pan_v1_high.safetensors", Half.twin(page[1], page) { it })
         assertEquals(null, Half.twin(page[4], page) { it })
     }
+
+    /** Seconds for LTX-2.5 on an RTX 5070 Ti Laptop. The time grows with the size there, and not faster. */
+    @Test fun guessesTheTimeOfAGraphicsCard() {
+        val family = station.family("ltx25")!!
+        val here = family.parts.filter { it.extra == null }.map { Library.item(family, it).copy(sha256 = it.file.sha256) } + Library.item(family, family.variants.last())
+        for ((quality, length, real) in listOf(Triple("quick", 5, 105), Triple("good", 5, 150), Triple("good", 10, 316), Triple("best", 5, 226), Triple("most", 5, 517))) {
+            val guess = Outline(station, Listed(here)).order(Wish("ltx25", here.last().file, "A fox", quality = quality, seconds = length, shape = Shape.WIDE)).seconds
+            assertEquals("$quality, $length s", real.toDouble(), guess, real * 0.15)
+        }
+    }
 }

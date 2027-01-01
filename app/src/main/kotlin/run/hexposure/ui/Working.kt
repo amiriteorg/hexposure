@@ -133,8 +133,12 @@ fun clock(job: JobState): Double {
 fun partDone(job: JobState, clock: Double): Float? =
     if (job.steps > 0) ((job.step + if (job.stepSeconds > 0) minOf(0.95, clock / job.stepSeconds) else 0.0) / job.steps).toFloat() else null
 
-fun timeLeft(job: JobState, clock: Double): Double =
-    if (job.resting) 0.0 else if (job.stepSeconds > 0 && job.steps > 0) job.stepSeconds * (job.steps - job.step) - clock else job.expected - (job.seconds - job.rested) - clock
+/** Until the whole job is over. The steps say only how long this part takes, and after the last step comes the work of turning it into a video. */
+fun timeLeft(job: JobState, clock: Double): Double {
+    if (job.resting) return 0.0
+    val steps = if (job.stepSeconds > 0 && job.steps > 0) job.stepSeconds * (job.steps - job.step) - clock else 0.0
+    return maxOf(steps, job.expected - (job.seconds - job.rested) - clock)
+}
 
 fun stageText(job: JobState): String = if (job.resting) "Waiting for the phone to cool down" + (job.degrees?.let { ", ${it.toInt()} °C now" } ?: "") else when (job.stage) {
     Stage.LOADING -> "Loading the model" + if (job.steps > 0) ", ${job.step * 100 / job.steps}%" else ""
