@@ -82,7 +82,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
                 val now = state.now ?: return@collect
                 if (!now.over || now.id == last) return@collect
                 last = now.id
-                finished(now.id, now.stage, now.family, now.expected, now.seconds)
+                finished(now.id, now.stage, now.family, now.expected, now.seconds - now.rested)
             }
         }
     }

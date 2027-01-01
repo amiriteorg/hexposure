@@ -125,6 +125,19 @@ int main(int argc, char** argv) {
     qk("text keys", 128, 32, 40, true, 0, GGML_TYPE_F16);
     qk("connector, no weight", 128, 30, 17, false, 1, GGML_TYPE_F16);
     qk("one token", 64, 32, 1, true, 2, GGML_TYPE_F32);
+    auto qe = [&](const char* name, int64_t dim, int64_t heads, int64_t tokens, bool weight, int theta, ggml_type type) {
+        steps.emplace_back(std::string("qknorm each head, ") + name, [=](Graph& g) {
+            auto* x = g.floats(GGML_TYPE_F32, dim, heads, tokens, 1, 3.f);
+            auto* w = weight ? g.scales(dim, 1.f) : nullptr;
+            auto* a = theta ? g.angles(dim / 2, theta == 2 ? heads : 1, tokens) : nullptr;
+            return ggml_qknorm_rope_each_head(g.ctx, x, w, a, 1e-6f, type);
+        });
+    };
+    qe("video, half", 64, 28, 130, true, 1, GGML_TYPE_F16);
+    qe("video, full", 64, 28, 130, true, 1, GGML_TYPE_F32);
+    qe("audio", 64, 14, 33, true, 1, GGML_TYPE_F16);
+    qe("text keys", 64, 28, 40, true, 0, GGML_TYPE_F16);
+    qe("wide", 128, 12, 17, false, 2, GGML_TYPE_F16);
 
     auto mm = [&](const char* name, int64_t k, int64_t n, int64_t m, ggml_type in, ggml_type out, int act, bool bias, float spread) {
         steps.emplace_back(std::string("convrot ") + name, [=](Graph& g) {
@@ -146,17 +159,75 @@ int main(int argc, char** argv) {
     mm("query", 4096, 4096, 5, GGML_TYPE_F32, GGML_TYPE_F32, GGML_CONVROT_ACT_NONE, true, 1.f);
 
     for (int ranges : {1, 2, 3})
-        for (bool norm : {false, true})
-            steps.emplace_back("modulate " + std::to_string(ranges) + (norm ? " norm" : ""), [=](Graph& g) {
+        for (int norm : {0, 1, 2})
+            steps.emplace_back("modulate " + std::to_string(ranges) + (norm == 2 ? " layer norm" : norm ? " norm" : ""), [=](Graph& g) {
                 auto* x = g.floats(GGML_TYPE_F32, 4096, 50, 1, 1, 2.f);
                 auto p  = [&] { return g.floats(GGML_TYPE_F32, 4096, 1, 1, 1, 0.5f); };
                 ggml_tensor* s[6];
                 for (auto& t : s) t = p();
                 auto* out = ggml_modulate(g.ctx, x, s[0], s[1], ranges > 1 ? 20 : 0, ranges > 1 ? s[2] : nullptr, ranges > 1 ? s[3] : nullptr);
                 if (ranges > 2) ggml_modulation_add_segment(out, 31, s[4], s[5]);
-                if (norm) ggml_modulate_set_rms_norm(out, 1e-6f);
+                if (norm == 1) ggml_modulate_set_rms_norm(out, 1e-6f);
+                if (norm == 2) ggml_modulate_set_norm(out, 1e-5f);
                 return out;
             });
+
+    // Sound. Time is the fast dimension here, and the NPU counts with 16 bits inside the matrix unit.
+    auto cv = [&](const char* name, int64_t time, int64_t in, int64_t out, int width, int stride, int pad, int dilation, bool transpose, bool bias) {
+        steps.emplace_back(std::string("sound conv ") + name, [=](Graph& g) {
+            auto* w = transpose ? g.floats(GGML_TYPE_F32, width, out, in, 1, 1.f / std::sqrt(float(width * in) / float(stride)))
+                                : g.floats(GGML_TYPE_F32, width, in, out, 1, 1.f / std::sqrt(float(width * in)));
+            auto* x = g.floats(GGML_TYPE_F32, time, in);
+            auto* b = bias ? g.floats(GGML_TYPE_F32, out, 1, 1, 1, 0.3f) : nullptr;
+            if (g.npu) return ggml_conv_1d_direct(g.ctx, w, x, b, stride, pad, dilation, transpose);
+            auto* y = transpose ? ggml_conv_transpose_1d(g.ctx, w, x, stride, 0, 1) : ggml_conv_1d(g.ctx, w, x, stride, pad, dilation);
+            if (transpose && pad > 0) y = ggml_cont(g.ctx, ggml_view_2d(g.ctx, y, y->ne[0] - 2 * pad, y->ne[1], y->nb[1], size_t(pad) * y->nb[0]));
+            return b ? ggml_add(g.ctx, y, ggml_reshape_2d(g.ctx, b, 1, out)) : y;
+        });
+    };
+    cv("first", 127, 32, 64, 7, 1, 3, 1, false, true);
+    cv("narrow", 500, 24, 24, 3, 1, 1, 1, false, true);
+    cv("dilated", 300, 16, 16, 7, 1, 15, 5, false, true);
+    cv("wide", 300, 16, 16, 11, 1, 25, 5, false, true);
+    cv("one channel", 333, 24, 1, 7, 1, 3, 1, false, false);
+    cv("up 2", 100, 32, 16, 4, 2, 1, 1, true, true);
+    cv("up 4", 100, 32, 16, 8, 4, 2, 1, true, true);
+    cv("up 5", 65, 32, 16, 11, 5, 3, 1, true, true);
+    auto sn = [&](const char* name, int64_t time, int64_t channels) {
+        steps.emplace_back(std::string("sound snake ") + name, [=](Graph& g) {
+            auto* x     = g.floats(GGML_TYPE_F32, time, channels);
+            auto* alpha = g.floats(GGML_TYPE_F32, channels, 1, 1, 1, 0.5f);
+            auto* beta  = g.floats(GGML_TYPE_F32, channels, 1, 1, 1, 0.5f);
+            auto* up    = g.scales(12, 1.f / 12);
+            auto* down  = g.scales(12, 1.f / 12);
+            if (g.npu) return ggml_antialias_snake(g.ctx, x, alpha, beta, up, down, 1e-9f);
+            // Each channel on its own, as the makers' code does it: repeat the ends, up by 2, sine, repeat the ends, down by 2.
+            auto ends = [&](ggml_tensor* y, int left, int right) {
+                auto* a = ggml_view_2d(g.ctx, y, 1, y->ne[1], y->nb[1], 0);
+                auto* b = ggml_view_2d(g.ctx, y, 1, y->ne[1], y->nb[1], size_t(y->ne[0] - 1) * y->nb[0]);
+                y       = ggml_concat(g.ctx, ggml_repeat_4d(g.ctx, a, left, y->ne[1], 1, 1), y, 0);
+                return ggml_concat(g.ctx, y, ggml_repeat_4d(g.ctx, b, right, y->ne[1], 1, 1), 0);
+            };
+            auto* y = ends(x, 5, 5);
+            ggml_tensor* all = nullptr;
+            for (int64_t c = 0; c < channels; ++c) {
+                auto* one = ggml_cont(g.ctx, ggml_view_2d(g.ctx, y, y->ne[0], 1, y->nb[1], size_t(c) * y->nb[1]));
+                one       = ggml_conv_transpose_1d(g.ctx, up, one, 2, 0, 1);
+                one       = ggml_cont(g.ctx, ggml_view_2d(g.ctx, one, 2 * time, 1, one->nb[1], 15 * one->nb[0]));
+                all       = all ? ggml_concat(g.ctx, all, one, 1) : one;
+            }
+            y        = ggml_scale(g.ctx, all, 2.f);
+            auto* a  = ggml_reshape_2d(g.ctx, ggml_exp(g.ctx, alpha), 1, channels);
+            auto* b  = ggml_reshape_2d(g.ctx, ggml_exp(g.ctx, beta), 1, channels);
+            auto* o  = ggml_sqr(g.ctx, ggml_sin(g.ctx, ggml_mul(g.ctx, y, a)));
+            y        = ends(ggml_add(g.ctx, y, ggml_div(g.ctx, o, b)), 5, 6);
+            auto* in = ggml_reshape_3d(g.ctx, y, y->ne[0], 1, channels);
+            auto* z  = ggml_conv_1d(g.ctx, ggml_reshape_3d(g.ctx, down, 12, 1, 1), in, 2, 0, 1);
+            return ggml_reshape_2d(g.ctx, z, time, channels);
+        });
+    };
+    sn("short", 100, 8);
+    sn("longer than a block", 9001, 5);
 
     int bad = 0;
     for (auto& [name, build] : steps) {

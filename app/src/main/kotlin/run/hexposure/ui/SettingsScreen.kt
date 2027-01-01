@@ -87,7 +87,7 @@ fun SettingsScreen(studio: Studio) {
         Soft("The engine keeps a report of what it did last. It holds your words, but nothing is sent anywhere.")
         Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(8.dp)) {
             QuietButton("Copy the report") {
-                val text = listOf("Hexposure ${BuildConfig.VERSION_NAME}", Chip.name, android.os.Build.DISPLAY, engine.version, engine.devices, engine.now?.error.orEmpty(), studio.app.engine.log()).joinToString("\n")
+                val text = listOf("Hexposure ${BuildConfig.VERSION_NAME}", Chip.name, android.os.Build.DISPLAY, engine.version, engine.devices, engine.now?.error.orEmpty(), studio.app.engine.report()).joinToString("\n")
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Hexposure", text.takeLast(100_000)))
                 studio.message = "Copied."
             }

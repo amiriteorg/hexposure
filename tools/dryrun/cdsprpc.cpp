@@ -11,6 +11,7 @@
 #include <rpcmem.h>
 #include <AEEStdErr.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -175,6 +176,11 @@ struct AtExit {
 
 }  // namespace
 
+// The power level that the engine asked for last and whether it asked to wait, for native/tests/pace.cpp.
+static int g_power = -1;
+static std::atomic<bool> g_hold{false};
+API int hexdry_power() { return g_power; }
+
 // Counts the memory that the phone would give to the NPU. HEXDRY_LIMIT is a limit in MB, to see what happens without enough.
 static size_t g_used = 0, g_peak = 0, g_told = 0;
 static std::map<void*, size_t> g_sizes;
@@ -235,6 +241,7 @@ API AEEResult dspqueue_write(dspqueue_t q, uint32_t, uint32_t n, struct dspqueue
     return AEE_SUCCESS;
 }
 API AEEResult dspqueue_read(dspqueue_t q, uint32_t* flags, uint32_t, uint32_t* n, struct dspqueue_buffer* b, uint32_t, uint32_t* len, uint8_t* msg, uint32_t) {
+    if (g_hold) { usleep(1000); return AEE_EEXPIRED; }
     std::lock_guard<std::mutex> lock(g_mutex);
     auto& ready = reinterpret_cast<Queue*>(q)->ready;
     if (ready.empty()) return AEE_EEXPIRED;
@@ -256,6 +263,13 @@ API int remote_handle64_invoke(remote_handle64, uint32_t scalars, remote_arg* ar
         const uint32_t threads = 8, hvx = 8, hmx = 1;
         const uint64_t vtcm = 8ull * 1024 * 1024;
         memcpy(out, &threads, 4); memcpy(out + 4, &hvx, 4); memcpy(out + 8, &hmx, 4); memcpy(out + 16, &vtcm, 8);
+    }
+    // start(session, queue, HVX, HMX, memory, power) and power(level)
+    if (REMOTE_SCALARS_METHOD(scalars) == 2) memcpy(&g_power, static_cast<uint8_t*>(args[0].buf.pv) + 32, 4);
+    if (REMOTE_SCALARS_METHOD(scalars) == 9) {
+        uint32_t in[2];
+        memcpy(in, args[0].buf.pv, sizeof in);
+        g_power = int(in[0]), g_hold = in[1] != 0;
     }
     return 0;
 }

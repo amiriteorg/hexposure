@@ -15,6 +15,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import run.hexposure.core.Catalogue
+import java.io.File
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
+
+/** Android's names for its numbers, in their order. */
+private val REASONS = listOf(
+    "unknown", "ended itself", "signal", "memory ran out", "crash", "native crash", "hung", "no start", "permission changed", "too much use", "by the user",
+    "user stopped", "another part ended", "other", "frozen", "app changed", "update",
+)
 
 /** The app's side of the engine process. */
 class EngineLink(private val context: Context) {
@@ -79,6 +90,17 @@ class EngineLink(private val context: Context) {
             ApplicationExitInfo.REASON_SIGNALED -> if (last.status == 9) "The phone ended the engine, most likely because memory ran out. Close other apps, or choose a smaller size." else "The engine crashed (signal ${last.status})."
             else -> "The engine stopped unexpectedly."
         }
+    }
+
+    /** What is left to read after something went wrong: how earlier runs ended, how hot it was, and the engine's own words. */
+    fun report(): String {
+        val ends = context.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 12).joinToString("\n") {
+            val time = LocalDateTime.ofInstant(Instant.ofEpochMilli(it.timestamp), ZoneId.systemDefault()).truncatedTo(ChronoUnit.SECONDS)
+            "$time  ${it.processName.substringAfter(':', "app")} ended: ${REASONS.getOrElse(it.reason) { "?" }} (${it.reason}), status ${it.status}, importance ${it.importance}, ${it.rss / 1024} MB, ${it.description.orEmpty()}"
+        }
+        fun file(name: String, size: Int) = try { File(context.filesDir, name).readText().takeLast(size) } catch (_: Exception) { "" }
+        val words = try { engine?.log() } catch (_: Exception) { null }
+        return listOf("-- ends --", ends, "-- heat --", file(HeatGuard.FILE, 20_000), "-- engine --", words?.takeIf { it.lines().size > 3 }?.takeLast(60_000) ?: file(HeatGuard.LOG, 60_000)).joinToString("\n")
     }
 
     /** Only looks: the engine process starts, but it loads no model. */

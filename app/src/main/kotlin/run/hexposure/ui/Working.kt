@@ -114,7 +114,7 @@ fun askToStay(context: Context) {
 @Composable
 fun clock(job: JobState): Double {
     var clock by remember(job.id, job.step, job.stage) { mutableDoubleStateOf(0.0) }
-    LaunchedEffect(job.id, job.step, job.stage) { while (true) { delay(1000); clock += 1.0 } }
+    LaunchedEffect(job.id, job.step, job.stage, job.resting) { while (!job.resting) { delay(1000); clock += 1.0 } }
     return clock
 }
 
@@ -122,9 +122,9 @@ fun partDone(job: JobState, clock: Double): Float? =
     if (job.steps > 0) ((job.step + if (job.stepSeconds > 0) minOf(0.95, clock / job.stepSeconds) else 0.0) / job.steps).toFloat() else null
 
 fun timeLeft(job: JobState, clock: Double): Double =
-    if (job.stepSeconds > 0 && job.steps > 0) job.stepSeconds * (job.steps - job.step) - clock else job.expected - job.seconds - clock
+    if (job.resting) 0.0 else if (job.stepSeconds > 0 && job.steps > 0) job.stepSeconds * (job.steps - job.step) - clock else job.expected - (job.seconds - job.rested) - clock
 
-fun stageText(job: JobState): String = when (job.stage) {
+fun stageText(job: JobState): String = if (job.resting) "Waiting for the phone to cool down" + (job.degrees?.let { ", ${it.toInt()} °C now" } ?: "") else when (job.stage) {
     Stage.LOADING -> "Loading the model" + if (job.steps > 0) ", ${job.step * 100 / job.steps}%" else ""
     Stage.READING -> "Reading your words"
     Stage.DRAWING -> if (job.steps > 0) "Drawing, step ${minOf(job.step + 1, job.steps)} of ${job.steps}" else "Drawing"

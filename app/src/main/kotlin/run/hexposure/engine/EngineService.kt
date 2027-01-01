@@ -22,6 +22,7 @@ import android.util.Log
 import run.hexposure.MainActivity
 import run.hexposure.R
 import run.hexposure.core.Catalogue
+import run.hexposure.core.Pace
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
@@ -51,6 +52,8 @@ class EngineService : Service() {
     private val unseen by lazy { File(filesDir, "unseen.json") }
     private var loaded: List<String> = emptyList()
     private lateinit var wake: PowerManager.WakeLock
+    private lateinit var heat: HeatGuard
+    @Volatile private var run: Run? = null
 
     private val binder = object : IEngine.Stub() {
         override fun listen(listener: IEngineListener) = synchronized(this@EngineService) {
@@ -95,6 +98,7 @@ class EngineService : Service() {
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hexposure:engine").apply { setReferenceCounted(false) }
         notes.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_engine), NotificationManager.IMPORTANCE_LOW))
         notes.createNotificationChannel(NotificationChannel(CHANNEL_FINISHED, getString(R.string.channel_finished), NotificationManager.IMPORTANCE_DEFAULT))
+        heat = HeatGuard(this, ::warmth) { state.now?.takeIf { !it.over }?.run { "$stage $step/$steps" } ?: "nothing" }
         thread.start()
         work = Handler(thread.looper)
         work.post {
@@ -103,7 +107,8 @@ class EngineService : Service() {
                 // The driver looks for its programs here. It reads this only once, so it comes before everything else.
                 Os.setenv("ADSP_LIBRARY_PATH", "$folder;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp", true)
                 System.loadLibrary("hexposure")
-                Native.start(Native.bytes(listOf("ADSP_LIBRARY_PATH=$folder;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp")))
+                // At rest until there is work: otherwise the AI processor would run at its highest clock from the first video until the app is closed.
+                Native.start(Native.bytes(listOf("ADSP_LIBRARY_PATH=$folder;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp", "GGML_HEXAGON_POWER=0")))
                 ready = true
                 val (devices, version) = Native.devices() to Native.version()
                 tell { it.copy(devices = devices, version = version) }
@@ -143,11 +148,30 @@ class EngineService : Service() {
     /** The engine forgets a signal that comes before it begins to draw, and looks for it only between steps. So it is asked until it has ended. */
     private fun halt(id: String, since: Long) {
         if (!stop.get() || state.now?.id != id || state.now?.over != false) return
+        // While it waits for the phone to cool, going on to the end of the step would only make more heat.
+        if (state.now?.resting == true) return quit { it.copy(stage = Stage.STOPPED, resting = false) }
         synchronized(gate) { if (handle != 0L) Native.cancel(handle) }
         if (SystemClock.elapsedRealtime() - since < STUCK) { main.postDelayed({ halt(id, since) }, 300); return }
-        // It hangs. Ending the process is the only way, and the app should know first that this was wanted.
-        tell { it.copy(now = it.now?.copy(stage = Stage.STOPPED), waiting = emptyList()) }
+        // It hangs. Ending the process is the only way.
+        quit { it.copy(stage = Stage.STOPPED) }
+    }
+
+    /** Ends the whole process, which also ends all work of the AI processor at once. The app is told first that this was wanted. */
+    private fun quit(change: (JobState) -> JobState) {
+        tell { it.copy(now = it.now?.let(change), waiting = emptyList()) }
         main.postDelayed({ Process.killProcess(Process.myPid()) }, 500)
+    }
+
+    /** From the heat guard, every few seconds while there is work. */
+    private fun warmth(pace: Pace, degrees: Double?) {
+        if (pace == Pace.STOP) {
+            val now = state.now?.takeIf { !it.over } ?: return
+            heat.last("too hot, the engine ends itself")
+            val text = getString(R.string.too_hot)
+            try { unseen.writeText(json.encodeToString(JobState.serializer(), now.copy(stage = Stage.FAILED, error = text))) } catch (e: Exception) { Log.e(TAG, "unseen", e) }
+            return quit { it.copy(stage = Stage.FAILED, error = text, resting = false) }
+        }
+        run?.warm(pace == Pace.PAUSE, degrees)
     }
 
     private fun each(call: (IEngineListener) -> Unit) = synchronized(listeners) {
@@ -173,10 +197,14 @@ class EngineService : Service() {
         stop.set(false)
         wake.acquire(6 * 60 * 60 * 1000L)
         val run = Run(job)
+        this.run = run
         tell { it.copy(now = run.now, waiting = waiting()) }
         try {
             broken?.let { throw EngineError(it) }
             Native.log(true)
+            heat.begin()
+            // The last video may have left the phone hot.
+            while (heat.pace <= Pace.PAUSE) { Thread.sleep(500); if (stop.get()) throw Stopped() }
             val result = if (job.upscale != null) run.upscale(job.upscale) else run.make()
             run.end(Stage.DONE, result = result)
         } catch (e: Stopped) {
@@ -185,6 +213,8 @@ class EngineService : Service() {
             Log.e(TAG, "job", e)
             run.end(if (stop.get()) Stage.STOPPED else Stage.FAILED, error = e.message ?: e.javaClass.simpleName)
         } finally {
+            this.run = null
+            heat.end()
             wake.release()
         }
         finished(job, run.now)
@@ -217,17 +247,33 @@ class EngineService : Service() {
 
         private fun seconds() = (SystemClock.elapsedRealtime() - begin) / 1000.0
 
-        private fun set(change: (JobState) -> JobState) {
+        private fun set(change: (JobState) -> JobState) = put { change(it).copy(seconds = seconds(), rested = rested()) }
+
+        /** The heat guard calls this from a thread of its own. */
+        private fun put(change: (JobState) -> JobState) = synchronized(this) {
             val before = now
-            now = change(now).copy(seconds = seconds())
+            now = change(now)
             tell { it.copy(now = now) }
-            if (!now.over && (before.stage != now.stage || before.step != now.step)) notes.notify(WORKING, note(now))
+            if (!now.over && (before.stage != now.stage || before.step != now.step || before.resting != now.resting)) notes.notify(WORKING, note(now))
+        }
+
+        private var restBegin = 0L
+        private var restSum = 0L
+        private fun rested() = (restSum + if (restBegin > 0) SystemClock.elapsedRealtime() - restBegin else 0) / 1000.0
+
+        fun warm(resting: Boolean, degrees: Double?) = synchronized(this) {
+            if (now.over || resting == now.resting && (!resting || degrees?.toInt() == now.degrees?.toInt())) return
+            val time = SystemClock.elapsedRealtime()
+            if (resting && restBegin == 0L) restBegin = time
+            if (!resting && restBegin > 0) { restSum += time - restBegin; stepBegin += time - restBegin; restBegin = 0 }
+            // Without new seconds, because the clock on the screen counts from the last step.
+            put { it.copy(resting = resting, degrees = degrees) }
         }
 
         fun end(stage: Stage, result: String? = null, error: String? = null) {
             writer?.let { if (stage != Stage.DONE) it.drop() }
             if (stage != Stage.DONE) file.delete()
-            set { it.copy(stage = stage, result = result, error = error) }
+            set { it.copy(stage = stage, result = result, error = error, resting = false) }
         }
 
         private fun check() {
@@ -393,7 +439,7 @@ class EngineService : Service() {
     private fun open() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
 
     private fun note(job: JobState?): Notification {
-        val text = when (job?.stage) {
+        val text = if (job?.resting == true) getString(R.string.resting) else when (job?.stage) {
             null, Stage.WAITING -> getString(R.string.engine_ready)
             Stage.LOADING -> getString(R.string.stage_loading)
             Stage.READING -> getString(R.string.stage_reading)

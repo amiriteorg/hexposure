@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "ggml-backend.h"
 #include "stable-diffusion.h"
 
 namespace {
@@ -57,6 +58,19 @@ R safely(const char* what, R fallback, F&& work) {
     }
     return fallback;
 }
+
+// --- heat: the NPU backend has these, and without an NPU there is nothing to call ---
+template <typename... A>
+void npu(const char* name, A... values) {
+    ggml_backend_reg_t reg = ggml_backend_reg_by_name("HTP");
+    auto* call             = reg ? reinterpret_cast<void (*)(A...)>(ggml_backend_reg_get_proc_address(reg, name)) : nullptr;
+    if (call) call(values...);
+}
+
+// The system keeps the clocks up until it is told that the work is over, also while nothing is computed.
+struct Rest {
+    ~Rest() { npu("ggml_backend_hexagon_rest"); }
+};
 
 // --- settings ---
 class Settings {
@@ -292,7 +306,7 @@ JNIEXPORT void JNICALL Java_run_hexposure_engine_Native_start(JNIEnv* env, jclas
     static const char* const names[] = {
         "ADSP_LIBRARY_PATH", "LD_LIBRARY_PATH", "GGML_HEXAGON_NDEV", "GGML_HEXAGON_VERBOSE", "GGML_HEXAGON_PROFILE",
         "GGML_HEXAGON_OPFUSION", "GGML_HEXAGON_OPBATCH", "GGML_HEXAGON_OPQUEUE", "GGML_HEXAGON_OPPOLL",
-        "GGML_HEXAGON_HOSTBUF", "GGML_HEXAGON_ARCH", "GGML_HEXAGON_MBUF", "GGML_HEXAGON_VMEM"};
+        "GGML_HEXAGON_HOSTBUF", "GGML_HEXAGON_ARCH", "GGML_HEXAGON_MBUF", "GGML_HEXAGON_VMEM", "GGML_HEXAGON_POWER"};
     for (const char* name : names) {
         if (const char* value = s.text(name)) setenv(name, value, 1);
     }
@@ -312,6 +326,14 @@ JNIEXPORT jstring JNICALL Java_run_hexposure_engine_Native_version(JNIEnv* env, 
     return to_java(env, std::string(sd_version()) + " " + sd_commit());
 }
 
+// Both may come from any thread, also in the middle of a picture.
+JNIEXPORT void JNICALL Java_run_hexposure_engine_Native_power(JNIEnv*, jclass, jint level) {
+    npu("ggml_backend_hexagon_set_power", static_cast<int>(level));
+}
+JNIEXPORT void JNICALL Java_run_hexposure_engine_Native_pause(JNIEnv*, jclass, jboolean pause) {
+    npu("ggml_backend_hexagon_set_pause", static_cast<bool>(pause));
+}
+
 JNIEXPORT jstring JNICALL Java_run_hexposure_engine_Native_log(JNIEnv* env, jclass, jboolean clear) {
     std::lock_guard<std::mutex> lock(g_log_mutex);
     jstring out = to_java(env, g_log);
@@ -320,6 +342,7 @@ JNIEXPORT jstring JNICALL Java_run_hexposure_engine_Native_log(JNIEnv* env, jcla
 }
 
 JNIEXPORT jlong JNICALL Java_run_hexposure_engine_Native_open(JNIEnv* env, jclass, jobjectArray settings, jobject target) {
+    Rest rest;
     Settings s(env, settings);
     Listener listener(env, target);
     if (env->ExceptionCheck()) return 0;
@@ -384,6 +407,7 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_run(JNIEnv* env, jclass,
                                                             jobjectArray images, jintArray sizes, jintArray roles, jobject target) {
     auto* ctx = reinterpret_cast<sd_ctx_t*>(handle);
     if (!ctx || !target) return -1;
+    Rest rest;
     Settings s(env, settings);
     Listener listener(env, target);
     listener.ctx = ctx;
@@ -512,6 +536,7 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_upscale(JNIEnv* env, jcl
                                                                 jint tile, jbyteArray rgb, jint w, jint h, jobject target) {
     Picture in;
     if (!model || !target || !read_picture(env, rgb, w, h, in)) return -2;
+    Rest rest;
     Listener listener(env, target);
     const char* path = env->GetStringUTFChars(model, nullptr);
     const char* where = backend ? env->GetStringUTFChars(backend, nullptr) : nullptr;

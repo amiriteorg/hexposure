@@ -18,8 +18,9 @@ OBJ=
 for s in "$ROOT"/tools/npusim/*.c "$HTP"/*.c "$SDK"/utils/sim_utils/src/*.c; do
   case $s in */hmx-w8a8-gemm.c|*/hmx-w4a8-gemm.c) continue ;; esac  # plain-w8.c and plain-w4.c have them
   o=obj/$(basename "$s" .c).o; OBJ="$OBJ $o"
+  case $s in */audio-ops.c) PLAIN=$ROOT/tools/npusim/plain-f16.h; [ "$PLAIN" -nt "$o" ] && rm -f "$o"; PLAIN="-include $PLAIN" ;; *) PLAIN= ;; esac
   [ "$o" -nt "$s" ] && [ -z "$ALL" ] && continue
-  $CC $INC -c "$s" -o "$o" & n=$((${n:-0} + 1)); [ $((n % 16)) = 0 ] && wait
+  $CC $INC $PLAIN -c "$s" -o "$o" & n=$((${n:-0} + 1)); [ $((n % 16)) = 0 ] && wait
 done; wait
 "$T/bin/hexagon-clang" -mv$V -G0 -nodefaultlibs -nostdlib -Wl,-L"$L" -Wl,-L"$T/target/hexagon/lib" -Wl,--section-start -Wl,.interp=0x23000000 \
   -Wl,--dynamic-linker= -Wl,--force-dynamic -Wl,-E -Wl,-z -Wl,muldefs -o runner -Wl,--start-group "$L/init.o" "$Q/lib/crt1.o" "$Q/lib/debugmon.o" $OBJ \

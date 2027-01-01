@@ -48,6 +48,11 @@ data class JobState(
     /** Seconds since the job began, and the seconds of one step. */
     val seconds: Double = 0.0,
     val stepSeconds: Double = 0.0,
+    /** It waits because the phone is hot. `rested` counts the seconds of such waits; no time estimate should include them. */
+    val resting: Boolean = false,
+    val rested: Double = 0.0,
+    /** Degrees of the battery. */
+    val degrees: Double? = null,
     val error: String? = null,
     val result: String? = null,
     val family: String = "",

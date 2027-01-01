@@ -1,8 +1,29 @@
+diff --git a/include/ggml-hexagon.h b/include/ggml-hexagon.h
+index 6e07900..a304cab 100644
+--- a/include/ggml-hexagon.h
++++ b/include/ggml-hexagon.h
+@@ -14,6 +14,16 @@ GGML_BACKEND_API bool ggml_backend_is_hexagon(ggml_backend_t backend);
+ 
+ GGML_BACKEND_API ggml_backend_reg_t ggml_backend_hexagon_reg(void);
+ 
++// Heat. A session asks the system for its clocks, and the system keeps them up also while nothing is computed.
++// How hard the processor may work: 1 cool, 2 steady, 3 fast, 4 the highest clock (default). It works at once, also in the
++// middle of a graph.
++// Also from the environment: GGML_HEXAGON_POWER, where 0 starts a session at rest. May be called from any thread.
++GGML_BACKEND_API void ggml_backend_hexagon_set_power(int level);
++// Holds the work before its next operation, with the processor at rest, until it is called with false. Any thread.
++GGML_BACKEND_API void ggml_backend_hexagon_set_pause(bool pause);
++// Lets the processor rest when the work is done. Not while another thread computes. The next graph wakes it up.
++GGML_BACKEND_API void ggml_backend_hexagon_rest(void);
++
+ #ifdef  __cplusplus
+ }
+ #endif
 diff --git a/include/ggml.h b/include/ggml.h
-index a122c7e..18112bb 100644
+index a122c7e..688e00f 100644
 --- a/include/ggml.h
 +++ b/include/ggml.h
-@@ -1469,6 +1469,18 @@ extern "C" {
+@@ -1469,6 +1469,28 @@ extern "C" {
              int                   mode,
              bool                  rms_norm);
  
@@ -18,20 +39,33 @@ index a122c7e..18112bb 100644
 +            float                 eps,
 +            enum ggml_type        result_type);
 +
++    // The same with an RMS norm for each head and RoPE on neighbouring values.
++    // weight: NULL or F32 with head_dim values. theta: as above.
++    GGML_API struct ggml_tensor * ggml_qknorm_rope_each_head(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * a,
++            struct ggml_tensor  * weight,
++            struct ggml_tensor  * theta,
++            float                 eps,
++            enum ggml_type        result_type);
++
      // group normalize along ne0*ne1*n_groups
      // used in stable-diffusion
      GGML_API struct ggml_tensor * ggml_group_norm(
-@@ -1515,6 +1527,9 @@ extern "C" {
+@@ -1515,6 +1537,12 @@ extern "C" {
              float                 eps,
              enum ggml_type        result_type);
  
 +    // Let MODULATE apply ggml_rms_norm to x first.
 +    GGML_API void ggml_modulate_set_rms_norm(struct ggml_tensor * modulate, float eps);
 +
++    // Let MODULATE apply ggml_norm to x first.
++    GGML_API void ggml_modulate_set_norm(struct ggml_tensor * modulate, float eps);
++
      // Split ne[1] at split and apply x + x*scale + shift to each token range.
      // If scale1 and shift1 are NULL, scale0 and shift0 are used for both ranges.
      GGML_API struct ggml_tensor * ggml_modulate(
-@@ -1616,7 +1631,13 @@ extern "C" {
+@@ -1616,7 +1644,13 @@ extern "C" {
              int32_t               group_size,
              struct ggml_tensor  * activation_tail);
  
@@ -46,7 +80,7 @@ index a122c7e..18112bb 100644
      GGML_API struct ggml_tensor * ggml_mul_mat_convrot_ext(
              struct ggml_context * ctx,
              struct ggml_tensor  * weight,
-@@ -1625,7 +1646,7 @@ extern "C" {
+@@ -1625,7 +1659,7 @@ extern "C" {
              int32_t               group_size,
              struct ggml_tensor  * activation_tail,
              enum ggml_type        result_type,
@@ -55,7 +89,7 @@ index a122c7e..18112bb 100644
              struct ggml_tensor  * bias);
  
      GGML_API struct ggml_tensor * ggml_mul_mat_segmented(
-@@ -2514,6 +2535,18 @@ extern "C" {
+@@ -2514,6 +2548,18 @@ extern "C" {
              int                   pad_t,
              enum ggml_type        result_type);
  
@@ -88,34 +122,42 @@ index 1c7338e..6462473 100644
          ggml-cpu/vec.h
          ggml-cpu/vec.cpp
 diff --git a/src/ggml-cpu/binary-ops.cpp b/src/ggml-cpu/binary-ops.cpp
-index da9dede..d1b0621 100644
+index da9dede..9326d85 100644
 --- a/src/ggml-cpu/binary-ops.cpp
 +++ b/src/ggml-cpu/binary-ops.cpp
 @@ -182,6 +182,9 @@ void ggml_compute_forward_modulate(const ggml_compute_params * params, ggml_tens
      GGML_ASSERT((scale1 == nullptr) == (shift1 == nullptr));
      GGML_ASSERT(x->nb[0] == sizeof(float) && dst->nb[0] == sizeof(float));
  
-+    const bool  rms_norm = ggml_get_op_params_i32(dst, GGML_MAX_SRC);
-+    const float eps      = ggml_get_op_params_f32(dst, GGML_MAX_SRC + 1);
++    const int   normalise = ggml_get_op_params_i32(dst, GGML_MAX_SRC); // 1: RMS, 2: mean and variance
++    const float eps       = ggml_get_op_params_f32(dst, GGML_MAX_SRC + 1);
 +
      const auto [ir0, ir1] = get_thread_range(params, x);
      for (int64_t ir = ir0; ir < ir1; ++ir) {
          const int64_t i3 = ir/(x->ne[2]*x->ne[1]);
-@@ -195,8 +198,17 @@ void ggml_compute_forward_modulate(const ggml_compute_params * params, ggml_tens
+@@ -195,8 +198,25 @@ void ggml_compute_forward_modulate(const ggml_compute_params * params, ggml_tens
          const float * sv = token_param_row(scale, i2, i3);
          const float * bv = token_param_row(shift, i2, i3);
          float * yv = (float *) ((char *) dst->data + i1*dst->nb[1] + i2*dst->nb[2] + i3*dst->nb[3]);
++        float mean = 0.0f;
 +        float norm = 1.0f;
-+        if (rms_norm) {
++        if (normalise == 2) {
 +            double sum = 0.0;
 +            for (int64_t i0 = 0; i0 < x->ne[0]; ++i0) {
-+                sum += (double) xv[i0]*xv[i0];
++                sum += (double) xv[i0];
++            }
++            mean = (float) (sum/x->ne[0]);
++        }
++        if (normalise) {
++            double sum = 0.0;
++            for (int64_t i0 = 0; i0 < x->ne[0]; ++i0) {
++                sum += (double) (xv[i0] - mean)*(xv[i0] - mean);
 +            }
 +            norm = 1.0f/sqrtf((float) (sum/x->ne[0]) + eps);
 +        }
          for (int64_t i0 = 0; i0 < x->ne[0]; ++i0) {
 -            yv[i0] = (xv[i0] + xv[i0]*sv[i0]) + bv[i0];
-+            const float xn = xv[i0]*norm;
++            const float xn = (xv[i0] - mean)*norm;
 +            yv[i0] = (xn + xn*sv[i0]) + bv[i0];
          }
      }
@@ -236,10 +278,10 @@ index 6896389..1748989 100644
              return false;
 diff --git a/src/ggml-cpu/merged-ops.cpp b/src/ggml-cpu/merged-ops.cpp
 new file mode 100644
-index 0000000..8148f99
+index 0000000..24f0cd3
 --- /dev/null
 +++ b/src/ggml-cpu/merged-ops.cpp
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,313 @@
 +// Plain CPU forms of steps that accelerators run in one piece.
 +// They let the same graph run without the accelerator and say what its result should be.
 +
@@ -395,7 +437,7 @@ index 0000000..8148f99
 +}
 +
 +bool ggml_cpu_supports_qknorm_rope(const ggml_tensor * op) {
-+    return ggml_get_op_params_i32(op, 3) == 1 && ggml_is_contiguous(op->src[0]) && ggml_is_contiguous(op) &&
++    return ggml_get_op_params_i32(op, 3) != 0 && ggml_is_contiguous(op->src[0]) && ggml_is_contiguous(op) &&
 +           (!op->src[2] || ggml_is_contiguous(op->src[2]));
 +}
 +
@@ -403,7 +445,8 @@ index 0000000..8148f99
 +    const ggml_tensor * x      = dst->src[0];
 +    const ggml_tensor * weight = dst->src[1];
 +    const ggml_tensor * theta  = dst->src[2];
-+    GGML_ASSERT(ggml_get_op_params_i32(dst, 3) == 1);
++    GGML_ASSERT(ggml_get_op_params_i32(dst, 3) != 0);
++    const bool each_head = ggml_get_op_params_i32(dst, 3) == 2;
 +
 +    const float   eps    = ggml_get_op_params_f32(dst, 0);
 +    const int64_t dim    = x->ne[0];
@@ -416,13 +459,16 @@ index 0000000..8148f99
 +    std::vector<float> row(dim * heads);
 +    for (int64_t t = first; t < last; ++t) {
 +        const float * src = (const float *) ((const char *) x->data + t * x->nb[2]);
-+        double        sum = 0.0;
-+        for (int64_t i = 0; i < dim * heads; ++i) {
-+            sum += (double) src[i] * src[i];
-+        }
-+        const float norm = 1.0f / std::sqrt((float) (sum / (dim * heads)) + eps);
-+        for (int64_t i = 0; i < dim * heads; ++i) {
-+            row[i] = src[i] * norm * (weight ? ((const float *) weight->data)[i] : 1.0f);
++        const int64_t group = each_head ? dim : dim * heads;
++        for (int64_t g = 0; g < dim * heads; g += group) {
++            double sum = 0.0;
++            for (int64_t i = 0; i < group; ++i) {
++                sum += (double) src[g + i] * src[g + i];
++            }
++            const float norm = 1.0f / std::sqrt((float) (sum / group) + eps);
++            for (int64_t i = 0; i < group; ++i) {
++                row[g + i] = src[g + i] * norm * (weight ? ((const float *) weight->data)[i] : 1.0f);
++            }
 +        }
 +        for (int64_t h = 0; h < heads; ++h) {
 +            float * v = row.data() + h * dim;
@@ -431,9 +477,11 @@ index 0000000..8148f99
 +                for (int64_t i = 0; i < half; ++i) {
 +                    const float c = load_float(angles, theta->type, i);
 +                    const float s = load_float(angles, theta->type, half + i);
-+                    const float a = v[i], b = v[i + half];
-+                    v[i]        = a * c - b * s;
-+                    v[i + half] = a * s + b * c;
++                    float &     x0 = v[each_head ? 2 * i : i];
++                    float &     x1 = v[each_head ? 2 * i + 1 : i + half];
++                    const float a = x0, b = x1;
++                    x0 = a * c - b * s;
++                    x1 = a * s + b * c;
 +                }
 +            }
 +            char * target = (char *) dst->data + t * dst->nb[1] + h * dst->nb[2];
@@ -647,7 +695,7 @@ index e01273b..ba1c341 100644
                                  k->type == v->type &&
                                  neq1 >= Q_TILE_SZ);
 diff --git a/src/ggml-hexagon/ggml-hexagon.cpp b/src/ggml-hexagon/ggml-hexagon.cpp
-index edad06a..48d82ec 100644
+index edad06a..ee2d167 100644
 --- a/src/ggml-hexagon/ggml-hexagon.cpp
 +++ b/src/ggml-hexagon/ggml-hexagon.cpp
 @@ -50,6 +50,7 @@
@@ -658,7 +706,43 @@ index edad06a..48d82ec 100644
  #include "htp-ops.h"
  #include "htp/matmul-ops.h"
  #include "htp/flash-attn-ops.h"
-@@ -1522,28 +1523,8 @@ static int sum_s4_pair(uint8_t x) {
+@@ -106,6 +107,15 @@ static int opt_opbatch  = 1280; // max number of ops in a batch
+ static int opt_opqueue  = 32;   // max number of pending batches
+ static int opt_optrace  = 0;    // trace buffer size per thread (0 means default)
+ static int opt_oppoll   = 0;    // polling for batch completions
++
++struct ggml_hexagon_session;
++
++// How hard the processor may work: 0 rest, 1 cool, 2 steady, 3 fast, 4 highest clock (see set_power in htp/main.c).
++// These are guarded by the mutex, because a change may come from any thread while another one computes.
++static std::mutex                                 opt_pace_mutex;
++static int                                        opt_power = 4;
++static bool                                       opt_pause = false;
++static std::unordered_set<ggml_hexagon_session *> opt_pace_sessions;
+ static int opt_opfusion = 1;    // enable/disable op fusion
+ 
+ enum ggml_hexagon_fusion_flags {
+@@ -459,6 +469,9 @@ struct ggml_hexagon_session {
+     std::atomic<uint64_t> batch_req_seq{0};
+     std::atomic<uint64_t> batch_rsp_seq{0};
+     std::atomic<uint32_t> last_error{HTP_STATUS_OK};
++    int                   power   = 0;     // the level that the processor was asked for last
++    bool                  held    = false; // whether it was told to wait
++    bool                  resting = true;  // no work since the start or the last rest
+ 
+     uint64_t                cached_uid = 0;
+     std::vector<htp_opnode> cached_nodes;
+@@ -493,6 +506,9 @@ struct ggml_hexagon_session {
+                            const std::vector<const ggml_tensor *> & sync_tensors, uint32_t rank, uint32_t n_ranks,
+                            uint32_t fence_seq_entry = 0, uint32_t fence_seq_exit = 0);
+ 
++    void apply_pace();
++    void rest(bool on);
++
+     void flush_sync(bool all = true);
+     void flush_async();
+     void flush_batch(size_t min_ops = 1);
+@@ -1522,28 +1538,8 @@ static int sum_s4_pair(uint8_t x) {
  }
  
  static void repack_convrot_weight_w8(ggml_tensor * tensor, const void * data) {
@@ -688,7 +772,75 @@ index edad06a..48d82ec 100644
  }
  
  static void repack_convrot_weight(ggml_tensor * tensor, const void * data) {
-@@ -5793,7 +5774,8 @@ static bool ggml_hexagon_precompute_conv2d_params(
+@@ -3435,6 +3431,32 @@ void ggml_hexagon_session::flush_pending(bool all) {
+     }
+ }
+ 
++// Tells the processor how hard it may work, if that has changed. It listens also in the middle of a batch, which can take a minute.
++// The caller holds opt_pace_mutex.
++void ggml_hexagon_session::apply_pace() {
++    const bool hold  = opt_pause;
++    const int  level = this->resting || hold ? 0 : (std::max)(1, opt_power); // at rest nothing may be computed, or it would take forever
++    if (level == this->power && hold == this->held) {
++        return;
++    }
++    const int err = htp_iface_power(this->handle, (uint32_t) level, hold);
++    if (err != 0) {
++        GGML_LOG_WARN("ggml-hex: %s could not change the power level to %d: 0x%08x\n", this->c_name(), level, (unsigned) err);
++    }
++    this->power = level; // also after an error, so that it isn't tried again before every graph
++    this->held  = hold;
++}
++
++void ggml_hexagon_session::rest(bool on) {
++    std::lock_guard<std::mutex> lock(opt_pace_mutex);
++    for (auto & sub : this->mdev.sessions) {
++        sub->resting = on;
++        sub->apply_pace();
++    }
++    this->resting = on;
++    apply_pace();
++}
++
+ void ggml_hexagon_session::flush_sync(bool all) {
+     flush_async();
+     flush_pending(all);
+@@ -4042,12 +4064,21 @@ void ggml_hexagon_session::allocate(const ggml_hexagon_device_config & config) n
+     this->op_batch = new ggml_hexagon_opbatch(this, opt_opbatch, this->max_vmem);
+ 
+     // Start dspqueue/opbatch processing
+-    err = htp_iface_start(this->handle, this->session_id, this->queue_id, this->n_threads, opt_nhmx, this->max_vmem);
++    {
++        std::lock_guard<std::mutex> lock(opt_pace_mutex);
++        this->power   = opt_power;
++        this->resting = opt_power == 0;
++    }
++    err = htp_iface_start(this->handle, this->session_id, this->queue_id, this->n_threads, opt_nhmx, this->max_vmem, (uint32_t) this->power);
+     if (err != 0) {
+         GGML_LOG_ERROR("ggml-hex: %s failed to start session: 0x%08x\n", this->c_name(), (unsigned) err);
+         throw std::runtime_error("ggml-hex: iface start failed (see log for details)");
+     }
+     this->valid_iface = true;
++    {
++        std::lock_guard<std::mutex> lock(opt_pace_mutex);
++        opt_pace_sessions.insert(this);
++    }
+ 
+     if (opt_profile) {
+         htp_iface_pmu_conf pmu_conf{};
+@@ -4067,6 +4098,11 @@ void ggml_hexagon_session::release() noexcept(true) {
+ 
+     int err;
+ 
++    {
++        std::lock_guard<std::mutex> lock(opt_pace_mutex);
++        opt_pace_sessions.erase(this);
++    }
++
+     if (this->valid_iface) {
+         // Stop dspqueue/opbatch processing
+         err = htp_iface_stop(this->handle);
+@@ -5793,7 +5829,8 @@ static bool ggml_hexagon_precompute_conv2d_params(
          (ow + HTP_CONV2D_TILE_W - 1u) & ~(HTP_CONV2D_TILE_W - 1u);
  
      const bool history = causal3d && op->src[3];
@@ -698,12 +850,12 @@ index edad06a..48d82ec 100644
      const uint32_t stride = ggml_get_op_params_i32(op, 0);
      auto build_layout = [&](struct htp_conv2d_kernel_params * result,
                              uint32_t n_tiles_per_block,
-@@ -6074,6 +6056,13 @@ static bool ggml_hexagon_supported_qknorm_rope(const struct ggml_tensor * op) {
+@@ -6074,6 +6111,13 @@ static bool ggml_hexagon_supported_qknorm_rope(const struct ggml_tensor * op) {
      const struct ggml_tensor * src    = op->src[0];
      const struct ggml_tensor * weight = op->src[1];
      const struct ggml_tensor * theta  = op->src[2];
 +    if (ggml_get_op_params_i32(op, 3)) {
-+        // Norm over all heads with a compact table, see op_qknorm_rope_heads.
++        // One norm over all heads or one for each, with a compact table, see op_qknorm_rope_heads.
 +        return src && src->type == GGML_TYPE_F32 && (src->ne[0] == 64 || src->ne[0] == 128) && src->ne[3] == 1 &&
 +               ggml_is_contiguous(src) && ggml_is_contiguous(op) && ggml_nbytes(op) / op->ne[2] < (1u << 24) &&
 +               (op->type == GGML_TYPE_F32 || op->type == GGML_TYPE_F16) &&
@@ -712,7 +864,15 @@ index edad06a..48d82ec 100644
      if (!src || !theta || src->type != GGML_TYPE_F32 ||
          theta->type != GGML_TYPE_F32 || op->type != GGML_TYPE_F32) {
          return false;
-@@ -7314,6 +7303,7 @@ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, cons
+@@ -6574,6 +6618,7 @@ static ggml_status ggml_backend_hexagon_graph_compute(ggml_backend_t backend, gg
+     }
+ 
+     // Queue and execute
++    sess->rest(false);
+     for (const auto & node : *nodes_ptr) {
+         sess->enqueue_op(node);
+     }
+@@ -7314,6 +7359,7 @@ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, cons
              const int group = ggml_get_op_params_i32(op, 0);
              supp = sess->n_hmx != 0 && ggml_hexagon_is_convrot_weight(op->src[0]) &&
                     (group == 4 || group == 16 || group == 64 || group == 256) &&
@@ -720,6 +880,66 @@ index edad06a..48d82ec 100644
                     (!ggml_get_op_params_i32(op, 2) || op->ne[0] % 64 == 0) &&
                     ggml_is_contiguous(op->src[1]) && ggml_is_contiguous(op->src[2]) &&
                     (!op->src[3] || ggml_is_contiguous(op->src[3])) &&
+@@ -7778,8 +7824,41 @@ static ggml_backend_buffer_type_t ggml_backend_hexagon_split_buffer_type(int mai
+     return &dev_ctx->buffer_type;
+ }
+ 
++void ggml_backend_hexagon_set_power(int level) {
++    std::lock_guard<std::mutex> lock(opt_pace_mutex);
++    opt_power = (std::min)((std::max)(level, 0), 4);
++    for (auto * sess : opt_pace_sessions) {
++        sess->apply_pace();
++    }
++}
++
++void ggml_backend_hexagon_set_pause(bool pause) {
++    std::lock_guard<std::mutex> lock(opt_pace_mutex);
++    opt_pause = pause;
++    for (auto * sess : opt_pace_sessions) {
++        sess->apply_pace();
++    }
++}
++
++void ggml_backend_hexagon_rest(void) {
++    std::lock_guard<std::mutex> lock(opt_pace_mutex);
++    for (auto * sess : opt_pace_sessions) {
++        sess->resting = true;
++        sess->apply_pace();
++    }
++}
++
+ static void * ggml_backend_hexagon_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+     GGML_UNUSED(reg);
++    if (strcmp(name, "ggml_backend_hexagon_set_power") == 0) {
++        return (void *) ggml_backend_hexagon_set_power;
++    }
++    if (strcmp(name, "ggml_backend_hexagon_set_pause") == 0) {
++        return (void *) ggml_backend_hexagon_set_pause;
++    }
++    if (strcmp(name, "ggml_backend_hexagon_rest") == 0) {
++        return (void *) ggml_backend_hexagon_rest;
++    }
+     if (strcmp(name, "ggml_backend_split_buffer_type") == 0) {
+         return (void *) ggml_backend_hexagon_split_buffer_type;
+     }
+@@ -7934,6 +8013,7 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+     const char * str_mbuf     = getenv("GGML_HEXAGON_MBUF");
+     const char * str_optrace  = getenv("GGML_HEXAGON_OPTRACE");
+     const char * str_hostbuf  = getenv("GGML_HEXAGON_HOSTBUF");
++    const char * str_power    = getenv("GGML_HEXAGON_POWER");
+ 
+     // Init Arch first since it affects other defaults
+     if (!str_arch) {
+@@ -7969,6 +8049,9 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+     opt_opbatch   = str_opbatch  ? strtoul(str_opbatch, NULL, 0)          : opt_opbatch;
+     opt_opqueue   = str_opqueue  ? strtoul(str_opqueue, NULL, 0)          : opt_opqueue;
+     opt_optrace   = str_optrace  ? strtoul(str_optrace, NULL, 0)          : (opt_opbatch * 256);
++    if (str_power) {
++        ggml_backend_hexagon_set_power(atoi(str_power));
++    }
+     opt_oppoll    = str_oppoll   ? strtoul(str_oppoll,  NULL, 0)          : opt_oppoll;
+     opt_opfusion  = str_opfusion ? atoi(str_opfusion)                     : opt_opfusion;
+     opt_profile   = str_profile  ? atoi(str_profile)                      : 0;
 diff --git a/src/ggml-hexagon/htp/conv2d-ops.c b/src/ggml-hexagon/htp/conv2d-ops.c
 index fe88caf..26c6bb8 100644
 --- a/src/ggml-hexagon/htp/conv2d-ops.c
@@ -927,8 +1147,275 @@ index 9a2adb6..7546ac4 100644
              };
              for (uint32_t wj = 0, part = 0; wj < width; wj += wb, ++part, weight_slot ^= 1) {
                  struct w8a8_panel job = output;
+diff --git a/src/ggml-hexagon/htp/htp-ctx.h b/src/ggml-hexagon/htp/htp-ctx.h
+index 15692a9..44e1077 100644
+--- a/src/ggml-hexagon/htp/htp-ctx.h
++++ b/src/ggml-hexagon/htp/htp-ctx.h
+@@ -124,6 +124,7 @@ struct htp_context {
+     qurt_thread_t          main_thread;
+     void *                 main_stack;
+     atomic_bool            killed;
++    atomic_bool            hold;       // wait before the next op (see htp_iface_power)
+     size_t                 footprint;
+ };
+ 
+diff --git a/src/ggml-hexagon/htp/htp_iface.idl b/src/ggml-hexagon/htp/htp_iface.idl
+index 47693d8..ab5e339 100644
+--- a/src/ggml-hexagon/htp/htp_iface.idl
++++ b/src/ggml-hexagon/htp/htp_iface.idl
+@@ -11,13 +11,14 @@ struct htp_iface_pmu_conf {
+ };
+ 
+ interface htp_iface : remote_handle64 {
+-    AEEResult start(in uint32 sess_id, in uint64 dsp_queue_id, in uint32 n_hvx, in uint32 n_hmx, in uint64 max_vmem);
++    AEEResult start(in uint32 sess_id, in uint64 dsp_queue_id, in uint32 n_hvx, in uint32 n_hmx, in uint64 max_vmem, in uint32 power);
+     AEEResult stop();
+     AEEResult mmap(in uint32 fd, in uint32 size);
+     AEEResult munmap(in uint32 fd);
+     AEEResult profiler(in uint32 mode, in htp_iface_pmu_conf pmu);
+     AEEResult etm(in uint32 enable);
+     AEEResult hwinfo(rout uint32 n_threads, rout uint32 n_hvx, rout uint32 n_hmx, rout uint64 vtcm_size);
++    AEEResult power(in uint32 level, in uint32 hold);
+ };
+ 
+ #endif /* HTP_IDL */
+diff --git a/src/ggml-hexagon/htp/main.c b/src/ggml-hexagon/htp/main.c
+index f295ceb..a5f9f4f 100644
+--- a/src/ggml-hexagon/htp/main.c
++++ b/src/ggml-hexagon/htp/main.c
+@@ -319,7 +319,100 @@ static void htp_main_thread(void * context);
+ static void htp_packet_callback(dspqueue_t queue, int error, void * context);
+ static void htp_error_callback(dspqueue_t queue, int error, void * context);
+ 
+-AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp_queue_id, uint32_t n_hvx, uint32_t n_hmx, uint64_t max_vmem) {
++// Asks the system for clocks. The votes last until they are changed or the process ends, also while nothing is computed,
++// so a session that waits for work should be at rest. The steps follow Qualcomm's own performance modes:
++//   0 rest      no vote: the system picks the clocks, and the processor may sleep
++//   1 cool      SVS+     ("high power saver")
++//   2 steady    nominal+ ("balanced")
++//   3 fast      turbo    ("sustained high performance")
++//   4 highest   the highest clock there is, and no sleep ("burst")
++static AEEResult set_power(struct htp_context * ctx, uint32_t level, bool first) {
++    static const HAP_dcvs_voltage_corner_t corners[] = {
++        HAP_DCVS_VCORNER_DISABLE, HAP_DCVS_VCORNER_SVS_PLUS, HAP_DCVS_VCORNER_NOM_PLUS, HAP_DCVS_VCORNER_TURBO, HAP_DCVS_VCORNER_MAX,
++    };
++    const uint32_t highest = sizeof(corners) / sizeof(corners[0]) - 1;
++    if (level > highest) {
++        level = highest;
++    }
++
++    HAP_power_request_t request;
++    AEEResult           err;
++
++    HAP_power_set_dcvs_v3_init(&request); // takes every earlier vote back
++    if (level > 0) {
++        request.dcvs_v3.dcvs_enable               = FALSE;
++        request.dcvs_v3.latency                   = level >= 3 ? 100 : 1000;
++        request.dcvs_v3.bus_params.min_corner     = corners[level];
++        request.dcvs_v3.bus_params.max_corner     = corners[level];
++        request.dcvs_v3.bus_params.target_corner  = corners[level];
++        request.dcvs_v3.core_params.min_corner    = corners[level];
++        request.dcvs_v3.core_params.max_corner    = corners[level];
++        request.dcvs_v3.core_params.target_corner = corners[level];
++    }
++    if (level == highest) {
++        request.dcvs_v3.set_latency        = FALSE;
++        request.dcvs_v3.set_dcvs_v3_params = FALSE;
++        request.dcvs_v3.sleep_disable      = TRUE;
++    }
++#if (__HEXAGON_ARCH__ >= 79)
++    if (level == highest) {
++        HAP_set_dcvs_v3_protected_bus_corners(&request, 1);
++    }
++#endif
++    if ((err = HAP_power_set((void *) ctx, &request)) != 0) {
++        return err;
++    }
++
++    if (first) {
++        memset(&request, 0, sizeof(request));
++        request.type         = HAP_power_set_HVX;
++        request.hvx.power_up = TRUE;
++        if ((err = HAP_power_set((void *) ctx, &request)) != 0) {
++            return err;
++        }
++    }
++
++#if __HVX_ARCH__ >= 75
++    {
++        // The matrix unit keeps its power, because a thread of ours holds it. Without a clock in the request it gets the
++        // lowest one, and with "default" one that fits the level of the core.
++        memset(&request, 0, sizeof(request));
++        request.type               = HAP_power_set_HMX_v2;
++        request.hmx_v2.set_power   = TRUE;
++        request.hmx_v2.power_up    = TRUE;
++        request.hmx_v2.set_clock   = level > 0;
++        if (level == highest) {
++            request.hmx_v2.target_corner = HAP_DCVS_EXP_VCORNER_MAX;
++            request.hmx_v2.min_corner    = HAP_DCVS_EXP_VCORNER_MAX;
++            request.hmx_v2.max_corner    = HAP_DCVS_EXP_VCORNER_MAX;
++            request.hmx_v2.perf_mode     = HAP_CLK_PERF_HIGH;
++        } else {
++            request.hmx_v2.pick_default = level > 0;
++        }
++        err = HAP_power_set((void *) ctx, &request);
++    }
++#else
++    if (first) {
++        memset(&request, 0, sizeof(request));
++        request.type         = HAP_power_set_HMX;
++        request.hmx.power_up = TRUE;
++        err = HAP_power_set((void *) ctx, &request);
++    }
++#endif
++    return err;
++}
++
++// Comes on a thread of its own, also while a batch is computed: one batch can take longer than a minute.
++AEEResult htp_iface_power(remote_handle64 handle, uint32_t level, uint32_t hold) {
++    struct htp_handle * h = (struct htp_handle *) handle;
++    if (!h || !h->ctx) {
++        return AEE_EBADPARM;
++    }
++    atomic_store(&h->ctx->hold, hold != 0);
++    return set_power(h->ctx, level, false);
++}
++
++AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp_queue_id, uint32_t n_hvx, uint32_t n_hmx, uint64_t max_vmem, uint32_t power) {
+     struct htp_handle * h = (struct htp_handle *) handle;
+     if (!h) {
+         return AEE_EBADPARM;
+@@ -450,79 +543,12 @@ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp
+         }
+     }
+ 
+-    // DCVS setup
+-    {
+-        HAP_power_request_t request;
+-        memset(&request, 0, sizeof(request));
+-
+-        request.type                              = HAP_power_set_DCVS_v3;
+-        request.dcvs_v3.set_dcvs_enable           = TRUE;
+-        request.dcvs_v3.dcvs_enable               = FALSE;
+-        request.dcvs_v3.set_bus_params            = TRUE;
+-        request.dcvs_v3.bus_params.min_corner     = HAP_DCVS_VCORNER_MAX;
+-        request.dcvs_v3.bus_params.max_corner     = HAP_DCVS_VCORNER_MAX;
+-        request.dcvs_v3.bus_params.target_corner  = HAP_DCVS_VCORNER_MAX;
+-        request.dcvs_v3.set_core_params           = TRUE;
+-        request.dcvs_v3.core_params.min_corner    = HAP_DCVS_VCORNER_MAX;
+-        request.dcvs_v3.core_params.max_corner    = HAP_DCVS_VCORNER_MAX;
+-        request.dcvs_v3.core_params.target_corner = HAP_DCVS_VCORNER_MAX;
+-        request.dcvs_v3.set_sleep_disable         = TRUE;
+-        request.dcvs_v3.sleep_disable             = TRUE;
+-
+-#if (__HEXAGON_ARCH__ >= 79)
+-        HAP_set_dcvs_v3_protected_bus_corners(&request, 1);
+-#endif
+-        if ((err = HAP_power_set((void *) ctx, &request)) != 0) {
+-            htp_iface_stop(handle);
+-            return err;
+-        }
+-
+-        memset(&request, 0, sizeof(request));
+-        request.type         = HAP_power_set_HVX;
+-        request.hvx.power_up = TRUE;
+-        if ((err = HAP_power_set((void *) ctx, &request)) != 0) {
+-            htp_iface_stop(handle);
+-            return err;
+-        }
+-    }
+-
+-#if __HVX_ARCH__ >= 75
+-    {
+-        // Power on HMX and set HMX clock
+-        HAP_power_request_t request;
+-        memset(&request, 0, sizeof(HAP_power_request_t));
+-        request.type = HAP_power_set_HMX_v2;
+-        request.hmx_v2.set_power     = TRUE;
+-        request.hmx_v2.power_up      = TRUE;
+-        request.hmx_v2.set_clock     = TRUE;
+-        request.hmx_v2.target_corner = HAP_DCVS_EXP_VCORNER_MAX;
+-        request.hmx_v2.min_corner    = HAP_DCVS_EXP_VCORNER_MAX;
+-        request.hmx_v2.max_corner    = HAP_DCVS_EXP_VCORNER_MAX;
+-        request.hmx_v2.perf_mode     = HAP_CLK_PERF_HIGH;
+-        FARF(ALWAYS, "Setting HMX clock\n");
+-        err = HAP_power_set((void *) ctx, &request);
+-        if (err != AEE_SUCCESS) {
+-            FARF(ERROR, "ggml-hex: error setting HMX clock.");
+-            htp_iface_stop(handle);
+-            return err;
+-        }
+-    }
+-#else
+-    {
+-        // Power on HMX
+-        HAP_power_request_t request;
+-        memset(&request, 0, sizeof(HAP_power_request_t));
+-        request.type         = HAP_power_set_HMX;
+-        request.hmx.power_up = TRUE;
+-        FARF(ALWAYS, "Powering HMX on\n");
+-        err = HAP_power_set((void *) ctx, &request);
+-        if (err != AEE_SUCCESS) {
+-            FARF(ERROR, "ggml-hex: error powering on HMX.");
+-            htp_iface_stop(handle);
+-            return err;
+-        }
++    err = set_power(ctx, power, true);
++    if (err != AEE_SUCCESS) {
++        FARF(ERROR, "ggml-hex: error setting the power level: 0x%x", err);
++        htp_iface_stop(handle);
++        return err;
+     }
+-#endif
+ 
+     ctx->hmx_enabled = n_hmx;
+     ctx->hmx_queue   = NULL;
+@@ -559,6 +585,7 @@ AEEResult htp_iface_start(remote_handle64 handle, uint32_t sess_id, uint64_t dsp
+     ctx->main_stack = NULL;
+     ctx->main_thread = 0;
+     atomic_store(&ctx->killed, false);
++    atomic_store(&ctx->hold, false);
+ 
+     if (!use_callbacks) {
+         // Start main compute thread
+@@ -1122,6 +1149,24 @@ static int proc_op_req(struct htp_ops_context * octx, struct htp_buf_desc * bufs
+     return octx->status;
+ }
+ 
++// Waits with sleeping threads, so that the processor can really rest.
++static void wait_while_held(struct htp_context * ctx) {
++    if (ctx->hmx_queue) {
++        hmx_queue_suspend(ctx->hmx_queue);
++        hmx_queue_flush(ctx->hmx_queue);
++    }
++    work_queue_suspend(ctx->work_queue);
++
++    while (atomic_load(&ctx->hold) && !atomic_load(&ctx->killed)) {
++        qurt_sleep(20 * 1000);
++    }
++
++    work_queue_wakeup(ctx->work_queue);
++    if (ctx->hmx_queue) {
++        hmx_queue_wakeup(ctx->hmx_queue);
++    }
++}
++
+ static void process_opbatch(struct htp_context * ctx, const struct htp_opbatch_req * req, const struct dspqueue_buffer * dbuf) {
+     dspqueue_t queue = ctx->dsp_queue;
+     int err;
+@@ -1194,6 +1239,10 @@ static void process_opbatch(struct htp_context * ctx, const struct htp_opbatch_r
+     for (uint32_t i = 0; i < n_ops; i++) {
+         struct profile_data prof;
+ 
++        if (atomic_load(&ctx->hold)) {
++            wait_while_held(ctx);
++        }
++
+         profile_start(ctx->profiler, &prof);
+ 
+         op_status = proc_op_req(octx, bufs, n_bufs, tens, i, &ops[i]);
 diff --git a/src/ggml-hexagon/htp/modulation-ops.c b/src/ggml-hexagon/htp/modulation-ops.c
-index 85c1e2a..166bb40 100644
+index 85c1e2a..b9136c1 100644
 --- a/src/ggml-hexagon/htp/modulation-ops.c
 +++ b/src/ggml-hexagon/htp/modulation-ops.c
 @@ -4,11 +4,13 @@
@@ -949,34 +1436,37 @@ index 85c1e2a..166bb40 100644
      uint32_t block_rows;
      uint32_t row_bytes;
      uint32_t spad_size_per_thread;
-+    bool rms_norm;
++    int normalise; // 1: RMS, 2: mean and variance
 +    float epsilon;
      const float * params[HTP_OP_MAX_INPUTS - 1];
      uint8_t * src0_spad;
      uint8_t * src1_spad;
-@@ -134,6 +138,10 @@ static void modulation_worker(unsigned int nth, unsigned int ith, void * data) {
+@@ -134,6 +138,13 @@ static void modulation_worker(unsigned int nth, unsigned int ith, void * data) {
                  const float * src1_row = (const float *) (src1_tile + (size_t) r * mctx->row_bytes);
                  gated_residual_row(dst_row, src0_row, src1_row, mctx->params[set], mctx->features);
              } else {
-+                if (mctx->rms_norm) {
++                if (mctx->normalise == 2) {
++                    hvx_fast_norm_f32((const uint8_t *) src0_row, (uint8_t *) dst_row, mctx->features, mctx->epsilon);
++                    src0_row = dst_row;
++                } else if (mctx->normalise) {
 +                    hvx_fast_rms_norm_f32((const uint8_t *) src0_row, (uint8_t *) dst_row, mctx->features, mctx->epsilon);
 +                    src0_row = dst_row;
 +                }
                  modulate_row(dst_row, src0_row, mctx->params[2u * set],
                               mctx->params[2u * set + 1u], mctx->features);
              }
-@@ -210,7 +218,9 @@ int op_modulation(struct htp_ops_context * octx) {
+@@ -210,7 +221,9 @@ int op_modulation(struct htp_ops_context * octx) {
          .block_rows = block_rows,
          .row_bytes = row_bytes,
          .spad_size_per_thread = 2u * block_rows * row_bytes,
-+        .rms_norm = !gated && octx->op_params[HTP_OP_MAX_INPUTS] != 0,
++        .normalise = gated ? 0 : octx->op_params[HTP_OP_MAX_INPUTS],
      };
 +    memcpy(&mctx.epsilon, &octx->op_params[HTP_OP_MAX_INPUTS + 1], sizeof(mctx.epsilon));
  
      uint8_t * cursor = octx->ctx->vtcm_base;
      dma_queue * queue = octx->ctx->dma[0];
 diff --git a/src/ggml-hexagon/htp/qknorm-rope-ops.c b/src/ggml-hexagon/htp/qknorm-rope-ops.c
-index 45f2c9e..8aff003 100644
+index 45f2c9e..eb9a397 100644
 --- a/src/ggml-hexagon/htp/qknorm-rope-ops.c
 +++ b/src/ggml-hexagon/htp/qknorm-rope-ops.c
 @@ -4,7 +4,10 @@
@@ -990,12 +1480,13 @@ index 45f2c9e..8aff003 100644
  #include "hvx-norm.h"
  #include "hvx-rope.h"
  
-@@ -99,12 +102,242 @@ static void qknorm_rope_worker(unsigned int n, unsigned int i, void * data) {
+@@ -99,12 +102,310 @@ static void qknorm_rope_worker(unsigned int n, unsigned int i, void * data) {
      htp_trace_event_stop(tr, HTP_TRACE_EVT_HVX_COMP, token_first);
  }
  
 +// Queries or keys from one projection: [head_dim, heads, tokens] F32 in, [head_dim, tokens, heads] F32 or F16 out.
-+// The norm covers all heads of a token. Every head can have its own rotation, as cosines and sines in F16.
++// The norm covers all heads of a token and the rotation pairs the halves of a head, or each head has its own norm and
++// neighbouring values are pairs. Every head can have its own rotation, as cosines and sines in F16.
 +struct qknorm_heads_context {
 +    struct htp_ops_context * octx;
 +    const float *            weight;
@@ -1011,6 +1502,7 @@ index 45f2c9e..8aff003 100644
 +    uint32_t                 dst_cell;
 +    float                    epsilon;
 +    bool                     half;
++    bool                     each_head;
 +};
 +
 +static inline __attribute__((always_inline)) void qknorm_heads_token(uint8_t * restrict dst, size_t dst_stride,
@@ -1049,6 +1541,63 @@ index 45f2c9e..8aff003 100644
 +                const HVX_VectorPair y = hvx_rope_pair(x[i], x[npair + i], Q6_W_vcombine_VV(t[npair + i], t[i]));
 +                x[i]         = Q6_V_lo_W(y);
 +                x[npair + i] = Q6_V_hi_W(y);
++            }
++        }
++        HVX_Vector * out = (HVX_Vector *) (dst + head * dst_stride);
++        if (half) {
++            #pragma unroll
++            for (uint32_t i = 0; i < npair; ++i) {
++                out[i] = hvx_vec_f32_to_f16(x[2 * i], x[2 * i + 1]);
++            }
++        } else {
++            #pragma unroll
++            for (uint32_t i = 0; i < nvec; ++i) {
++                out[i] = x[i];
++            }
++        }
++    }
++}
++
++static inline __attribute__((always_inline)) void qknorm_each_head_token(uint8_t * restrict dst, size_t dst_stride,
++        const HVX_Vector * restrict src, const HVX_Vector * restrict weight, const HVX_Vector * restrict theta,
++        uint32_t theta_step, uint32_t nvec, uint32_t n_heads, HVX_Vector inv_count, HVX_Vector epsilon, bool half) {
++    const uint32_t npair = nvec / 2;
++    HVX_Vector t[4];
++    for (uint32_t head = 0; head < n_heads; ++head) {
++        HVX_Vector x[4];
++        HVX_Vector sum = Q6_V_vzero();
++        #pragma unroll
++        for (uint32_t i = 0; i < nvec; ++i) {
++            x[i] = *src++;
++            sum  = Q6_Vqf32_vadd_Vqf32Vqf32(sum, Q6_Vqf32_vmpy_VsfVsf(x[i], x[i]));
++        }
++        sum = hvx_vec_reduce_sum_f32(Q6_Vsf_equals_Vqf32(sum));
++        const HVX_Vector mean  = Q6_Vqf32_vadd_Vqf32Vsf(Q6_Vqf32_vmpy_VsfVsf(sum, inv_count), epsilon);
++        const HVX_Vector scale = hvx_vec_rsqrt_f32(Q6_Vsf_equals_Vqf32(mean));
++        #pragma unroll
++        for (uint32_t i = 0; i < nvec; ++i) {
++            x[i] = hvx_vec_mul_f32_f32(x[i], scale);
++            if (weight) {
++                x[i] = hvx_vec_mul_f32_f32(x[i], weight[i]);
++            }
++        }
++        if (theta) {
++            if (head == 0 || theta_step) {
++                #pragma unroll
++                for (uint32_t i = 0; i < npair; ++i) {
++                    const HVX_VectorPair wide = hvx_vec_f16_to_f32(theta[i]);
++                    t[2 * i]     = Q6_V_lo_W(wide);
++                    t[2 * i + 1] = Q6_V_hi_W(wide);
++                }
++                theta += theta_step;
++            }
++            #pragma unroll
++            for (uint32_t i = 0; i < npair; ++i) {
++                const HVX_VectorPair even_odd = Q6_W_vdeal_VVR(x[2 * i + 1], x[2 * i], -4);
++                const HVX_VectorPair y = hvx_rope_pair(Q6_V_lo_W(even_odd), Q6_V_hi_W(even_odd), Q6_W_vcombine_VV(t[npair + i], t[i]));
++                const HVX_VectorPair z = Q6_W_vshuff_VVR(Q6_V_hi_W(y), Q6_V_lo_W(y), -4);
++                x[2 * i]     = Q6_V_lo_W(z);
++                x[2 * i + 1] = Q6_V_hi_W(z);
 +            }
 +        }
 +        HVX_Vector * out = (HVX_Vector *) (dst + head * dst_stride);
@@ -1109,7 +1658,7 @@ index 45f2c9e..8aff003 100644
 +        prefetch += count;
 +    }
 +
-+    const HVX_Vector   inv_count = hvx_vec_splat_f32(1.0f / (float) (c->head_dim * c->n_heads));
++    const HVX_Vector   inv_count = hvx_vec_splat_f32(1.0f / (float) (c->head_dim * (c->each_head ? 1 : c->n_heads)));
 +    const HVX_Vector   epsilon   = hvx_vec_splat_f32(c->epsilon);
 +    const HVX_Vector * weight    = (const HVX_Vector *) c->weight;
 +
@@ -1131,7 +1680,13 @@ index 45f2c9e..8aff003 100644
 +            const HVX_Vector * x = (const HVX_Vector *) (tile + (size_t) r * c->src_row);
 +            const HVX_Vector * t = theta ? (const HVX_Vector *) (theta + (size_t) r * c->theta_row) : NULL;
 +            uint8_t *          y = out + (size_t) r * c->dst_cell;
-+            if (c->head_dim == 128) {
++            if (c->each_head) {
++                if (c->head_dim == 128) {
++                    qknorm_each_head_token(y, run, x, weight, t, c->theta_step, 4, c->n_heads, inv_count, epsilon, c->half);
++                } else {
++                    qknorm_each_head_token(y, run, x, weight, t, c->theta_step, 2, c->n_heads, inv_count, epsilon, c->half);
++                }
++            } else if (c->head_dim == 128) {
 +                qknorm_heads_token(y, run, x, weight, t, c->theta_step, 4, c->n_heads, inv_count, epsilon, c->half);
 +            } else {
 +                qknorm_heads_token(y, run, x, weight, t, c->theta_step, 2, c->n_heads, inv_count, epsilon, c->half);
@@ -1166,12 +1721,13 @@ index 45f2c9e..8aff003 100644
 +    const struct htp_tensor * theta  = octx->src[2];
 +    const struct htp_tensor * dst    = octx->dst;
 +    const uint32_t dim = src->ne[0], heads = src->ne[1], tokens = src->ne[2];
++    const bool each_head = octx->op_params[3] == 2;
 +    if ((dim != 64 && dim != 128) || !heads || !tokens || src->ne[3] != 1 || src->type != HTP_TYPE_F32 ||
 +        (dst->type != HTP_TYPE_F32 && dst->type != HTP_TYPE_F16) ||
 +        dst->ne[0] != dim || dst->ne[1] != tokens || dst->ne[2] != heads ||
 +        !htp_tensor_is_contiguous(src, sizeof(float)) ||
 +        !htp_tensor_is_contiguous(dst, dst->type == HTP_TYPE_F16 ? sizeof(__fp16) : sizeof(float)) ||
-+        (weight && (weight->type != HTP_TYPE_F32 || weight->ne[0] * weight->ne[1] != dim * heads)) ||
++        (weight && (weight->type != HTP_TYPE_F32 || weight->ne[0] * weight->ne[1] != dim * (each_head ? 1 : heads))) ||
 +        (theta && (theta->type != HTP_TYPE_F16 || theta->ne[0] != dim / 2 || theta->ne[1] != 2 || theta->ne[3] != tokens ||
 +                   (theta->ne[2] != 1 && theta->ne[2] != heads) || !htp_tensor_is_contiguous(theta, sizeof(__fp16))))) {
 +        return HTP_STATUS_NO_SUPPORT;
@@ -1197,7 +1753,8 @@ index 45f2c9e..8aff003 100644
 +    uint8_t * cursor = octx->ctx->vtcm_base;
 +    if (weight) {
 +        dma_queue * queue = octx->ctx->dma[0];
-+        qknorm_heads_push(queue, cursor, (const void *) weight->data, src_row, src_row, src_row, 1);
++        const uint32_t size = weight->ne[0] * weight->ne[1] * sizeof(float);
++        qknorm_heads_push(queue, cursor, (const void *) weight->data, size, size, size, 1);
 +        dma_queue_flush(queue);
 +    }
 +    struct qknorm_heads_context c = {
@@ -1214,6 +1771,7 @@ index 45f2c9e..8aff003 100644
 +        .theta_step      = theta && theta->ne[2] > 1 ? dim / 64 : 0,
 +        .dst_cell        = dst_cell,
 +        .half            = half,
++        .each_head       = each_head,
 +    };
 +    memcpy(&c.epsilon, &octx->op_params[0], sizeof(c.epsilon));
 +
@@ -1298,22 +1856,23 @@ index 0000000..f0d4242
 +    }
 +}
 diff --git a/src/ggml.c b/src/ggml.c
-index 9943b09..d0df53f 100644
+index 9943b09..7cfecd4 100644
 --- a/src/ggml.c
 +++ b/src/ggml.c
-@@ -3323,6 +3323,33 @@ struct ggml_tensor * ggml_qknorm_rope_ext(
+@@ -3323,6 +3323,54 @@ struct ggml_tensor * ggml_qknorm_rope_ext(
      return result;
  }
  
-+struct ggml_tensor * ggml_qknorm_rope_heads(
++static struct ggml_tensor * ggml_qknorm_rope_heads_impl(
 +        struct ggml_context * ctx,
 +        struct ggml_tensor  * a,
 +        struct ggml_tensor  * weight,
 +        struct ggml_tensor  * theta,
 +        float                 eps,
-+        enum ggml_type        result_type) {
++        enum ggml_type        result_type,
++        bool                  each_head) {
 +    GGML_ASSERT(a->type == GGML_TYPE_F32 && a->ne[3] == 1);
-+    GGML_ASSERT(!weight || (weight->type == GGML_TYPE_F32 && ggml_nelements(weight) == a->ne[0] * a->ne[1]));
++    GGML_ASSERT(!weight || (weight->type == GGML_TYPE_F32 && ggml_nelements(weight) == a->ne[0] * (each_head ? 1 : a->ne[1])));
 +    GGML_ASSERT(!theta || (theta->type == GGML_TYPE_F16 && theta->ne[0] * 2 == a->ne[0] && theta->ne[1] == 2 &&
 +                           (theta->ne[2] == 1 || theta->ne[2] == a->ne[1]) && theta->ne[3] == a->ne[2]));
 +    GGML_ASSERT(result_type == GGML_TYPE_F32 || result_type == GGML_TYPE_F16);
@@ -1321,9 +1880,9 @@ index 9943b09..d0df53f 100644
 +    struct ggml_tensor * result = ggml_new_tensor_3d(ctx, result_type, a->ne[0], a->ne[2], a->ne[1]);
 +
 +    ggml_set_op_params(result, &eps, sizeof(eps));
-+    ggml_set_op_params_i32(result, 1, GGML_ROPE_TYPE_NEOX);
++    ggml_set_op_params_i32(result, 1, each_head ? GGML_ROPE_TYPE_NORMAL : GGML_ROPE_TYPE_NEOX);
 +    ggml_set_op_params_i32(result, 2, 1);
-+    ggml_set_op_params_i32(result, 3, 1); // norm over all heads, compact theta
++    ggml_set_op_params_i32(result, 3, each_head ? 2 : 1); // compact theta, 1: one norm over all heads, 2: one for each
 +    result->op     = GGML_OP_QKNORM_ROPE;
 +    result->src[0] = a;
 +    result->src[1] = weight;
@@ -1332,10 +1891,30 @@ index 9943b09..d0df53f 100644
 +    return result;
 +}
 +
++struct ggml_tensor * ggml_qknorm_rope_heads(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * a,
++        struct ggml_tensor  * weight,
++        struct ggml_tensor  * theta,
++        float                 eps,
++        enum ggml_type        result_type) {
++    return ggml_qknorm_rope_heads_impl(ctx, a, weight, theta, eps, result_type, false);
++}
++
++struct ggml_tensor * ggml_qknorm_rope_each_head(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * a,
++        struct ggml_tensor  * weight,
++        struct ggml_tensor  * theta,
++        float                 eps,
++        enum ggml_type        result_type) {
++    return ggml_qknorm_rope_heads_impl(ctx, a, weight, theta, eps, result_type, true);
++}
++
  // ggml_rms_norm_back
  
  struct ggml_tensor * ggml_rms_norm_back(
-@@ -3490,6 +3517,12 @@ struct ggml_tensor * ggml_modulate(
+@@ -3490,6 +3538,17 @@ struct ggml_tensor * ggml_modulate(
      return result;
  }
  
@@ -1345,10 +1924,15 @@ index 9943b09..d0df53f 100644
 +    ggml_set_op_params_f32(modulate, GGML_MAX_SRC + 1, eps);
 +}
 +
++void ggml_modulate_set_norm(struct ggml_tensor * modulate, float eps) {
++    ggml_modulate_set_rms_norm(modulate, eps);
++    ggml_set_op_params_i32(modulate, GGML_MAX_SRC, 2);
++}
++
  struct ggml_tensor * ggml_gated_residual(
          struct ggml_context * ctx,
          struct ggml_tensor  * base,
-@@ -3651,7 +3684,7 @@ struct ggml_tensor * ggml_mul_mat_convrot(
+@@ -3651,7 +3710,7 @@ struct ggml_tensor * ggml_mul_mat_convrot(
          struct ggml_tensor  * weight_scale,
          int32_t               group_size,
          struct ggml_tensor  * activation_tail) {
@@ -1357,7 +1941,7 @@ index 9943b09..d0df53f 100644
  }
  
  struct ggml_tensor * ggml_mul_mat_convrot_ext(
-@@ -3662,12 +3695,14 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
+@@ -3662,12 +3721,14 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
          int32_t               group_size,
          struct ggml_tensor  * activation_tail,
          enum ggml_type        result_type,
@@ -1374,7 +1958,7 @@ index 9943b09..d0df53f 100644
      const int64_t k = (w8 ? 1 : 2) * weight->ne[0];
      GGML_ASSERT(k == activation->ne[0] + (activation_tail ? activation_tail->ne[0] : 0));
      if (activation_tail) {
-@@ -3679,7 +3714,7 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
+@@ -3679,7 +3740,7 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
  
      GGML_ASSERT(result_type == GGML_TYPE_F32 || (w8 && result_type == GGML_TYPE_F16));
      GGML_ASSERT(!bias || (w8 && bias->type == GGML_TYPE_F32 && ggml_is_vector(bias) && bias->ne[0] == weight->ne[1]));
@@ -1383,7 +1967,7 @@ index 9943b09..d0df53f 100644
      const int64_t ne[4] = { swiglu ? weight->ne[1] / 2 : weight->ne[1], activation->ne[1], activation->ne[2], activation->ne[3] };
      struct ggml_tensor * result = ggml_new_tensor(ctx, result_type, 4, ne);
      result->op = GGML_OP_MUL_MAT_CONVROT;
-@@ -3690,7 +3725,7 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
+@@ -3690,7 +3751,7 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
      result->src[4] = bias;
      ggml_set_op_params_i32(result, 0, group_size);
      ggml_set_op_params_i32(result, 1, w8 ? 8 : 4);
@@ -1392,7 +1976,25 @@ index 9943b09..d0df53f 100644
      return result;
  }
  
-@@ -5604,6 +5639,25 @@ struct ggml_tensor * ggml_conv_3d_causal_ext(
+@@ -5028,7 +5089,7 @@ struct ggml_tensor * ggml_conv_1d(
+         int                   s0,
+         int                   p0,
+         int                   d0) {
+-    struct ggml_tensor * im2col = ggml_im2col(ctx, a, b, s0, 0, p0, 0, d0, 0, false, a->type == GGML_TYPE_BF16 ? GGML_TYPE_F32 : GGML_TYPE_F16); // [N, OL, IC * K]
++    struct ggml_tensor * im2col = ggml_im2col(ctx, a, b, s0, 0, p0, 0, d0, 0, false, a->type == GGML_TYPE_BF16 || a->type == GGML_TYPE_F32 ? GGML_TYPE_F32 : GGML_TYPE_F16); // [N, OL, IC * K]
+ 
+     struct ggml_tensor * result =
+         ggml_mul_mat(ctx,
+@@ -5062,7 +5123,7 @@ struct ggml_tensor * ggml_conv_1d_dw(
+         int                   d0) {
+     struct ggml_tensor * new_b = ggml_reshape_4d(ctx, b, b->ne[0], 1, b->ne[1], b->ne[2]);
+ 
+-    struct ggml_tensor * im2col = ggml_im2col(ctx, a, new_b, s0, 0, p0, 0, d0, 0, false, a->type == GGML_TYPE_BF16 ? GGML_TYPE_F32 : GGML_TYPE_F16);
++    struct ggml_tensor * im2col = ggml_im2col(ctx, a, new_b, s0, 0, p0, 0, d0, 0, false, a->type == GGML_TYPE_BF16 || a->type == GGML_TYPE_F32 ? GGML_TYPE_F32 : GGML_TYPE_F16);
+ 
+     struct ggml_tensor * result = ggml_mul_mat(ctx, im2col, a);
+ 
+@@ -5604,6 +5665,25 @@ struct ggml_tensor * ggml_conv_3d_causal_ext(
      return result;
  }
  

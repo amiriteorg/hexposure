@@ -17,6 +17,39 @@ It had a line down the middle, one across, and looked soft. The line is explaine
 
 The softness has a second cause: we had used the wrong sampler. See Wan 2.2 5B under the settings below.
 
+## The phone got too hot
+
+On 1 January 2027 two videos with Wan 2.2 5B, one after the other, made the same phone very hot. The app was closed and the screen
+showed faults. After a restart the phone was fine.
+
+What we found in our version 0.1.1:
+
+- **The AI processor never rested.** The engine asked for the highest clock of the AI processor, its matrix unit and the
+  memory, and switched sleep off. It asked when the first picture or video began, and kept it until the app was closed. So the
+  phone stayed at full power between two videos, and also when it did nothing at all.
+- **The app never looked at the heat.** Nothing slowed it down or stopped it.
+
+Why Android closed the app isn't proven. Heat is likely, and too little memory is possible. We also don't know what made the
+screen glitch. The app kept no record, which is a fault too.
+
+What version 0.1.2 does:
+
+| Battery | Or Android says | The AI processor |
+| --- | --- | --- |
+| below 37 °C | nothing | fast, one level below the highest clock |
+| from 37 °C | light | steady |
+| from 40 °C | moderate | slow |
+| from 42 °C | severe | waits, and the app says so. It goes on below 39 °C |
+| from 46 °C | critical | the app ends the work and frees the memory |
+
+- It looks every 3 seconds, and can wait in the middle of a step. A step can take a minute.
+- Between two jobs, and after the last one, the AI processor rests.
+- Settings, "Copy the report" has the heat, the free memory and the step of the last jobs, and Android's reason each time
+  that the app was closed.
+
+Checked: the waiting, the slower levels and the numbers afterwards in Qualcomm's simulator and with our stand-in for the phone's driver,
+and the whole behaviour of the app on an emulator with made-up heat. **Not checked on a phone yet**, also not how much slower it is.
+
 ## Memory that turning it into a video needs
 
 Measured with the stand-in for the phone's driver. The model itself comes on top.
@@ -93,6 +126,8 @@ The changes are in `native/patches`. What they do for LTX-2.5:
   copied the data out and back again.
 - **Several steps became one** on the AI processor: normalising and turning the attention's keys, scaling and shifting,
   adding a scaled result, and the two halves of the feed-forward part. That saves trips to the phone's memory.
+- **The sound** of LTX-2.5 is made on the AI processor now. Its file has 16-bit weights and the engine's sound steps want 32, so
+  all of it ran on the ordinary processor: 19.6 s of work in a dry run, now 1.0 s.
 - **The text model** can be read from storage in 50 parts, so its 15 GB never have to be in memory together.
 - **Progress** has a kind now (loading, drawing, tiles), so the app can say what is going on.
 
@@ -118,5 +153,5 @@ Not reported yet.
 ## What is not known yet
 
 - The real speed on a Snapdragon 8 Elite Gen 5. The times in the app are guesses until the phone has made something.
-- How warm the phone gets, and if it then slows down, during a video of several minutes.
+- How warm the phone gets with version 0.1.2, and how much time the slower levels cost.
 - If a phone with 16 GB keeps the app alive while LTX-2.5 (21.5 GB) is read from storage again and again.

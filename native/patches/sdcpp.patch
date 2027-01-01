@@ -96,6 +96,37 @@ index 390d063..fd2c3f3 100644
  void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds);
  
  void log_printf(sd_log_level_t level, const char* file, int line, const char* format, ...);
+diff --git a/src/model.h b/src/model.h
+index 015cd12..9a3ce8b 100644
+--- a/src/model.h
++++ b/src/model.h
+@@ -45,6 +45,7 @@ enum SDVersion {
+     VERSION_FLUX2_KLEIN,
+     VERSION_LTXAV,
+     VERSION_MINIMAX_H3,
++    VERSION_KANDINSKY6,
+     VERSION_HIDREAM_O1,
+     VERSION_Z_IMAGE,
+     VERSION_BOOGU_IMAGE,
+@@ -134,6 +135,10 @@ static inline bool sd_version_is_minimax_h3(SDVersion version) {
+     return version == VERSION_MINIMAX_H3;
+ }
+ 
++static inline bool sd_version_is_kandinsky6(SDVersion version) {
++    return version == VERSION_KANDINSKY6;
++}
++
+ static inline bool sd_version_is_wan(SDVersion version) {
+     if (version == VERSION_WAN2 || version == VERSION_WAN2_2_I2V || version == VERSION_WAN2_2_TI2V) {
+         return true;
+@@ -285,6 +290,7 @@ static inline bool sd_version_is_dit(SDVersion version) {
+         sd_version_is_flux3(version) ||
+         sd_version_is_ltxav(version) ||
+         sd_version_is_minimax_h3(version) ||
++        sd_version_is_kandinsky6(version) ||
+         sd_version_is_sd3(version) ||
+         sd_version_is_wan(version) ||
+         sd_version_is_lingbot_video(version) ||
 diff --git a/src/model/common/block.hpp b/src/model/common/block.hpp
 index 8f585ba..5f17e16 100644
 --- a/src/model/common/block.hpp
@@ -169,6 +200,791 @@ index a4b8f04..5c3a0d9 100644
  };
  
  class LayerNorm : public UnaryBlock {
+diff --git a/src/model/diffusion/kandinsky6.hpp b/src/model/diffusion/kandinsky6.hpp
+new file mode 100644
+index 0000000..a7d5eac
+--- /dev/null
++++ b/src/model/diffusion/kandinsky6.hpp
+@@ -0,0 +1,779 @@
++#ifndef __SD_MODEL_DIFFUSION_KANDINSKY6_HPP__
++#define __SD_MODEL_DIFFUSION_KANDINSKY6_HPP__
++
++// Kandinsky 6.0: video and sound from two streams of tokens that look at each other in every block.
++// Written from the reference in Hugging Face diffusers (Apache-2.0), with its tensor names.
++
++#include <algorithm>
++#include <cinttypes>
++#include <cmath>
++#include <map>
++#include <memory>
++#include <string>
++#include <utility>
++#include <vector>
++
++#include "core/ggml_graph_cut.h"
++#include "core/ggml_tensor_utils.h"
++#include "model/common/block.hpp"
++#include "model/common/rope.hpp"
++#include "model/diffusion/model.hpp"
++
++namespace Kandinsky6 {
++
++    constexpr int GRAPH_SIZE   = 20480;
++    constexpr float NORM_EPS   = 1e-5f;
++    constexpr float QK_EPS     = 1.1920929e-7f;  // torch's default for 32-bit numbers
++    constexpr int POLICY_STEPS = 128;            // substeps of PiFlow's policy for the whole schedule
++
++    struct Config {
++        int64_t latent_channels  = 16;
++        int64_t audio_channels   = 40;
++        int64_t dim              = 1792;
++        int64_t audio_dim        = 896;
++        int64_t ff_dim           = 7168;
++        int64_t audio_ff_dim     = 3584;
++        int64_t text_dim         = 3584;
++        int64_t pooled_dim       = 768;
++        int64_t time_dim         = 512;
++        int64_t head_dim         = 64;
++        int64_t grid             = 10;  // velocities for each value: one in the base models, ten in the distilled ones
++        int text_blocks          = 2;
++        int blocks               = 32;
++        int patch                = 2;
++        std::vector<int> axes    = {16, 24, 24};
++        std::vector<float> scale = {1.f, 2.f, 2.f};
++        float audio_rate         = 0.144f;
++        float shift              = 5.f;
++
++        int64_t input_dim() const {
++            return (2 * latent_channels + 1) * patch * patch;
++        }
++
++        static Config detect_from_weights(const String2TensorStorage& tensors, const std::string& prefix) {
++            Config config;
++            auto shape = [&](const std::string& name, int axis, int64_t fallback) {
++                auto it = tensors.find(prefix + "." + name);
++                return it == tensors.end() ? fallback : it->second.ne[axis];
++            };
++            auto count = [&](const std::string& list) {
++                int n = 0;
++                while (tensors.find(prefix + "." + list + "." + std::to_string(n) + (list[0] == 'v' && list[2] == 's' ? ".va_cross_attention.to_query.weight" : ".attn.to_query.weight")) != tensors.end()) {
++                    ++n;
++                }
++                return n;
++            };
++            config.dim          = shape("visual_embeddings.in_layer.weight", 1, config.dim);
++            config.audio_dim    = shape("audio_embeddings.in_layer.weight", 1, config.audio_dim);
++            config.text_dim     = shape("video_text_embeddings.in_layer.weight", 0, config.text_dim);
++            config.pooled_dim   = shape("video_pooled_text_embeddings.in_layer.weight", 0, config.pooled_dim);
++            config.time_dim     = shape("video_pooled_text_embeddings.in_layer.weight", 1, config.time_dim);
++            config.ff_dim       = shape("visual_transformer_blocks.0.video_dec_block.feed_forward.net.0.proj.weight", 1, config.ff_dim);
++            config.audio_ff_dim = shape("visual_transformer_blocks.0.audio_dec_block.feed_forward.net.0.proj.weight", 1, config.audio_ff_dim);
++            config.head_dim     = shape("visual_transformer_blocks.0.video_dec_block.self_attention.query_norm.weight", 0, config.head_dim);
++            config.grid         = shape("out_layer.out_layer.weight", 1, 640) / (config.latent_channels * config.patch * config.patch);
++            config.blocks       = count("visual_transformer_blocks");
++            config.text_blocks  = count("video_text_transformer_blocks");
++            if (config.head_dim == 128) {
++                config.axes = {32, 48, 48};
++            }
++            LOG_VERBOSE("kandinsky6: dim = %" PRId64 ", audio dim = %" PRId64 ", blocks = %d, text blocks = %d, grid = %" PRId64,
++                        config.dim, config.audio_dim, config.blocks, config.text_blocks, config.grid);
++            return config;
++        }
++    };
++
++    // PiFlow. The network predicts a velocity for each point of a grid over the step. A policy without a network
++    // goes from sigma to sigma_next in small steps and reads the clean picture from that grid. All of it is linear in the
++    // predictions, so the step is a plain Euler step with their weighted sum as velocity. These are the weights.
++    __STATIC_INLINE__ std::vector<float> policy_weights(double sigma, double sigma_next, int grid, double shift) {
++        if (grid < 2) {
++            return {1.f};
++        }
++        constexpr double eps = 1e-6;
++        auto raw             = [&](double s) { return s / (shift + (1.0 - shift) * s); };
++        auto shifted         = [&](double t) { return shift * t / (1.0 + (shift - 1.0) * t); };
++        const double from    = raw(sigma);
++        const double to      = raw(sigma_next);
++        const double segment = std::max(from - to, eps);
++        const double end     = std::max(to, eps);
++        const int steps      = std::max(1, static_cast<int>(std::nearbyint((from - end) * POLICY_STEPS)));
++        std::vector<double> clean(static_cast<size_t>(grid), 0.0);  // the sample as a sum of the clean pictures
++        double t = from, s = sigma;
++        for (int i = 0; i < steps; ++i) {
++            const double at   = std::clamp((t - to) / segment, 0.0, 1.0) * (grid - 1);
++            const int low     = std::min(static_cast<int>(at), grid - 2);
++            const double next = shifted(std::max(t - (from - end) / steps, 0.0));
++            const double part = (s - next) / std::max(s, eps);
++            for (auto& c : clean) {
++                c *= 1.0 - part;
++            }
++            clean[static_cast<size_t>(low)] += part * (low + 1 - at);
++            clean[static_cast<size_t>(low + 1)] += part * (at - low);
++            t = std::max(t - (from - end) / steps, 0.0);
++            s = next;
++        }
++        std::vector<float> weights;
++        for (auto c : clean) {
++            weights.push_back(static_cast<float>(c * sigma / (sigma - sigma_next)));
++        }
++        return weights;
++    }
++
++    // The schedule that the model was distilled for: equal parts of the unshifted time, the last one half as long.
++    __STATIC_INLINE__ std::vector<float> policy_schedule(int steps, float shift) {
++        std::vector<float> sigmas;
++        const double segment = 1.0 / (steps - 0.5);
++        for (int i = 0; i < steps; ++i) {
++            const double t = 1.0 - i * segment;
++            sigmas.push_back(static_cast<float>(shift * t / (1.0 + (shift - 1.0) * t)));
++        }
++        sigmas.push_back(0.f);
++        return sigmas;
++    }
++
++    __STATIC_INLINE__ int audio_length(int latent_frames, float fps) {
++        return static_cast<int>(std::ceil(((latent_frames - 1) * 4 + 1) / static_cast<double>(fps) * 44100.0 / 1024.0));
++    }
++
++    // Values for scale, shift and gate from the time embedding, one vector of `dim` after the other.
++    struct Modulation : public GGMLBlock {
++        Modulation(int64_t time_dim, int64_t values) {
++            blocks["out_layer"] = std::make_shared<Linear>(time_dim, values, true);
++        }
++
++        // silu_time: SiLU of the time embedding
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* silu_time) {
++            return std::dynamic_pointer_cast<Linear>(blocks["out_layer"])->forward(ctx, silu_time);
++        }
++    };
++
++    __STATIC_INLINE__ ggml_tensor* part(GGMLRunnerContext* ctx, ggml_tensor* values, int64_t size, int64_t offset) {
++        return ggml_view_1d(ctx->ggml_ctx, values, size, offset * ggml_element_size(values));
++    }
++
++    // norm(x) * (1 + scale) + shift
++    __STATIC_INLINE__ ggml_tensor* modulate(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* shift, ggml_tensor* scale) {
++        auto g = ctx->ggml_ctx;
++        if (ctx->backend != nullptr) {
++            auto fused = ggml_modulate(g, x, scale, shift, x->ne[1], nullptr, nullptr);
++            ggml_modulate_set_norm(fused, NORM_EPS);
++            if (ggml_backend_supports_op(ctx->backend, fused)) {
++                return fused;
++            }
++        }
++        x = ggml_norm(g, x, NORM_EPS);
++        return ggml_add(g, ggml_add(g, x, ggml_mul(g, x, scale)), shift);
++    }
++
++    // x + update * gate
++    __STATIC_INLINE__ ggml_tensor* add_gated(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* update, ggml_tensor* gate) {
++        auto g = ctx->ggml_ctx;
++        if (ctx->backend != nullptr) {
++            auto fused = ggml_gated_residual(g, x, update, gate, x->ne[1], nullptr);
++            if (ggml_backend_supports_op(ctx->backend, fused)) {
++                return fused;
++            }
++        }
++        return ggml_add(g, x, ggml_mul(g, update, gate));
++    }
++
++    struct Attention : public GGMLBlock {
++        int64_t dim;
++        int64_t head_dim;
++
++        Attention(int64_t dim, int64_t head_dim, int64_t context_dim = 0)
++            : dim(dim), head_dim(head_dim) {
++            context_dim          = context_dim > 0 ? context_dim : dim;
++            blocks["to_query"]   = std::make_shared<Linear>(dim, dim, true);
++            blocks["to_key"]     = std::make_shared<Linear>(context_dim, dim, true);
++            blocks["to_value"]   = std::make_shared<Linear>(context_dim, dim, true);
++            blocks["query_norm"] = std::make_shared<RMSNorm>(head_dim, QK_EPS);
++            blocks["key_norm"]   = std::make_shared<RMSNorm>(head_dim, QK_EPS);
++            blocks["out_layer"]  = std::make_shared<Linear>(dim, dim, true);
++        }
++
++        // [dim, tokens] to normed and rotated heads [head_dim, tokens, heads]
++        ggml_tensor* heads(GGMLRunnerContext* ctx, ggml_tensor* x, const std::string& norm, ggml_tensor* pe) {
++            auto g        = ctx->ggml_ctx;
++            auto rms_norm = std::dynamic_pointer_cast<RMSNorm>(blocks[norm]);
++            x             = ggml_reshape_3d(g, x, head_dim, dim / head_dim, x->ne[1]);
++            if (ctx->backend != nullptr && ctx->flash_attn_enabled && (pe == nullptr || pe->type == GGML_TYPE_F16)) {
++                auto fused = ggml_qknorm_rope_each_head(g, x, rms_norm->weight(ctx), pe, QK_EPS, GGML_TYPE_F16);
++                if (ggml_backend_supports_op(ctx->backend, fused)) {
++                    return fused;
++                }
++            }
++            GGML_ASSERT(pe == nullptr || pe->type == GGML_TYPE_F32);
++            x = rms_norm->forward(ctx, x);
++            return pe == nullptr ? ggml_cont(g, ggml_permute(g, x, 0, 2, 1, 3)) : Rope::apply_rope(g, x, pe);
++        }
++
++        // x: [dim, tokens], context: [context_dim, context tokens]
++        ggml_tensor* forward(GGMLRunnerContext* ctx,
++                             ggml_tensor* x,
++                             ggml_tensor* context    = nullptr,
++                             ggml_tensor* pe         = nullptr,
++                             ggml_tensor* context_pe = nullptr) {
++            auto g         = ctx->ggml_ctx;
++            auto to_query  = std::dynamic_pointer_cast<Linear>(blocks["to_query"]);
++            auto to_key    = std::dynamic_pointer_cast<Linear>(blocks["to_key"]);
++            auto to_value  = std::dynamic_pointer_cast<Linear>(blocks["to_value"]);
++            auto out_layer = std::dynamic_pointer_cast<Linear>(blocks["out_layer"]);
++            if (context == nullptr) {
++                context    = x;
++                context_pe = pe;
++            }
++            const int64_t n = dim / head_dim;
++            auto q          = heads(ctx, to_query->forward(ctx, x), "query_norm", pe);
++            auto k          = heads(ctx, to_key->forward(ctx, context), "key_norm", context_pe);
++            auto v          = ctx->flash_attn_enabled ? to_value->try_forward_w8(ctx, context, GGML_TYPE_F16) : nullptr;
++            if (v == nullptr) {
++                v = to_value->forward(ctx, context);
++            }
++            v = ggml_reshape_3d(g, v, head_dim, n, context->ne[1]);
++            if (k->type == GGML_TYPE_F16) {
++                if (v->type != GGML_TYPE_F16) {
++                    v = ggml_cast(g, v, GGML_TYPE_F16);
++                }
++                auto out = ggml_flash_attn_ext(g, q, k, ggml_permute(g, v, 0, 2, 1, 3), nullptr, 1.f / std::sqrt(static_cast<float>(head_dim)), 0.f, 0.f);
++                ggml_flash_attn_ext_set_prec(out, GGML_PREC_F32);
++                x = ggml_reshape_2d(g, out, dim, x->ne[1]);
++            } else {
++                x = ggml_ext_attention_ext(g, ctx->backend, q, k, v, n, nullptr, true, ctx->flash_attn_enabled);
++                x = ggml_reshape_2d(g, x, dim, x->ne[1]);
++            }
++            return out_layer->forward(ctx, x);
++        }
++    };
++
++    struct TextBlock : public GGMLBlock {
++        int64_t dim;
++
++        TextBlock(int64_t dim, int64_t time_dim, int64_t ff_dim, int64_t head_dim)
++            : dim(dim) {
++            blocks["text_modulation"] = std::make_shared<Modulation>(time_dim, 6 * dim);
++            blocks["attn"]            = std::make_shared<Attention>(dim, head_dim);
++            blocks["feed_forward"]    = std::make_shared<FeedForward>(dim, dim, ff_dim / dim, FeedForward::Activation::GELU, false, false);
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* silu_time, ggml_tensor* pe) {
++            auto values = std::dynamic_pointer_cast<Modulation>(blocks["text_modulation"])->forward(ctx, silu_time);
++            auto value  = [&](int i) { return part(ctx, values, dim, i * dim); };
++            auto attn   = std::dynamic_pointer_cast<Attention>(blocks["attn"]);
++            auto ff     = std::dynamic_pointer_cast<FeedForward>(blocks["feed_forward"]);
++            x           = add_gated(ctx, x, attn->forward(ctx, modulate(ctx, x, value(0), value(1)), nullptr, pe), value(2));
++            return add_gated(ctx, x, ff->forward(ctx, modulate(ctx, x, value(3), value(4))), value(5));
++        }
++    };
++
++    // The layers of one stream in a block. FusedBlock runs them.
++    struct Stream : public GGMLBlock {
++        int64_t dim;
++
++        Stream(int64_t dim, int64_t time_dim, int64_t ff_dim, int64_t head_dim)
++            : dim(dim) {
++            blocks["visual_modulation"] = std::make_shared<Modulation>(time_dim, 9 * dim);
++            blocks["self_attention"]    = std::make_shared<Attention>(dim, head_dim);
++            blocks["cross_attention"]   = std::make_shared<Attention>(dim, head_dim);
++            blocks["feed_forward"]      = std::make_shared<FeedForward>(dim, dim, ff_dim / dim, FeedForward::Activation::GELU, false, false);
++        }
++
++        struct Values {
++            ggml_tensor* shift[3];
++            ggml_tensor* scale[3];
++            ggml_tensor* gate[3];
++        };
++
++        Values values(GGMLRunnerContext* ctx, ggml_tensor* silu_time) {
++            auto all = std::dynamic_pointer_cast<Modulation>(blocks["visual_modulation"])->forward(ctx, silu_time);
++            Values v;
++            for (int i = 0; i < 3; ++i) {
++                v.shift[i] = part(ctx, all, dim, (3 * i) * dim);
++                v.scale[i] = part(ctx, all, dim, (3 * i + 1) * dim);
++                v.gate[i]  = part(ctx, all, dim, (3 * i + 2) * dim);
++            }
++            return v;
++        }
++
++        ggml_tensor* self_attention(GGMLRunnerContext* ctx, ggml_tensor* x, const Values& v, ggml_tensor* pe) {
++            auto attn = std::dynamic_pointer_cast<Attention>(blocks["self_attention"]);
++            return add_gated(ctx, x, attn->forward(ctx, modulate(ctx, x, v.shift[0], v.scale[0]), nullptr, pe), v.gate[0]);
++        }
++
++        ggml_tensor* cross_attention(GGMLRunnerContext* ctx, ggml_tensor* normed, ggml_tensor* text) {
++            return std::dynamic_pointer_cast<Attention>(blocks["cross_attention"])->forward(ctx, normed, text);
++        }
++
++        ggml_tensor* feed_forward(GGMLRunnerContext* ctx, ggml_tensor* x, const Values& v) {
++            auto ff = std::dynamic_pointer_cast<FeedForward>(blocks["feed_forward"]);
++            return add_gated(ctx, x, ff->forward(ctx, modulate(ctx, x, v.shift[2], v.scale[2])), v.gate[2]);
++        }
++    };
++
++    struct FusedBlock : public GGMLBlock {
++        int64_t dim;
++        int64_t audio_dim;
++
++        explicit FusedBlock(const Config& c)
++            : dim(c.dim), audio_dim(c.audio_dim) {
++            blocks["video_dec_block"]    = std::make_shared<Stream>(dim, c.time_dim, c.ff_dim, c.head_dim);
++            blocks["audio_dec_block"]    = std::make_shared<Stream>(audio_dim, c.time_dim, c.audio_ff_dim, c.head_dim);
++            blocks["va_cross_attention"] = std::make_shared<Attention>(dim, c.head_dim, audio_dim);
++            blocks["av_cross_attention"] = std::make_shared<Attention>(audio_dim, c.head_dim, dim);
++            blocks["va_modulation"]      = std::make_shared<Modulation>(c.time_dim, 2 * dim + audio_dim);
++            blocks["av_modulation"]      = std::make_shared<Modulation>(c.time_dim, 2 * audio_dim + dim);
++        }
++
++        // Returns video and audio. audio is nullptr for a video without sound.
++        std::pair<ggml_tensor*, ggml_tensor*> forward(GGMLRunnerContext* ctx,
++                                                      ggml_tensor* video,
++                                                      ggml_tensor* audio,
++                                                      ggml_tensor* video_text,
++                                                      ggml_tensor* audio_text,
++                                                      ggml_tensor* video_time,
++                                                      ggml_tensor* audio_time,
++                                                      ggml_tensor* video_pe,
++                                                      ggml_tensor* audio_pe) {
++            auto video_layers = std::dynamic_pointer_cast<Stream>(blocks["video_dec_block"]);
++            auto audio_layers = std::dynamic_pointer_cast<Stream>(blocks["audio_dec_block"]);
++
++            const auto v    = video_layers->values(ctx, video_time);
++            video           = video_layers->self_attention(ctx, video, v, video_pe);
++            auto video_norm = modulate(ctx, video, v.shift[1], v.scale[1]);
++            video           = add_gated(ctx, video, video_layers->cross_attention(ctx, video_norm, video_text), v.gate[1]);
++            if (audio == nullptr) {
++                return {video_layers->feed_forward(ctx, video, v), nullptr};
++            }
++
++            const auto a    = audio_layers->values(ctx, audio_time);
++            audio           = audio_layers->self_attention(ctx, audio, a, audio_pe);
++            auto audio_norm = modulate(ctx, audio, a.shift[1], a.scale[1]);
++            audio           = add_gated(ctx, audio, audio_layers->cross_attention(ctx, audio_norm, audio_text), a.gate[1]);
++
++            // Each stream reads the other one as it was before the text. The gates are crossed: the time of the video
++            // stream makes the gate for the sound and the other way round.
++            auto va      = std::dynamic_pointer_cast<Modulation>(blocks["va_modulation"])->forward(ctx, video_time);
++            auto av      = std::dynamic_pointer_cast<Modulation>(blocks["av_modulation"])->forward(ctx, audio_time);
++            auto video_q = modulate(ctx, video, part(ctx, va, dim, 0), part(ctx, va, dim, dim));
++            auto audio_q = modulate(ctx, audio, part(ctx, av, audio_dim, 0), part(ctx, av, audio_dim, audio_dim));
++            auto heard   = std::dynamic_pointer_cast<Attention>(blocks["va_cross_attention"])->forward(ctx, video_q, audio_norm, video_pe, audio_pe);
++            auto seen    = std::dynamic_pointer_cast<Attention>(blocks["av_cross_attention"])->forward(ctx, audio_q, video_norm, audio_pe, video_pe);
++            video        = add_gated(ctx, video, heard, part(ctx, av, dim, 2 * audio_dim));
++            audio        = add_gated(ctx, audio, seen, part(ctx, va, audio_dim, 2 * dim));
++
++            return {video_layers->feed_forward(ctx, video, v), audio_layers->feed_forward(ctx, audio, a)};
++        }
++    };
++
++    struct Projection : public GGMLBlock {
++        Projection(int64_t in, int64_t out) {
++            blocks["in_layer"] = std::make_shared<Linear>(in, out, true);
++            blocks["norm"]     = std::make_shared<LayerNorm>(out, NORM_EPS, true);
++        }
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            x = std::dynamic_pointer_cast<Linear>(blocks["in_layer"])->forward(ctx, x);
++            return std::dynamic_pointer_cast<LayerNorm>(blocks["norm"])->forward(ctx, x);
++        }
++    };
++
++    struct VideoProjection : public GGMLBlock {
++        VideoProjection(int64_t in, int64_t out) {
++            blocks["in_layer"] = std::make_shared<Linear>(in, out, true);
++        }
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            return std::dynamic_pointer_cast<Linear>(blocks["in_layer"])->forward(ctx, x);
++        }
++    };
++
++    struct TimeEmbedding : public GGMLBlock {
++        TimeEmbedding(int64_t in, int64_t out) {
++            blocks["timestep_embedder.linear_1"] = std::make_shared<Linear>(in, out, true);
++            blocks["timestep_embedder.linear_2"] = std::make_shared<Linear>(out, out, true);
++        }
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            x = std::dynamic_pointer_cast<Linear>(blocks["timestep_embedder.linear_1"])->forward(ctx, x);
++            x = ggml_silu(ctx->ggml_ctx, x);
++            return std::dynamic_pointer_cast<Linear>(blocks["timestep_embedder.linear_2"])->forward(ctx, x);
++        }
++    };
++
++    // The last layer predicts `grid` velocities for each value. Their weighted sum is all the sampler needs, so the sum is
++    // taken over the weights of the layer, and the layer gives a tenth of the numbers.
++    struct WeightedLinear : public GGMLBlock {
++        int64_t in;
++        int64_t out;
++        int64_t grid;
++
++        WeightedLinear(int64_t in, int64_t out, int64_t grid)
++            : in(in), out(out), grid(grid) {}
++
++        void init_params(ggml_context* ctx, const String2TensorStorage& = {}, const std::string = "") override {
++            params["weight"] = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, in, out * grid);
++            params["bias"]   = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, out * grid);
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x, const std::vector<float>& weights) {
++            GGML_ASSERT(static_cast<int64_t>(weights.size()) == grid);
++            auto g   = ctx->ggml_ctx;
++            auto sum = [&](ggml_tensor* all, int64_t width) {
++                const size_t step = static_cast<size_t>(width * out) * ggml_element_size(all);
++                ggml_tensor* total = nullptr;
++                for (int64_t i = 0; i < grid; ++i) {
++                    auto one = ggml_ext_scale(g, ggml_view_2d(g, all, width, out, width * ggml_element_size(all), i * step), weights[static_cast<size_t>(i)]);
++                    total    = total == nullptr ? one : ggml_add(g, total, one);
++                }
++                return total;
++            };
++            auto bias = ggml_reshape_1d(g, sum(params["bias"], 1), out);
++            return ggml_add(g, ggml_mul_mat(g, sum(params["weight"], in), x), bias);
++        }
++    };
++
++    struct OutLayer : public GGMLBlock {
++        int64_t dim;
++        bool norm_again;
++
++        OutLayer(int64_t dim, int64_t time_dim, int64_t out, int64_t grid, bool norm_again)
++            : dim(dim), norm_again(norm_again) {
++            blocks["modulation"] = std::make_shared<Modulation>(time_dim, 2 * dim);
++            blocks["out_layer"]  = std::make_shared<WeightedLinear>(dim, out, grid);
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* silu_time, const std::vector<float>& weights) {
++            auto values = std::dynamic_pointer_cast<Modulation>(blocks["modulation"])->forward(ctx, silu_time);
++            x           = modulate(ctx, x, part(ctx, values, dim, 0), part(ctx, values, dim, dim));
++            if (norm_again) {
++                x = ggml_norm(ctx->ggml_ctx, x, NORM_EPS);
++            }
++            return std::dynamic_pointer_cast<WeightedLinear>(blocks["out_layer"])->forward(ctx, x, weights);
++        }
++    };
++
++    struct Inputs {
++        ggml_tensor* video;       // [input_dim, video tokens]
++        ggml_tensor* frame_kind;  // [video tokens], or nullptr: 1 for the tokens of a start picture
++        ggml_tensor* audio;       // [audio_channels, audio tokens] or nullptr
++        ggml_tensor* text;        // [text_dim, text tokens]
++        ggml_tensor* pooled;      // [pooled_dim]
++        ggml_tensor* video_time;  // [dim], sine and cosine of the time step
++        ggml_tensor* audio_time;  // [audio_dim]
++        ggml_tensor* video_pe;
++        ggml_tensor* audio_pe;
++        ggml_tensor* text_pe;
++    };
++
++    struct Transformer : public GGMLBlock {
++        Config config;
++
++        void init_params(ggml_context* ctx, const String2TensorStorage& = {}, const std::string = "") override {
++            params["visual_token_type_embeddings.weight"] = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, config.dim, 2);
++        }
++
++        Transformer() = default;
++        explicit Transformer(const Config& c)
++            : config(c) {
++            blocks["visual_embeddings"] = std::make_shared<VideoProjection>(c.input_dim(), c.dim);
++            blocks["audio_embeddings"]  = std::make_shared<Projection>(c.audio_channels, c.audio_dim);
++            blocks["out_layer"]         = std::make_shared<OutLayer>(c.dim, c.time_dim, c.latent_channels * c.patch * c.patch, c.grid, false);
++            blocks["audio_out_layer"]   = std::make_shared<OutLayer>(c.audio_dim, c.time_dim, c.audio_channels, c.grid, true);
++            for (bool video : {true, false}) {
++                const std::string name                   = video ? "video" : "audio";
++                const int64_t dim                        = video ? c.dim : c.audio_dim;
++                blocks[name + "_time_embeddings"]        = std::make_shared<TimeEmbedding>(dim, c.time_dim);
++                blocks[name + "_text_embeddings"]        = std::make_shared<Projection>(c.text_dim, dim);
++                blocks[name + "_pooled_text_embeddings"] = std::make_shared<Projection>(c.pooled_dim, c.time_dim);
++                for (int i = 0; i < c.text_blocks; ++i) {
++                    blocks[name + "_text_transformer_blocks." + std::to_string(i)] =
++                        std::make_shared<TextBlock>(dim, c.time_dim, video ? c.ff_dim : c.audio_ff_dim, c.head_dim);
++                }
++            }
++            for (int i = 0; i < c.blocks; ++i) {
++                blocks["visual_transformer_blocks." + std::to_string(i)] = std::make_shared<FusedBlock>(c);
++            }
++        }
++
++        // The prompt and the time of one stream
++        std::pair<ggml_tensor*, ggml_tensor*> conditions(GGMLRunnerContext* ctx, const Inputs& in, const std::string& name, ggml_tensor* time) {
++            auto g    = ctx->ggml_ctx;
++            time      = std::dynamic_pointer_cast<TimeEmbedding>(blocks[name + "_time_embeddings"])->forward(ctx, time);
++            time      = ggml_add(g, time, std::dynamic_pointer_cast<Projection>(blocks[name + "_pooled_text_embeddings"])->forward(ctx, in.pooled));
++            time      = ggml_silu(g, time);
++            auto text = std::dynamic_pointer_cast<Projection>(blocks[name + "_text_embeddings"])->forward(ctx, in.text);
++            for (int i = 0; i < config.text_blocks; ++i) {
++                text = std::dynamic_pointer_cast<TextBlock>(blocks[name + "_text_transformer_blocks." + std::to_string(i)])->forward(ctx, text, time, in.text_pe);
++            }
++            return {text, time};
++        }
++
++        // Returns [latent_channels * 4, video tokens] and [audio_channels, audio tokens].
++        std::pair<ggml_tensor*, ggml_tensor*> forward(GGMLRunnerContext* ctx, const Inputs& in, const std::vector<float>& weights) {
++            auto g                        = ctx->ggml_ctx;
++            auto [video_text, video_time] = conditions(ctx, in, "video", in.video_time);
++            ggml_tensor* audio_text       = nullptr;
++            ggml_tensor* audio_time       = nullptr;
++            ggml_tensor* audio            = nullptr;
++            if (in.audio != nullptr) {
++                std::tie(audio_text, audio_time) = conditions(ctx, in, "audio", in.audio_time);
++                audio                            = std::dynamic_pointer_cast<Projection>(blocks["audio_embeddings"])->forward(ctx, in.audio);
++            }
++            auto video = std::dynamic_pointer_cast<VideoProjection>(blocks["visual_embeddings"])->forward(ctx, in.video);
++            if (in.frame_kind != nullptr) {
++                video = ggml_add(g, video, ggml_get_rows(g, params["visual_token_type_embeddings.weight"], in.frame_kind));
++            }
++
++            auto cut = [&](const std::string& group) {
++                sd::ggml_graph_cut::mark_graph_cut(video, group, "video");
++                if (audio != nullptr) {
++                    sd::ggml_graph_cut::mark_graph_cut(audio, group, "audio");
++                }
++            };
++            cut("kandinsky6.prelude");
++            sd::ggml_graph_cut::mark_graph_cut(video_text, "kandinsky6.prelude", "video_text");
++            sd::ggml_graph_cut::mark_graph_cut(video_time, "kandinsky6.prelude", "video_time");
++            if (audio != nullptr) {
++                sd::ggml_graph_cut::mark_graph_cut(audio_text, "kandinsky6.prelude", "audio_text");
++                sd::ggml_graph_cut::mark_graph_cut(audio_time, "kandinsky6.prelude", "audio_time");
++            }
++            for (int i = 0; i < config.blocks; ++i) {
++                auto block             = std::dynamic_pointer_cast<FusedBlock>(blocks["visual_transformer_blocks." + std::to_string(i)]);
++                std::tie(video, audio) = block->forward(ctx, video, audio, video_text, audio_text, video_time, audio_time, in.video_pe, in.audio_pe);
++                cut("kandinsky6.blocks." + std::to_string(i));
++            }
++            video = std::dynamic_pointer_cast<OutLayer>(blocks["out_layer"])->forward(ctx, video, video_time, weights);
++            if (audio != nullptr) {
++                audio = std::dynamic_pointer_cast<OutLayer>(blocks["audio_out_layer"])->forward(ctx, audio, audio_time, weights);
++            }
++            return {video, audio};
++        }
++    };
++
++    struct Runner : public DiffusionModelRunner {
++        Config config;
++        Transformer model;
++
++        Runner(ggml_backend_t backend,
++               const String2TensorStorage& tensors                 = {},
++               const std::string& prefix                           = "model.diffusion_model",
++               std::shared_ptr<RunnerWeightManager> weight_manager = nullptr)
++            : DiffusionModelRunner(backend, prefix, weight_manager),
++              config(Config::detect_from_weights(tensors, prefix)),
++              model(config) {
++            model.init(params_ctx, tensors, prefix);
++        }
++
++        std::string get_desc() override {
++            return "kandinsky6";
++        }
++
++        void get_param_tensors(std::map<std::string, ggml_tensor*>& tensors, const std::string& prefix) override {
++            model.get_param_tensors(tensors, prefix);
++        }
++
++        // angles: one row of head_dim / 2 angles for each token
++        ggml_tensor* make_rope_input(const char* name, const std::vector<float>& angles) {
++            const int64_t pairs  = config.head_dim / 2;
++            const int64_t tokens = static_cast<int64_t>(angles.size()) / pairs;
++            if (flash_attn_enabled && runtime_backend != nullptr) {
++                auto x     = ggml_new_tensor_3d(compute_ctx, GGML_TYPE_F32, config.head_dim, 2, tokens);
++                auto pe    = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F16, pairs, 2, 1, tokens);
++                auto probe = ggml_qknorm_rope_each_head(compute_ctx, x, nullptr, pe, QK_EPS, GGML_TYPE_F16);
++                if (ggml_backend_supports_op(runtime_backend, probe)) {
++                    auto& values = half_pe_[name];
++                    values.resize(static_cast<size_t>(2 * pairs * tokens));
++                    for (int64_t t = 0; t < tokens; ++t) {
++                        for (int64_t i = 0; i < pairs; ++i) {
++                            const float angle                 = angles[static_cast<size_t>(t * pairs + i)];
++                            values[2 * pairs * t + i]         = ggml_fp32_to_fp16(std::cos(angle));
++                            values[2 * pairs * t + pairs + i] = ggml_fp32_to_fp16(std::sin(angle));
++                        }
++                    }
++                    ggml_set_name(pe, name);
++                    set_backend_tensor_data(pe, values.data());
++                    return pe;
++                }
++            }
++            auto& values = full_pe_[name];
++            values.resize(angles.size() * 4);
++            for (size_t i = 0; i < angles.size(); ++i) {
++                const float c     = std::cos(angles[i]);
++                const float s     = std::sin(angles[i]);
++                values[4 * i]     = c;
++                values[4 * i + 1] = -s;
++                values[4 * i + 2] = s;
++                values[4 * i + 3] = c;
++            }
++            auto pe = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F32, 2, 2, pairs, tokens);
++            ggml_set_name(pe, name);
++            set_backend_tensor_data(pe, values.data());
++            return pe;
++        }
++
++        std::vector<float> line_angles(int64_t tokens, float rate) const {
++            const int64_t pairs = config.head_dim / 2;
++            std::vector<float> angles(static_cast<size_t>(tokens * pairs));
++            for (int64_t t = 0; t < tokens; ++t) {
++                for (int64_t i = 0; i < pairs; ++i) {
++                    angles[static_cast<size_t>(t * pairs + i)] = static_cast<float>(t * std::pow(10000.0, -static_cast<double>(i) / pairs) * rate);
++                }
++            }
++            return angles;
++        }
++
++        // A start picture comes after the other frames and takes the place of the first one.
++        std::vector<float> video_angles(int64_t width, int64_t height, int64_t frames, bool start_picture) const {
++            std::vector<float> angles;
++            angles.reserve(static_cast<size_t>(width * height * frames * config.head_dim / 2));
++            for (int64_t t = 0; t < frames; ++t) {
++                for (int64_t y = 0; y < height; ++y) {
++                    for (int64_t x = 0; x < width; ++x) {
++                        const int64_t at[3] = {start_picture && t == frames - 1 ? 0 : t, y, x};
++                        for (size_t axis = 0; axis < 3; ++axis) {
++                            const int pairs = config.axes[axis] / 2;
++                            for (int i = 0; i < pairs; ++i) {
++                                angles.push_back(static_cast<float>(at[axis] * std::pow(10000.0, -static_cast<double>(i) / pairs) / config.scale[axis]));
++                            }
++                        }
++                    }
++                }
++            }
++            return angles;
++        }
++
++        static sd::Tensor<float> time_features(float time, int64_t dim) {
++            sd::Tensor<float> out({dim});
++            for (int64_t i = 0; i < dim / 2; ++i) {
++                const double angle = time * std::pow(10000.0, -static_cast<double>(i) / (dim / 2));
++                out[i]             = static_cast<float>(std::cos(angle));
++                out[dim / 2 + i]   = static_cast<float>(std::sin(angle));
++            }
++            return out;
++        }
++
++        // Latents [width, height, frames, channels] to tokens and back. A token holds 2 x 2 places.
++        void add_tokens(const float* latent, int64_t width, int64_t height, int64_t frames, int64_t first_token, bool start_picture) {
++            const int64_t channels = config.latent_channels;
++            const int64_t per_cell = 2 * channels + 1;
++            const int64_t w = width / 2, h = height / 2;
++            for (int64_t t = 0; t < frames; ++t) {
++                for (int64_t y = 0; y < height; ++y) {
++                    for (int64_t x = 0; x < width; ++x) {
++                        const int64_t token = first_token + (t * h + y / 2) * w + x / 2;
++                        float* cell         = video_input_.data() + token * config.input_dim() + ((y % 2) * 2 + x % 2) * per_cell;
++                        for (int64_t c = 0; c < channels; ++c) {
++                            cell[c] = latent[((c * frames + t) * height + y) * width + x];
++                        }
++                        cell[per_cell - 1] = start_picture ? 1.f : 0.f;
++                    }
++                }
++            }
++        }
++
++        ggml_cgraph* build_graph(const sd::Tensor<float>& x,
++                                 float sigma,
++                                 const sd::Tensor<float>& context,
++                                 const sd::Tensor<float>& pooled,
++                                 const sd::Tensor<float>* start_picture,
++                                 int audio_tokens,
++                                 const std::vector<float>& weights) {
++            const int64_t width = x.shape()[0], height = x.shape()[1], frames = x.shape()[2];
++            const int64_t per_frame  = (width / 2) * (height / 2);
++            const int64_t all_frames = frames + (start_picture != nullptr ? 1 : 0);
++
++            video_input_ = sd::Tensor<float>::zeros({config.input_dim(), per_frame * all_frames});
++            add_tokens(x.data(), width, height, frames, 0, false);
++            Inputs in{};
++            if (start_picture != nullptr) {
++                GGML_ASSERT(start_picture->shape()[0] == width && start_picture->shape()[1] == height);
++                add_tokens(start_picture->data(), width, height, 1, per_frame * frames, true);
++                frame_kind_ = sd::Tensor<int32_t>::zeros({per_frame * all_frames});
++                std::fill(frame_kind_.data() + per_frame * frames, frame_kind_.data() + per_frame * all_frames, 1);
++                in.frame_kind = make_input(frame_kind_);
++            }
++            in.video = make_input(video_input_);
++            if (audio_tokens > 0) {
++                audio_input_ = sd::Tensor<float>({config.audio_channels, audio_tokens});
++                std::copy_n(x.data() + width * height * frames * config.latent_channels, audio_input_.numel(), audio_input_.data());
++                in.audio = make_input(audio_input_);
++            }
++            video_time_ = time_features(sigma * 1000.f, config.dim);
++            audio_time_ = time_features(sigma * 1000.f, config.audio_dim);
++            in.text     = ggml_reshape_2d(compute_ctx, make_input(context), context.shape()[0], context.shape()[1]);
++            in.pooled   = ggml_reshape_1d(compute_ctx, make_input(pooled), config.pooled_dim);
++            in.video_pe = make_rope_input("kandinsky6_video_pe", video_angles(width / 2, height / 2, all_frames, start_picture != nullptr));
++            in.text_pe  = make_rope_input("kandinsky6_text_pe", line_angles(context.shape()[1], 1.f));
++            in.video_time = make_input(video_time_);
++            if (audio_tokens > 0) {
++                in.audio_time = make_input(audio_time_);
++                in.audio_pe   = make_rope_input("kandinsky6_audio_pe", line_angles(audio_tokens, config.audio_rate));
++            }
++
++            auto runner_ctx     = get_context();
++            auto [video, audio] = model.forward(&runner_ctx, in, weights);
++            if (audio != nullptr) {
++                // Put the sound into further rows of the same table.
++                const int64_t row  = video->ne[0];
++                const int64_t size = ggml_nelements(audio);
++                const int64_t rows = (size + row - 1) / row;
++                audio              = ggml_reshape_1d(compute_ctx, audio, size);
++                if (rows * row > size) {
++                    audio = ggml_ext_pad(compute_ctx, audio, static_cast<int>(rows * row - size), 0, 0, 0);
++                }
++                video = ggml_concat(compute_ctx, video, ggml_reshape_2d(compute_ctx, audio, row, rows), 1);
++            }
++            auto graph = new_graph_custom(GRAPH_SIZE);
++            ggml_build_forward_expand(graph, video);
++            return graph;
++        }
++
++        sd::Tensor<float> compute(int n_threads, const DiffusionParams& params) override {
++            GGML_ASSERT(params.x != nullptr && params.timesteps != nullptr && params.context != nullptr && params.y != nullptr);
++            const auto* extra    = diffusion_extra_as<Kandinsky6DiffusionExtra>(params);
++            const auto& x        = *params.x;
++            const float sigma    = (*params.timesteps)[0] / 1000.f;
++            const auto weights   = policy_weights(sigma, extra->next_sigma, static_cast<int>(config.grid), config.shift);
++            const auto* pictures = params.ref_latents;
++            const auto* start    = pictures != nullptr && !pictures->empty() ? &(*pictures)[0] : nullptr;
++            auto get_graph       = [&]() {
++                return build_graph(x, sigma, *params.context, *params.y, start, extra->audio_length, weights);
++            };
++            auto result = GGMLRunner::compute(get_graph, n_threads, false);
++            if (!result.has_value() || result->empty()) {
++                return {};
++            }
++
++            const int64_t width = x.shape()[0], height = x.shape()[1], frames = x.shape()[2];
++            const int64_t row = config.latent_channels * 4, all = result->numel() / row;
++            auto out         = sd::Tensor<float>::zeros(x.shape());
++            const float* src = result->data();
++            for (int64_t c = 0; c < config.latent_channels; ++c) {
++                for (int64_t t = 0; t < frames; ++t) {
++                    for (int64_t y = 0; y < height; ++y) {
++                        for (int64_t i = 0; i < width; ++i) {
++                            const int64_t token = (t * (height / 2) + y / 2) * (width / 2) + i / 2;
++                            out.data()[((c * frames + t) * height + y) * width + i] = src[token * row + c * 4 + (y % 2) * 2 + i % 2];
++                        }
++                    }
++                }
++            }
++            if (extra->audio_length > 0) {
++                const int64_t size = extra->audio_length * config.audio_channels;
++                const int64_t rows = (size + row - 1) / row;
++                std::copy_n(src + (all - rows) * row, size, out.data() + width * height * frames * config.latent_channels);
++            }
++            return out;
++        }
++
++    private:
++        sd::Tensor<float> video_input_;
++        sd::Tensor<float> audio_input_;
++        sd::Tensor<float> video_time_;
++        sd::Tensor<float> audio_time_;
++        sd::Tensor<int32_t> frame_kind_;
++        std::map<std::string, std::vector<ggml_fp16_t>> half_pe_;
++        std::map<std::string, std::vector<float>> full_pe_;
++    };
++
++}  // namespace Kandinsky6
++
++#endif  // __SD_MODEL_DIFFUSION_KANDINSKY6_HPP__
 diff --git a/src/model/diffusion/ltxv.hpp b/src/model/diffusion/ltxv.hpp
 index 118606e..36a8035 100644
 --- a/src/model/diffusion/ltxv.hpp
@@ -1019,6 +1835,46 @@ index 1ec067e..b28546c 100644
                  auto out = fc2->try_forward_w8(ctx, h, GGML_TYPE_F32);
                  return out ? out : fc2->forward(ctx, h);
              }
+diff --git a/src/model/diffusion/model.hpp b/src/model/diffusion/model.hpp
+index c2fee7b..7be4a7e 100644
+--- a/src/model/diffusion/model.hpp
++++ b/src/model/diffusion/model.hpp
+@@ -118,6 +118,11 @@ struct MiniMaxH3DiffusionExtra {
+     float audio_sigma_shift                                       = 3.f;
+ };
+ 
++struct Kandinsky6DiffusionExtra {
++    int audio_length = 0;    // tokens of sound, 0 for a silent video
++    float next_sigma = 0.f;  // where this step ends
++};
++
+ struct MiniT2IDiffusionExtra {
+     const sd::Tensor<float>* mask = nullptr;
+ };
+@@ -140,6 +145,7 @@ using DiffusionExtraParams = std::variant<std::monostate,
+                                           HiDreamO1DiffusionExtra,
+                                           LTXAVDiffusionExtra,
+                                           MiniMaxH3DiffusionExtra,
++                                          Kandinsky6DiffusionExtra,
+                                           MiniT2IDiffusionExtra,
+                                           HunyuanVideoDiffusionExtra>;
+ 
+diff --git a/src/model/vae/ltx_audio_vae.hpp b/src/model/vae/ltx_audio_vae.hpp
+index b3ca69e..e4adfd8 100644
+--- a/src/model/vae/ltx_audio_vae.hpp
++++ b/src/model/vae/ltx_audio_vae.hpp
+@@ -261,8 +261,10 @@ namespace LTXV {
+         return filter;
+     }
+ 
++    // 32 bits, whatever the file has. The engine rounds the sound like the weights, and 16 bits are too few for the sines of the
++    // vocoder: it changed the sound of Kandinsky 6 by 9%. The merged steps of the NPU take nothing else either.
+     static ggml_type audio_conv_weight_type(ggml_type type) {
+-        return type == GGML_TYPE_BF16 ? GGML_TYPE_F16 : type;
++        return type == GGML_TYPE_BF16 || type == GGML_TYPE_F16 ? GGML_TYPE_F32 : type;
+     }
+ 
+     static ggml_tensor* repeat_with_vulkan_f32_workaround(ggml_backend_t backend,
 diff --git a/src/model/vae/ltx_vae.hpp b/src/model/vae/ltx_vae.hpp
 index ac22c09..3bf87d5 100644
 --- a/src/model/vae/ltx_vae.hpp
@@ -1208,6 +2064,324 @@ index 21373bd..642a7ed 100644
                  return w2->forward(ctx, h);
              }
              auto gate = ggml_ext_chunk(ctx->ggml_ctx, w1->forward(ctx, x), 2, 0);
+diff --git a/src/model/vae/mmaudio_vae.hpp b/src/model/vae/mmaudio_vae.hpp
+new file mode 100644
+index 0000000..58f951a
+--- /dev/null
++++ b/src/model/vae/mmaudio_vae.hpp
+@@ -0,0 +1,312 @@
++#ifndef __SD_MODEL_VAE_MMAUDIO_VAE_HPP__
++#define __SD_MODEL_VAE_MMAUDIO_VAE_HPP__
++
++// The sound decoder of Kandinsky 6: MMAudio's autoencoder turns latents into a mel spectrogram,
++// and a BigVGAN-v2 vocoder turns that into sound at 44.1 kHz with one channel.
++// Written from diffusers' AutoencoderMMAudio and MMAudioVocoder (Apache 2.0).
++
++#include <cmath>
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "core/ggml_extend.h"
++#include "core/ggml_runner.h"
++#include "core/util.h"
++#include "model/common/ggml_block.hpp"
++#include "model/vae/audio_vae.hpp"
++#include "model/vae/ltx_audio_vae.hpp"
++
++namespace MMAudio {
++    // Files of this decoder start with "vae." like a picture decoder, so they are loaded with this in front.
++    static const char* const PREFIX = "mmaudio";
++
++    constexpr int SAMPLE_RATE      = 44100;
++    constexpr int SAMPLES_PER_STEP = 1024;  // of a latent
++    constexpr int LATENT_CHANNELS  = 40;
++    constexpr float SCALING_FACTOR = 0.417f;
++
++    // Everything here is [time, channels].
++
++    // The merged sound steps of the accelerators take 32-bit weights only.
++    struct Conv : public LTXV::Conv1D {
++        Conv(int64_t in, int64_t out, int kernel, int dilation = 1, bool bias = false)
++            : LTXV::Conv1D(in, out, kernel, 1, (kernel - 1) * dilation / 2, dilation, bias) {}
++
++        void init_params(ggml_context* ctx, const String2TensorStorage&, const std::string) override {
++            params["weight"] = ggml_new_tensor_4d(ctx, GGML_TYPE_F32, kernel_size, in_channels, out_channels, 1);
++            if (bias) params["bias"] = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, out_channels);
++        }
++    };
++
++    static ggml_tensor* flip(ggml_context* ctx, ggml_tensor* x) {
++        return ggml_cont(ctx, ggml_transpose(ctx, x));
++    }
++
++    // Brings each moment to length 1 over its channels. The original divides by 1e-4 + rms.
++    static ggml_tensor* normalize(ggml_context* ctx, ggml_tensor* x) {
++        return flip(ctx, ggml_rms_norm(ctx, flip(ctx, x), 1e-8f));
++    }
++
++    static ggml_tensor* activate(ggml_context* ctx, ggml_tensor* x) {
++        return ggml_ext_scale(ctx, ggml_silu(ctx, x), 1.f / 0.596f);
++    }
++
++    static ggml_tensor* clip(ggml_context* ctx, ggml_tensor* x) {
++        return ggml_clamp(ctx, x, -256.f, 256.f);
++    }
++
++    // 70% of a and 30% of b, scaled back to length 1
++    static ggml_tensor* blend(ggml_context* ctx, ggml_tensor* a, ggml_tensor* b) {
++        const float scale = 1.f / std::sqrt(0.7f * 0.7f + 0.3f * 0.3f);
++        return ggml_add(ctx, ggml_ext_scale(ctx, a, 0.7f * scale), ggml_ext_scale(ctx, b, 0.3f * scale));
++    }
++
++    struct ResnetBlock : public GGMLBlock {
++        ResnetBlock(int64_t in, int64_t out) {
++            blocks["conv1"] = std::make_shared<Conv>(in, out, 3);
++            blocks["conv2"] = std::make_shared<Conv>(out, out, 3);
++            if (in != out) blocks["nin_shortcut"] = std::make_shared<Conv>(in, out, 1);
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            auto g = ctx->ggml_ctx;
++            x      = normalize(g, x);
++            auto h = std::dynamic_pointer_cast<Conv>(blocks["conv1"])->forward(ctx, activate(g, x));
++            h      = std::dynamic_pointer_cast<Conv>(blocks["conv2"])->forward(ctx, activate(g, h));
++            if (blocks.count("nin_shortcut")) x = std::dynamic_pointer_cast<Conv>(blocks["nin_shortcut"])->forward(ctx, x);
++            return blend(g, x, h);
++        }
++    };
++
++    struct AttnBlock : public GGMLBlock {
++        explicit AttnBlock(int64_t channels) {
++            blocks["qkv"]      = std::make_shared<Conv>(channels, channels * 3, 1);
++            blocks["proj_out"] = std::make_shared<Conv>(channels, channels, 1);
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            auto g             = ctx->ggml_ctx;
++            const int64_t time = x->ne[0], channels = x->ne[1];
++            // q, k and v take turns along the channels.
++            auto qkv = std::dynamic_pointer_cast<Conv>(blocks["qkv"])->forward(ctx, x);
++            qkv      = ggml_reshape_3d(g, qkv, time, 3, channels);
++            qkv      = ggml_rms_norm(g, ggml_cont(g, ggml_permute(g, qkv, 2, 1, 0, 3)), 1e-8f);  // [channels, 3, time]
++            ggml_tensor* part[3];
++            for (int i = 0; i < 3; i++) {
++                part[i] = ggml_cont(g, ggml_view_2d(g, qkv, channels, time, qkv->nb[2], i * qkv->nb[1]));
++            }
++            auto scores = ggml_mul_mat(g, part[1], part[0]);  // [k time, q time]
++            scores      = ggml_soft_max(g, ggml_ext_scale(g, scores, 1.f / std::sqrt(static_cast<float>(channels))));
++            auto h      = ggml_mul_mat(g, scores, flip(g, part[2]));  // [q time, channels]
++            h           = std::dynamic_pointer_cast<Conv>(blocks["proj_out"])->forward(ctx, h);
++            return blend(g, x, h);
++        }
++    };
++
++    struct Decoder : public GGMLBlock {
++        int levels = 3, layers = 3;
++        static constexpr int64_t CHANNELS[3] = {512, 1024, 2048};
++
++        Decoder() {
++            int64_t width         = CHANNELS[2];
++            blocks["conv_in"]     = std::make_shared<Conv>(LATENT_CHANNELS, width, 3);
++            blocks["mid.block_1"] = std::make_shared<ResnetBlock>(width, width);
++            blocks["mid.attn_1"]  = std::make_shared<AttnBlock>(width);
++            blocks["mid.block_2"] = std::make_shared<ResnetBlock>(width, width);
++            for (int level = levels - 1; level >= 0; level--) {
++                for (int i = 0; i < layers; i++) {
++                    blocks[name(level, i)] = std::make_shared<ResnetBlock>(width, CHANNELS[level]);
++                    width                  = CHANNELS[level];
++                }
++                if (level == 1) blocks["up.1.upsample.conv"] = std::make_shared<Conv>(width, width, 3);
++            }
++            blocks["conv_out"] = std::make_shared<Conv>(width, 128, 3);
++        }
++
++        static std::string name(int level, int i) {
++            return "up." + std::to_string(level) + ".block." + std::to_string(i);
++        }
++
++        void init_params(ggml_context* ctx, const String2TensorStorage&, const std::string) override {
++            params["learnable_gain"] = ggml_new_tensor_1d(ctx, GGML_TYPE_F32, 1);
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            auto g    = ctx->ggml_ctx;
++            auto conv = [&](const std::string& name, ggml_tensor* x) { return std::dynamic_pointer_cast<Conv>(blocks[name])->forward(ctx, x); };
++            auto res  = [&](const std::string& name, ggml_tensor* x) { return std::dynamic_pointer_cast<ResnetBlock>(blocks[name])->forward(ctx, x); };
++
++            x = res("mid.block_1", conv("conv_in", x));
++            x = std::dynamic_pointer_cast<AttnBlock>(blocks["mid.attn_1"])->forward(ctx, x);
++            x = clip(g, res("mid.block_2", x));
++            for (int level = levels - 1; level >= 0; level--) {
++                for (int i = 0; i < layers; i++) x = clip(g, res(name(level, i), x));
++                if (level == 1) {
++                    // Each moment twice
++                    const int64_t time = x->ne[0], channels = x->ne[1];
++                    x = ggml_reshape_3d(g, x, 1, time, channels);
++                    x = ggml_reshape_2d(g, ggml_concat(g, x, x, 0), time * 2, channels);
++                    x = conv("up.1.upsample.conv", x);
++                }
++            }
++            x = conv("conv_out", activate(g, x));
++            return ggml_add(g, x, ggml_mul(g, x, params["learnable_gain"]));
++        }
++    };
++
++    struct Autoencoder : public GGMLBlock {
++        Autoencoder() {
++            blocks["decoder"] = std::make_shared<Decoder>();
++        }
++
++        void init_params(ggml_context* ctx, const String2TensorStorage&, const std::string) override {
++            params["data_mean"] = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, 128);
++            params["data_std"]  = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 1, 128);
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            x = std::dynamic_pointer_cast<Decoder>(blocks["decoder"])->forward(ctx, x);
++            return ggml_add(ctx->ggml_ctx, ggml_mul(ctx->ggml_ctx, x, params["data_std"]), params["data_mean"]);
++        }
++    };
++
++    // The filters are saved as 32-bit numbers, and the merged step takes nothing else.
++    struct Activation : public LTXV::Activation1D {
++        explicit Activation(int64_t channels)
++            : LTXV::Activation1D(channels) {}
++
++        void init_params(ggml_context* ctx, const String2TensorStorage&, const std::string) override {
++            params["downsample.lowpass.filter"] = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, down_kernel_size, 1, 1);
++            params["upsample.filter"]           = ggml_new_tensor_3d(ctx, GGML_TYPE_F32, up_kernel_size, 1, 1);
++        }
++    };
++
++    struct VocoderBlock : public GGMLBlock {
++        VocoderBlock(int64_t channels, int kernel) {
++            for (int i = 0; i < 3; i++) {
++                blocks["activations." + std::to_string(2 * i)]     = std::make_shared<Activation>(channels);
++                blocks["activations." + std::to_string(2 * i + 1)] = std::make_shared<Activation>(channels);
++                blocks["convs1." + std::to_string(i)]              = std::make_shared<Conv>(channels, channels, kernel, 1 + 2 * i, true);
++                blocks["convs2." + std::to_string(i)]              = std::make_shared<Conv>(channels, channels, kernel, 1, true);
++            }
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            auto act  = [&](int i, ggml_tensor* x) { return std::dynamic_pointer_cast<Activation>(blocks["activations." + std::to_string(i)])->forward(ctx, x); };
++            auto conv = [&](const std::string& name, ggml_tensor* x) { return std::dynamic_pointer_cast<Conv>(blocks[name])->forward(ctx, x); };
++            for (int i = 0; i < 3; i++) {
++                auto h = conv("convs1." + std::to_string(i), act(2 * i, x));
++                h      = conv("convs2." + std::to_string(i), act(2 * i + 1, h));
++                x      = ggml_add(ctx->ggml_ctx, x, h);
++            }
++            return x;
++        }
++    };
++
++    struct Vocoder : public GGMLBlock {
++        const std::vector<int> rates   = {8, 4, 2, 2, 2, 2};
++        const std::vector<int> kernels = {3, 7, 11};
++
++        Vocoder() {
++            int64_t width      = 1536;
++            blocks["conv_pre"] = std::make_shared<Conv>(128, width, 7, 1, true);
++            for (size_t i = 0; i < rates.size(); i++) {
++                blocks["ups." + std::to_string(i) + ".0"] =
++                    std::make_shared<LTXV::ConvTranspose1D>(width, width / 2, 2 * rates[i], rates[i], rates[i] / 2);
++                width /= 2;
++                for (size_t j = 0; j < kernels.size(); j++) blocks[name(i, j)] = std::make_shared<VocoderBlock>(width, kernels[j]);
++            }
++            blocks["activation_post"] = std::make_shared<Activation>(width);
++            blocks["conv_post"]       = std::make_shared<Conv>(width, 1, 7);
++        }
++
++        std::string name(size_t i, size_t j) const {
++            return "resblocks." + std::to_string(i * kernels.size() + j);
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            auto g = ctx->ggml_ctx;
++            x      = std::dynamic_pointer_cast<Conv>(blocks["conv_pre"])->forward(ctx, x);
++            for (size_t i = 0; i < rates.size(); i++) {
++                x                = std::dynamic_pointer_cast<LTXV::ConvTranspose1D>(blocks["ups." + std::to_string(i) + ".0"])->forward(ctx, x);
++                ggml_tensor* sum = nullptr;
++                for (size_t j = 0; j < kernels.size(); j++) {
++                    auto h = std::dynamic_pointer_cast<VocoderBlock>(blocks[name(i, j)])->forward(ctx, x);
++                    sum    = sum ? ggml_add(g, sum, h) : h;
++                }
++                x = ggml_ext_scale(g, sum, 1.f / static_cast<float>(kernels.size()));
++            }
++            x = std::dynamic_pointer_cast<Activation>(blocks["activation_post"])->forward(ctx, x);
++            x = std::dynamic_pointer_cast<Conv>(blocks["conv_post"])->forward(ctx, x);
++            return ggml_clamp(g, x, -1.f, 1.f);
++        }
++    };
++
++    struct Model : public GGMLBlock {
++        Model() {
++            blocks["vae"]     = std::make_shared<Autoencoder>();
++            blocks["vocoder"] = std::make_shared<Vocoder>();
++        }
++
++        ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x, bool only_mel = false) {
++            x = std::dynamic_pointer_cast<Autoencoder>(blocks["vae"])->forward(ctx, x);
++            if (only_mel) return x;
++            return std::dynamic_pointer_cast<Vocoder>(blocks["vocoder"])->forward(ctx, x);
++        }
++    };
++
++    struct Runner : public AudioVAERunner {
++        Model model;
++        std::string prefix;
++        bool only_mel = false;  // for tests: stop before the vocoder
++
++        Runner(ggml_backend_t backend,
++               const String2TensorStorage& tensor_storage_map,
++               const std::string& prefix                           = PREFIX,
++               std::shared_ptr<RunnerWeightManager> weight_manager = nullptr)
++            : AudioVAERunner(backend, weight_manager), prefix(prefix) {
++            model.init(params_ctx, tensor_storage_map, prefix);
++        }
++
++        void get_param_tensors(std::map<std::string, ggml_tensor*>& tensors) override {
++            model.get_param_tensors(tensors, prefix);
++        }
++
++        size_t get_params_mem_size() override {
++            return model.get_params_mem_size();
++        }
++
++        std::string get_desc() override {
++            return "mmaudio_vae";
++        }
++
++        int output_sample_rate() const override {
++            return SAMPLE_RATE;
++        }
++
++        // [40, time] as the transformer writes it -> [samples, 1, 1, 1]
++        sd::Tensor<float> decode(int n_threads, const sd::Tensor<float>& latents) override {
++            const int64_t t0   = ggml_time_ms();
++            const int64_t time = latents.shape()[1];
++            sd::Tensor<float> input({time, latents.shape()[0]});
++            for (int64_t t = 0; t < time; t++) {
++                for (int64_t c = 0; c < latents.shape()[0]; c++) {
++                    input.data()[c * time + t] = latents.data()[t * latents.shape()[0] + c] / SCALING_FACTOR;
++                }
++            }
++            auto get_graph = [&]() -> ggml_cgraph* {
++                auto x          = make_input(input);
++                ggml_cgraph* gf = new_graph_custom(65536);
++                auto runner_ctx = GGMLRunner::get_context();
++                ggml_build_forward_expand(gf, model.forward(&runner_ctx, x, only_mel));
++                return gf;
++            };
++            auto result = restore_trailing_singleton_dims(GGMLRunner::compute(get_graph, n_threads, false), 4);
++            LOG_INFO("mmaudio decode completed, taking %.2fs", (ggml_time_ms() - t0) * 1.0f / 1000);
++            return result;
++        }
++    };
++}  // namespace MMAudio
++
++#endif  // __SD_MODEL_VAE_MMAUDIO_VAE_HPP__
 diff --git a/src/model/vae/vae_tiling.hpp b/src/model/vae/vae_tiling.hpp
 index 62f1ff7..6043c9e 100644
 --- a/src/model/vae/vae_tiling.hpp
@@ -1289,11 +2463,145 @@ index b276292..f01d55a 100644
              }
              return gf;
          }
+diff --git a/src/model_io/safetensors_io.cpp b/src/model_io/safetensors_io.cpp
+index 68c51d6..a847f32 100644
+--- a/src/model_io/safetensors_io.cpp
++++ b/src/model_io/safetensors_io.cpp
+@@ -143,6 +143,56 @@ static bool read_comfy_quant_config(std::ifstream& file,
+     return true;
+ }
+ 
++// There is no matrix product for 8-bit weights with a scale per row that aren't rotated. Q8_0 has a scale for every 32
++// weights, so it can hold the same numbers. Attach the scales to these weights and drop them as tensors of their own.
++static bool take_row_scales(std::ifstream& file, std::vector<TensorStorage>& tensors, std::string* error) {
++    std::unordered_map<std::string, size_t> scales;
++    for (size_t i = 0; i < tensors.size(); ++i) {
++        if (ends_with(tensors[i].name, ".weight_scale")) {
++            scales.emplace(tensors[i].name, i);
++        }
++    }
++    std::set<size_t> taken;
++    for (auto& tensor : tensors) {
++        if (!tensor.is_int8_tensorwise || tensor.int8_convrot || tensor.n_dims != 2 || tensor.ne[0] % ggml_blck_size(GGML_TYPE_Q8_0) != 0) {
++            continue;
++        }
++        auto it = scales.find(tensor.name + "_scale");
++        if (it == scales.end()) {
++            continue;
++        }
++        const TensorStorage& scale = tensors[it->second];
++        const int64_t count        = scale.nelements();
++        if (scale.type != GGML_TYPE_F32 || (count != 1 && count != tensor.ne[1])) {
++            continue;
++        }
++        std::vector<float> values(static_cast<size_t>(count));
++        file.clear();
++        file.seekg(static_cast<std::streamoff>(scale.offset), std::ios::beg);
++        file.read(reinterpret_cast<char*>(values.data()), static_cast<std::streamsize>(values.size() * sizeof(float)));
++        if (!file) {
++            set_error(error, "read weight scale failed: '" + scale.name + "'");
++            return false;
++        }
++        values.resize(static_cast<size_t>(tensor.ne[1]), values[0]);
++        tensor.row_scale          = std::make_shared<const std::vector<float>>(std::move(values));
++        tensor.is_int8_tensorwise = false;
++        tensor.expected_type      = GGML_TYPE_Q8_0;
++        taken.insert(it->second);
++    }
++    if (!taken.empty()) {
++        std::vector<TensorStorage> rest;
++        rest.reserve(tensors.size() - taken.size());
++        for (size_t i = 0; i < tensors.size(); ++i) {
++            if (taken.count(i) == 0) {
++                rest.push_back(std::move(tensors[i]));
++            }
++        }
++        tensors = std::move(rest);
++    }
++    return true;
++}
++
+ // https://huggingface.co/docs/safetensors/index
+ bool read_safetensors_file(const std::string& file_path,
+                            std::vector<TensorStorage>& tensor_storages,
+@@ -424,7 +474,7 @@ bool read_safetensors_file(const std::string& file_path,
+         // LOG_VERBOSE("%s %s", tensor_storage.to_string().c_str(), dtype.c_str());
+     }
+ 
+-    return true;
++    return take_row_scales(file, tensor_storages, error);
+ }
+ 
+ bool read_safetensors_index_file(const std::string& file_path,
+diff --git a/src/model_io/tensor_storage.h b/src/model_io/tensor_storage.h
+index 70edbd0..f73cb99 100644
+--- a/src/model_io/tensor_storage.h
++++ b/src/model_io/tensor_storage.h
+@@ -4,6 +4,7 @@
+ #include <cstddef>
+ #include <cstdint>
+ #include <functional>
++#include <memory>
+ #include <sstream>
+ #include <string>
+ #include <utility>
+@@ -25,6 +26,8 @@ struct TensorStorage {
+     bool int8_convrot           = false;
+     int int8_convrot_group_size = 0;
+     int w4_convrot_kind         = 0;
++    // Whole numbers with one scale per row and no rotation. They become Q8_0 while loading, without a loss.
++    std::shared_ptr<const std::vector<float>> row_scale;
+     int64_t ne[SD_MAX_DIMS]     = {1, 1, 1, 1, 1};
+     int n_dims                  = 0;
+ 
 diff --git a/src/model_loader.cpp b/src/model_loader.cpp
-index d2fa328..71574fe 100644
+index d2fa328..1bb4ae6 100644
 --- a/src/model_loader.cpp
 +++ b/src/model_loader.cpp
-@@ -791,13 +791,12 @@ void ModelLoader::set_wtype_override(ggml_type wtype, std::string tensor_type_ru
+@@ -146,6 +146,32 @@ void convert_tensor(void* src,
+     }
+ }
+ 
++// Whole numbers with a scale per row to any type. Q8_0 takes the numbers as they are.
++static void convert_scaled_rows(const int8_t* src, const std::vector<float>& scale, void* dst, ggml_type dst_type, int64_t nrows, int64_t n_per_row) {
++    GGML_ASSERT(static_cast<int64_t>(scale.size()) == nrows);
++    if (dst_type == GGML_TYPE_Q8_0) {
++        constexpr int64_t block = 32;
++        GGML_ASSERT(n_per_row % block == 0 && ggml_row_size(GGML_TYPE_Q8_0, block) == block + sizeof(ggml_fp16_t));
++        auto out = static_cast<uint8_t*>(dst);
++        for (int64_t row = 0; row < nrows; ++row) {
++            const ggml_fp16_t d = ggml_fp32_to_fp16(scale[static_cast<size_t>(row)]);
++            for (int64_t i = 0; i < n_per_row; i += block) {
++                memcpy(out, &d, sizeof(d));
++                memcpy(out + sizeof(d), src + row * n_per_row + i, block);
++                out += block + sizeof(d);
++            }
++        }
++        return;
++    }
++    std::vector<float> values(static_cast<size_t>(nrows * n_per_row));
++    for (int64_t row = 0; row < nrows; ++row) {
++        for (int64_t i = 0; i < n_per_row; ++i) {
++            values[static_cast<size_t>(row * n_per_row + i)] = src[row * n_per_row + i] * scale[static_cast<size_t>(row)];
++        }
++    }
++    convert_tensor(values.data(), GGML_TYPE_F32, dst, dst_type, static_cast<int>(nrows), static_cast<int>(n_per_row));
++}
++
+ /*================================================= ModelLoader ==================================================*/
+ 
+ ModelLoader::ModelLoader()
+@@ -516,6 +542,9 @@ SDVersion ModelLoader::get_sd_version() const {
+             tensor_storage_map.find("model.diffusion_model.audio_patch_proj.weight") != tensor_storage_map.end()) {
+             return VERSION_MINIMAX_H3;
+         }
++        if (tensor_storage.name.find("model.diffusion_model.visual_transformer_blocks.0.va_cross_attention.to_query.weight") != std::string::npos) {
++            return VERSION_KANDINSKY6;
++        }
+         if (tensor_storage.name.find("model.diffusion_model.blocks.0.cross_attn.norm_k.weight") != std::string::npos) {
+             is_wan = true;
+         }
+@@ -791,13 +820,14 @@ void ModelLoader::set_wtype_override(ggml_type wtype, std::string tensor_type_ru
                  break;
              }
          }
@@ -1304,6 +2612,8 @@ index d2fa328..71574fe 100644
 -            continue;
 +        if (dst_type != GGML_TYPE_COUNT && tensor_should_be_converted(tensor_storage, dst_type)) {
 +            tensor_storage.expected_type = dst_type;
++        } else if (tensor_storage.row_scale) {
++            tensor_storage.expected_type = GGML_TYPE_Q8_0;
 +        } else if (replace_bf16_ && tensor_storage.type == GGML_TYPE_BF16) {
 +            const bool matrix            = ends_with(name, ".weight") && tensor_storage.n_dims > 1 && tensor_storage.ne[1] > 1;
 +            tensor_storage.expected_type = matrix ? GGML_TYPE_F16 : GGML_TYPE_F32;
@@ -1312,7 +2622,41 @@ index d2fa328..71574fe 100644
      }
      invalidate_file_data();
      ++revision_;
-@@ -1232,7 +1231,12 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+@@ -1214,15 +1244,24 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+                             failed = true;
+                             return;
+                         }
+-                        std::string processed_name = convert_tensor_name(tensor_storage.name, imatrix_version);
+-                        std::vector<float> imatrix = get_imatrix_collector().get_values(processed_name);
+-                        convert_tensor((void*)target_buf,
+-                                       tensor_storage.type,
+-                                       convert_buf,
+-                                       dst_tensor->type,
+-                                       (int)tensor_storage.nelements() / (int)tensor_storage.ne[0],
+-                                       (int)tensor_storage.ne[0],
+-                                       std::move(imatrix));
++                        if (tensor_storage.row_scale) {
++                            convert_scaled_rows((const int8_t*)target_buf,
++                                                *tensor_storage.row_scale,
++                                                convert_buf,
++                                                dst_tensor->type,
++                                                tensor_storage.ne[1],
++                                                tensor_storage.ne[0]);
++                        } else {
++                            std::string processed_name = convert_tensor_name(tensor_storage.name, imatrix_version);
++                            std::vector<float> imatrix = get_imatrix_collector().get_values(processed_name);
++                            convert_tensor((void*)target_buf,
++                                           tensor_storage.type,
++                                           convert_buf,
++                                           dst_tensor->type,
++                                           (int)tensor_storage.nelements() / (int)tensor_storage.ne[0],
++                                           (int)tensor_storage.ne[0],
++                                           std::move(imatrix));
++                        }
+                     } else {
+                         convert_buf = read_buf;
+                     }
+@@ -1232,7 +1271,12 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
                      if (dst_tensor->buffer != nullptr && !ggml_backend_buffer_is_host(dst_tensor->buffer)) {
                          t0 = ggml_time_ms();
  
@@ -1326,7 +2670,7 @@ index d2fa328..71574fe 100644
                          ggml_backend_tensor_set(dst_tensor, convert_buf, 0, ggml_nbytes(dst_tensor));
  
                          t1 = ggml_time_ms();
-@@ -1247,11 +1251,15 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+@@ -1247,11 +1291,15 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
              });
          }
  
@@ -1343,7 +2687,7 @@ index d2fa328..71574fe 100644
              size_t curr_num       = total_tensors_processed + current_idx;
              float elapsed_seconds = (ggml_time_ms() - t_start) / 1000.0f;
              if (log_progress && total_tensors_to_process > 0) {
-@@ -1260,7 +1268,6 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+@@ -1260,7 +1308,6 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
                                        bytes_processed.load(),
                                        elapsed_seconds);
              }
@@ -1351,7 +2695,7 @@ index d2fa328..71574fe 100644
          }
  
          for (auto& w : workers) {
-@@ -1500,6 +1507,8 @@ bool ModelLoader::tensor_should_be_converted(const TensorStorage& tensor_storage
+@@ -1500,6 +1547,8 @@ bool ModelLoader::tensor_should_be_converted(const TensorStorage& tensor_storage
      if (type != GGML_TYPE_COUNT) {
          if (ggml_is_quantized(type) && tensor_storage.ne[0] % ggml_blck_size(type) != 0) {
              // Pass, do not convert
@@ -1381,11 +2725,33 @@ index c5866b2..d28acc9 100644
      void process_model_files(bool enable_mmap = false, bool writable_mmap = true);
      std::vector<MmapTensorStore> mmap_tensors(std::map<std::string, ggml_tensor*>& tensors,
                                                std::set<std::string> ignore_tensors = {},
+diff --git a/src/model_manager_files.cpp b/src/model_manager_files.cpp
+index 966a1e8..572878a 100644
+--- a/src/model_manager_files.cpp
++++ b/src/model_manager_files.cpp
+@@ -13,7 +13,8 @@ static bool same_tensor_source(const TensorStorage& a, const TensorStorage& b) {
+            a.is_f64 == b.is_f64 && a.is_i64 == b.is_i64 &&
+            a.is_int8_tensorwise == b.is_int8_tensorwise && a.int8_convrot == b.int8_convrot &&
+            a.int8_convrot_group_size == b.int8_convrot_group_size &&
+-           a.w4_convrot_kind == b.w4_convrot_kind;
++           a.w4_convrot_kind == b.w4_convrot_kind &&
++           (a.row_scale == b.row_scale || (a.row_scale && b.row_scale && *a.row_scale == *b.row_scale));
+ }
+ 
+ void ModelManager::invalidate_sources(const std::unordered_set<TensorState*>& states) {
 diff --git a/src/pipeline/diffusion_engine.cpp b/src/pipeline/diffusion_engine.cpp
-index 971a9de..44bd956 100644
+index 971a9de..fe31d5d 100644
 --- a/src/pipeline/diffusion_engine.cpp
 +++ b/src/pipeline/diffusion_engine.cpp
-@@ -840,9 +840,9 @@ bool StableDiffusionGGML::init_model_loader(ModelLoader& model_loader, ModelConf
+@@ -84,6 +84,7 @@ const char* model_version_to_str[] = {
+     "Flux.2 klein",
+     "LTXAV",
+     "MiniMax-H3",
++    "Kandinsky 6",
+     "HiDream O1",
+     "Z-Image",
+     "Boogu Image",
+@@ -840,9 +841,9 @@ bool StableDiffusionGGML::init_model_loader(ModelLoader& model_loader, ModelConf
  
      ggml_type wtype               = sd_type_to_ggml_type(sd_ctx_params->wtype);
      std::string tensor_type_rules = SAFE_STR(sd_ctx_params->tensor_type_rules);

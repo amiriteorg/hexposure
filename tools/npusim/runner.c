@@ -115,7 +115,7 @@ int main(int argc, char ** argv) {
         htp_iface_pmu_conf pmu;
         memset(&pmu, 0, sizeof(pmu));
         STAGE("open");
-        err = htp_iface_start(handle, 1, 1, 0, 1, 1ull << 31);
+        err = htp_iface_start(handle, 1, 1, 0, 1, 1ull << 31, 0);
         if (!err) err = htp_iface_profiler(handle, 1, &pmu);
     }
     if (err) { printf("npusim: start failed 0x%x\n", err); return 5; }
@@ -123,6 +123,15 @@ int main(int argc, char ** argv) {
     compute_res_vtcm_page_t t_pages, a_pages;
     HAP_compute_res_query_VTCM(0, &total, &t_pages, &avail, &a_pages);
     STAGE("running, fast memory %u KB, free %u KB", total / 1024, avail / 1024);
+    // Pauses now and then, because the phone does that too when it gets hot. The numbers must not change.
+    unsigned answers = 0;
+    for (int i = 0; i < 4 && state != 2; ++i) {
+        answers |= htp_iface_power(handle, 0, 1);
+        qurt_sleep(500);
+        answers |= htp_iface_power(handle, 1 + i, 0);
+        qurt_sleep(300);
+    }
+    STAGE("power levels answered 0x%x", answers);
     while (state != 2) qurt_sleep(1000);
 
     f = fopen("batch.out", "wb");

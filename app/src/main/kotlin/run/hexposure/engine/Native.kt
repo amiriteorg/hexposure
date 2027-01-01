@@ -20,6 +20,10 @@ object Native {
     @JvmStatic external fun start(variables: Array<ByteArray>)
     @JvmStatic external fun devices(): String
     @JvmStatic external fun version(): String
+    /** How hard the AI processor may work from its next step on: 1 cool, 2 steady, 3 fast, 4 the highest clock. */
+    @JvmStatic external fun power(level: Int)
+    /** Holds the work before its next step, until it is called with false. */
+    @JvmStatic external fun pause(on: Boolean)
     @JvmStatic external fun log(clear: Boolean): String
     @JvmStatic external fun open(settings: Array<ByteArray>, target: Target): Long
     @JvmStatic external fun close(handle: Long)

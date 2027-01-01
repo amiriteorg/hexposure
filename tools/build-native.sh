@@ -50,6 +50,10 @@ dryrun)
   cmake --build "$B" --target sd-cli
   clang++ -std=c++17 -O2 -shared -fPIC -I"$SDK/incs" -I"$SDK/incs/stddef" -I"$ROOT/native/sdcpp/ggml/src/ggml-hexagon/htp" \
     -o "$B/bin/libcdsprpc.so" "$ROOT/tools/dryrun/cdsprpc.cpp"
+  D=$B/ggml/src
+  clang++ -std=c++17 -O1 -fopenmp -I"$ROOT/native/sdcpp/ggml/include" -o "$B/bin/pace" "$ROOT/native/tests/pace.cpp" -Wl,--start-group \
+    "$D/libggml.a" "$D/libggml-base.a" "$D/libggml-cpu.a" "$D/ggml-hexagon/libggml-hexagon.a" -Wl,--end-group -ldl -lpthread
+  LD_LIBRARY_PATH=$B/bin "$B/bin/pace"
   ls -l "$B/bin" ;;
 *) sed -n 2,7p "$0"; exit 2 ;;
 esac
