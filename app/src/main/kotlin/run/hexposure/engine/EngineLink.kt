@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.DeadObjectException
 import android.os.IBinder
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -30,7 +32,7 @@ class EngineLink(private val context: Context) {
         override fun changed(state: String) {
             val next = json.decodeFromString(EngineState.serializer(), state)
             // A new engine process knows nothing about a job that ended with the old one; keep showing that.
-            _state.update { old -> if (next.now == null && old.now?.over == true) next.copy(now = old.now) else next }
+            _state.update { old -> if (next.now == null && old.now != null) next.copy(now = if (old.now.over) old.now else old.now.copy(stage = Stage.FAILED, error = why())) else next }
         }
 
         override fun preview(id: String, jpeg: ByteArray) {
@@ -44,10 +46,10 @@ class EngineLink(private val context: Context) {
             val jobs = synchronized(sent) { engine = link; sent.toList().also { sent.clear() } }
             try {
                 link.listen(listener)
-                jobs.forEach { link.add(json.encodeToString(Job.serializer(), it)) }
             } catch (_: Exception) {
-                lost()
+                return lost()
             }
+            jobs.forEach { send(link, it) }
         }
 
         override fun onServiceDisconnected(name: ComponentName) = lost()
@@ -88,7 +90,9 @@ class EngineLink(private val context: Context) {
     fun unbind() {
         if (!bound) return
         bound = false
-        synchronized(sent) { engine = null }
+        val link = synchronized(sent) { engine.also { engine = null } }
+        // While the app sleeps, calls to it would pile up until Android ends it.
+        try { link?.unlisten(listener) } catch (_: Exception) {}
         try { context.unbindService(connection) } catch (_: IllegalArgumentException) {}
     }
 
@@ -97,10 +101,18 @@ class EngineLink(private val context: Context) {
         context.startForegroundService(Intent(context, EngineService::class.java))
         bind()
         val link = synchronized(sent) { engine.also { if (it == null) sent += job } } ?: return
+        send(link, job)
+    }
+
+    private fun send(link: IEngine, job: Job) {
         try {
             link.add(json.encodeToString(Job.serializer(), job))
-        } catch (_: Exception) {
+        } catch (_: DeadObjectException) {
             lost()
+        } catch (e: Exception) {
+            // The engine lives, but this job could not be handed over.
+            Log.e("hexposure", "job", e)
+            _state.update { it.copy(now = it.now?.takeIf { now -> !now.over } ?: JobState(job.id, job.title, job.video, Stage.FAILED, error = "This could not be sent to the engine. Use a shorter description.")) }
         }
     }
 

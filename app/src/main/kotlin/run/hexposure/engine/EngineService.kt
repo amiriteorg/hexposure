@@ -40,15 +40,32 @@ class EngineService : Service() {
     private val stop = AtomicBoolean()
     private var broken: String? = null
 
+    @Volatile private var ready = false
     @Volatile private var state = EngineState()
-    @Volatile private var handle = 0L
+    /** The loaded model. Guarded by `gate`: a stop comes from another thread and must never reach a model that is being closed. */
+    private var handle = 0L
+    private val gate = Any()
+    /** Whether the app is on the screen. When it isn't, a notification says that something is finished. */
+    @Volatile private var watched = false
+    private var lastStart = 0
+    private val unseen by lazy { File(filesDir, "unseen.json") }
     private var loaded: List<String> = emptyList()
     private lateinit var wake: PowerManager.WakeLock
 
     private val binder = object : IEngine.Stub() {
-        override fun listen(listener: IEngineListener) {
+        override fun listen(listener: IEngineListener) = synchronized(this@EngineService) {
+            watched = true
             listeners.register(listener)
+            // What ended while nobody looked is told once, also when this process has started again since.
+            if (state.now == null) seen()?.let { state = state.copy(now = it) }
+            unseen.delete()
+            notes.cancel(FINISHED)
             listener.changed(json.encodeToString(EngineState.serializer(), state))
+        }
+
+        override fun unlisten(listener: IEngineListener) {
+            listeners.unregister(listener)
+            watched = false
         }
 
         override fun add(job: String) {
@@ -63,23 +80,21 @@ class EngineService : Service() {
             if (waited) return tell { it.copy(waiting = waiting()) }
             if (state.now?.id != id || state.now?.over == true) return
             stop.set(true)
-            Native.cancel(handle)
-            // The engine looks for the signal between steps. When it hangs, ending the process is the only way.
-            main.postDelayed({ if (stop.get() && state.now?.id == id && state.now?.over == false) Process.killProcess(Process.myPid()) }, 90_000)
+            main.post { halt(id, SystemClock.elapsedRealtime()) }
         }
 
         override fun rest() {
             work.post { if (state.now?.over != false) close() }
         }
 
-        override fun log(): String = if (broken == null) Native.log(false) else broken.orEmpty()
+        override fun log(): String = broken ?: if (ready) Native.log(false) else "The engine is still starting."
     }
 
     override fun onCreate() {
         super.onCreate()
-        wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hexposure:engine")
-        getSystemService(NotificationManager::class.java)
-            .createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_engine), NotificationManager.IMPORTANCE_LOW))
+        wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hexposure:engine").apply { setReferenceCounted(false) }
+        notes.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.channel_engine), NotificationManager.IMPORTANCE_LOW))
+        notes.createNotificationChannel(NotificationChannel(CHANNEL_FINISHED, getString(R.string.channel_finished), NotificationManager.IMPORTANCE_DEFAULT))
         thread.start()
         work = Handler(thread.looper)
         work.post {
@@ -89,7 +104,9 @@ class EngineService : Service() {
                 Os.setenv("ADSP_LIBRARY_PATH", "$folder;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp", true)
                 System.loadLibrary("hexposure")
                 Native.start(Native.bytes(listOf("ADSP_LIBRARY_PATH=$folder;/vendor/lib/rfsa/adsp;/vendor/dsp/cdsp;/vendor/dsp")))
-                tell { it.copy(devices = Native.devices(), version = Native.version()) }
+                ready = true
+                val (devices, version) = Native.devices() to Native.version()
+                tell { it.copy(devices = devices, version = version) }
             } catch (e: Throwable) {
                 Log.e(TAG, "engine", e)
                 broken = "The engine could not start: ${e.message}"
@@ -100,7 +117,9 @@ class EngineService : Service() {
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
-        show(state.now?.takeIf { !it.over })
+        lastStart = id
+        val note = note(state.now?.takeIf { !it.over })
+        if (Build.VERSION.SDK_INT >= 34) startForeground(WORKING, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(WORKING, note)
         work.post(::next)
         return START_NOT_STICKY
     }
@@ -112,12 +131,23 @@ class EngineService : Service() {
 
     private fun waiting() = synchronized(queue) { queue.map { JobState(it.id, it.title, it.video, Stage.WAITING, family = it.family, expected = it.expected) } }
 
-    private fun tell(change: (EngineState) -> EngineState) {
-        val text = synchronized(this) {
-            state = change(state)
-            json.encodeToString(EngineState.serializer(), state)
-        }
+    /** Sent inside the lock, so that an older state can't arrive after a newer one. The calls don't wait for the app. */
+    private fun tell(change: (EngineState) -> EngineState) = synchronized(this) {
+        state = change(state)
+        val text = json.encodeToString(EngineState.serializer(), state)
         each { it.changed(text) }
+    }
+
+    private fun seen(): JobState? = try { json.decodeFromString(JobState.serializer(), unseen.readText()) } catch (_: Exception) { null }
+
+    /** The engine forgets a signal that comes before it begins to draw, and looks for it only between steps. So it is asked until it has ended. */
+    private fun halt(id: String, since: Long) {
+        if (!stop.get() || state.now?.id != id || state.now?.over != false) return
+        synchronized(gate) { if (handle != 0L) Native.cancel(handle) }
+        if (SystemClock.elapsedRealtime() - since < STUCK) { main.postDelayed({ halt(id, since) }, 300); return }
+        // It hangs. Ending the process is the only way, and the app should know first that this was wanted.
+        tell { it.copy(now = it.now?.copy(stage = Stage.STOPPED), waiting = emptyList()) }
+        main.postDelayed({ Process.killProcess(Process.myPid()) }, 500)
     }
 
     private fun each(call: (IEngineListener) -> Unit) = synchronized(listeners) {
@@ -129,7 +159,10 @@ class EngineService : Service() {
         if (state.now?.over != false && synchronized(queue) { queue.isEmpty() }) {
             work.post {
                 close()
-                main.post { stopForeground(STOP_FOREGROUND_DETACH); stopSelf() }
+                main.post {
+                    // A new job may have come meanwhile; then its start has a higher number and the service stays.
+                    if (state.now?.over != false && synchronized(queue) { queue.isEmpty() } && stopSelfResult(lastStart)) stopForeground(STOP_FOREGROUND_REMOVE)
+                }
             }
         }
     }
@@ -154,14 +187,14 @@ class EngineService : Service() {
         } finally {
             wake.release()
         }
-        show(run.now)
+        finished(job, run.now)
         // The model stays ready for a while: the next picture then starts at once.
         if (synchronized(queue) { queue.isEmpty() }) main.postDelayed(leave, READY) else work.post(::next)
     }
 
     private fun close() {
-        if (handle != 0L) Native.close(handle)
-        handle = 0
+        val old = synchronized(gate) { handle.also { handle = 0 } }
+        if (old != 0L) Native.close(old)
         loaded = emptyList()
         tell { it.copy(loaded = null) }
     }
@@ -175,7 +208,7 @@ class EngineService : Service() {
         @Volatile var now = JobState(job.id, job.title, job.video, Stage.LOADING, family = job.family, expected = job.expected)
         private var passes = 0
         private var writer: VideoWriter? = null
-        private var sound = false
+        private var sound: Sound? = null
         private var count = 0
         private var error: Throwable? = null
         private var width = 0
@@ -188,7 +221,7 @@ class EngineService : Service() {
             val before = now
             now = change(now).copy(seconds = seconds())
             tell { it.copy(now = now) }
-            if (before.stage != now.stage || before.step != now.step) show(now)
+            if (!now.over && (before.stage != now.stage || before.step != now.step)) notes.notify(WORKING, note(now))
         }
 
         fun end(stage: Stage, result: String? = null, error: String? = null) {
@@ -207,14 +240,16 @@ class EngineService : Service() {
             val files = job.open.filter { it.substringAfter('=').startsWith("/") }
             if (handle == 0L || files != loaded) {
                 close()
-                handle = Native.open(Native.bytes(job.open), this)
+                val opened = Native.open(Native.bytes(job.open), this)
+                synchronized(gate) { handle = opened }
                 check()
-                if (handle == 0L) throw EngineError(reason("The model could not be opened."))
+                if (opened == 0L) throw EngineError(reason("The model could not be opened."))
                 loaded = files
                 tell { it.copy(loaded = job.family) }
             }
             set { it.copy(stage = Stage.READING) }
             val pictures = job.pictures.map { it.role to rgb(File(it.path)) }
+            check()
             val made = Native.run(
                 handle, Native.bytes(job.run), Array(pictures.size) { pictures[it].second.bytes },
                 pictures.flatMap { listOf(it.second.width, it.second.height) }.toIntArray(), pictures.map { it.first }.toIntArray(), this,
@@ -240,7 +275,7 @@ class EngineService : Service() {
             writer?.finish(file)
             writer = null
             val made = Made(
-                job.id, file.name, job.video, width, height, count, if (job.video) job.fps else 0, sound, System.currentTimeMillis(),
+                job.id, file.name, job.video, width, height, count, if (job.video) job.fps else 0, sound != null, System.currentTimeMillis(),
                 seconds(), job.model, job.family, job.wish, job.wish?.seed ?: -1,
             )
             File(job.out + ".json").writeText(json.encodeToString(Made.serializer(), made))
@@ -269,15 +304,12 @@ class EngineService : Service() {
         override fun onPreview(step: Int, width: Int, height: Int, rgb: ByteArray) {
             val jpeg = ByteArrayOutputStream()
             bitmap(rgb, width, height).compress(Bitmap.CompressFormat.JPEG, 88, jpeg)
-            if (jpeg.size() < 700_000) each { it.preview(job.id, jpeg.toByteArray()) }
+            // All calls to the app that it hasn't read yet share about half a megabyte.
+            if (jpeg.size() < 300_000) each { it.preview(job.id, jpeg.toByteArray()) }
         }
 
         override fun onSound(rate: Int, channels: Int, samples: FloatArray) = guard {
-            if (job.video) {
-                writer = VideoWriter(job.width, job.height, job.fps)
-                writer?.sound(rate, channels, samples)
-                sound = true
-            }
+            if (job.video && samples.isNotEmpty()) sound = Sound(rate, channels, samples)
         }
 
         override fun onFrame(index: Int, count: Int, width: Int, height: Int, rgb: ByteArray) = guard {
@@ -286,8 +318,12 @@ class EngineService : Service() {
             this.width = width
             this.height = height
             if (job.video) {
-                if (writer == null) writer = VideoWriter(width, height, job.fps)
-                writer?.frame(rgb)
+                // The engine may round the size, so the first frame decides it.
+                val film = writer ?: VideoWriter(width, height, job.fps).also { film ->
+                    writer = film
+                    sound?.let { film.sound(it.rate, it.channels, it.samples) }
+                }
+                film.frame(rgb)
             } else if (index == 0) {
                 file.outputStream().use { bitmap(rgb, width, height).compress(Bitmap.CompressFormat.PNG, 100, it) }
             }
@@ -302,7 +338,7 @@ class EngineService : Service() {
         /** Errors must not travel through the C++ code; they are thrown again when it has returned. */
         private fun guard(block: () -> Unit) {
             if (error != null) return
-            try { block() } catch (e: Throwable) { error = e; Native.cancel(handle) }
+            try { block() } catch (e: Throwable) { error = e; synchronized(gate) { if (handle != 0L) Native.cancel(handle) } }
         }
     }
 
@@ -312,6 +348,7 @@ class EngineService : Service() {
         return if (lines.isEmpty()) text else text + " " + lines.joinToString(" ") { it.substringAfter(" - ").trim() }
     }
 
+    private class Sound(val rate: Int, val channels: Int, val samples: FloatArray)
     private class Pixels(val bytes: ByteArray, val width: Int, val height: Int)
 
     private fun rgb(file: File): Pixels {
@@ -335,30 +372,52 @@ class EngineService : Service() {
         return Bitmap.createBitmap(dots, width, height, Bitmap.Config.ARGB_8888)
     }
 
-    private fun show(job: JobState?) {
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+    private val notes by lazy { getSystemService(NotificationManager::class.java) }
+
+    private fun finished(job: Job, now: JobState) {
+        notes.notify(WORKING, note(now))
+        if (watched || now.stage == Stage.STOPPED) return
+        try { unseen.writeText(json.encodeToString(JobState.serializer(), now)) } catch (e: Exception) { Log.e(TAG, "unseen", e) }
+        val done = now.stage == Stage.DONE
+        val picture = if (done) BitmapFactory.decodeFile(job.out + ".jpg") else null
+        val title = getString(if (!done) R.string.stage_failed else if (job.video) R.string.video_ready else R.string.picture_ready)
+        notes.notify(
+            FINISHED,
+            Notification.Builder(this, CHANNEL_FINISHED).setSmallIcon(R.drawable.ic_note).setContentTitle(title)
+                .setContentText(if (done) job.title else now.error).setContentIntent(open()).setAutoCancel(true)
+                .apply { if (picture != null) setLargeIcon(picture).setStyle(Notification.BigPictureStyle().bigPicture(picture).bigLargeIcon(null as Bitmap?)) }.build(),
+        )
+    }
+
+    private fun open() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+
+    private fun note(job: JobState?): Notification {
         val text = when (job?.stage) {
             null, Stage.WAITING -> getString(R.string.engine_ready)
             Stage.LOADING -> getString(R.string.stage_loading)
             Stage.READING -> getString(R.string.stage_reading)
-            Stage.DRAWING -> if (job.steps > 0) getString(R.string.stage_drawing_step, job.step, job.steps) else getString(R.string.stage_drawing)
-            Stage.REFINING -> if (job.steps > 0) getString(R.string.stage_refining_step, job.step, job.steps) else getString(R.string.stage_refining)
+            Stage.DRAWING -> if (job.steps > 0) getString(R.string.stage_drawing_step, minOf(job.step + 1, job.steps), job.steps) else getString(R.string.stage_drawing)
+            Stage.REFINING -> if (job.steps > 0) getString(R.string.stage_refining_step, minOf(job.step + 1, job.steps), job.steps) else getString(R.string.stage_refining)
             Stage.DECODING -> getString(R.string.stage_decoding)
             Stage.SAVING -> getString(R.string.stage_saving)
             Stage.DONE -> getString(R.string.stage_done)
             Stage.STOPPED -> getString(R.string.stage_stopped)
             Stage.FAILED -> getString(R.string.stage_failed)
         }
-        val note = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentTitle(job?.title ?: getString(R.string.app_name))
-            .setContentText(text).setContentIntent(open).setOnlyAlertOnce(true).setOngoing(job?.over == false)
+        return Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_note).setContentTitle(job?.title ?: getString(R.string.app_name))
+            .setContentText(text).setContentIntent(open()).setOnlyAlertOnce(true).setOngoing(job?.over == false)
             .apply { if (job != null && !job.over) setProgress(job.steps, job.step, job.steps == 0) }
             .build()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, note)
     }
 
     private companion object {
         const val TAG = "hexposure"
         const val CHANNEL = "engine"
+        const val CHANNEL_FINISHED = "finished"
+        const val WORKING = 1
+        const val FINISHED = 3
+        /** One step of a large video can take a few minutes. */
+        const val STUCK = 4 * 60 * 1000L
         const val READY = 3 * 60 * 1000L
     }
 }

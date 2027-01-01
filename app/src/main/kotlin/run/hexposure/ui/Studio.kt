@@ -65,6 +65,9 @@ class Studio(application: Application) : AndroidViewModel(application) {
     var message by mutableStateOf<String?>(null)
     /** The result that the Create screen shows. */
     var shown by mutableStateOf<Made?>(null)
+    /** Something that was finished while another tab was open. */
+    var fresh by mutableStateOf<Made?>(null)
+    val hunt = Hunt(app, viewModelScope) { message = it }
     /** A link that somebody shared with the app, for the Models screen. */
     var link by mutableStateOf<String?>(null)
 
@@ -89,13 +92,21 @@ class Studio(application: Application) : AndroidViewModel(application) {
         withContext(Dispatchers.IO) { app.gallery.refresh() }
         val made = app.gallery.items.value.firstOrNull { it.id == id } ?: return@launch
         shown = made
+        if (screen != Screen.CREATE) fresh = made
         if (expected > 0) app.settings.times = app.settings.times.run { learn(family, expected, seconds, factor(family)) }
         if (app.settings.saveToPhotos) save(made, false)
     }
 
     fun change(next: Form) {
-        form = next
-        app.settings.draft = Catalogue.json.encodeToString(Form.serializer(), next)
+        // No model reads more than about a thousand words, and the engine takes only so much at once.
+        form = next.copy(prompt = next.prompt.take(WORDS), negative = next.negative.take(WORDS))
+        app.settings.draft = Catalogue.json.encodeToString(Form.serializer(), form)
+    }
+
+    /** When the app comes to the screen: what was going on without it is shown, and waiting downloads go on. */
+    fun wake() {
+        app.engine.bind()
+        app.scope.launch { app.downloads.wake(); app.gallery.refresh() }
     }
 
     val models: List<Installed> get() = app.models.value.filter { it.kind == Kind.MODEL }
@@ -117,7 +128,6 @@ class Studio(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    /** The plan for the present form, for its size and time; the error says what is missing. */
     /** How long it will take. A guess is called one, and without an NPU there is nothing to base it on. */
     fun expect(plan: Plan): String? = when {
         plan.seconds <= 0 -> null
@@ -126,6 +136,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         else -> "maybe " + about(plan.seconds)
     }
 
+    /** The plan for the present form, for its size and time; the error says what is missing. */
     fun plan(model: Installed, family: Family): Result<Plan> = runCatching { app.planner.plan(wish(model, family), app.phone(), app.settings.times.factor(family.id)) }
 
     fun make() {
@@ -276,4 +287,6 @@ class Studio(application: Application) : AndroidViewModel(application) {
         app.refresh()
         change(form.copy(loras = form.loras.filter { it.file != item.file }))
     }
+
+    private companion object { const val WORDS = 6000 }
 }

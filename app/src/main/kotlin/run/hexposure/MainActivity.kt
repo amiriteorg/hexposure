@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import run.hexposure.ui.AskToStay
 import run.hexposure.ui.CreateScreen
 import run.hexposure.ui.GalleryScreen
 import run.hexposure.ui.HexposureTheme
@@ -58,6 +60,7 @@ import run.hexposure.ui.Round
 import run.hexposure.ui.Screen
 import run.hexposure.ui.SettingsScreen
 import run.hexposure.ui.Studio
+import run.hexposure.ui.Working
 
 class MainActivity : ComponentActivity() {
     private val studio: Studio by viewModels()
@@ -86,7 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        studio.app.engine.bind()
+        studio.wake()
     }
 
     override fun onStop() {
@@ -112,17 +115,23 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Frame(studio: Studio) = Surface(color = Ink.ground, contentColor = Ink.text) {
     Box(Modifier.fillMaxSize().statusBarsPadding()) {
+        val tabs = rememberSaveableStateHolder()
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         Column(Modifier.fillMaxSize().imePadding()) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                when (studio.screen) {
-                    Screen.CREATE -> CreateScreen(studio)
-                    Screen.GALLERY -> GalleryScreen(studio)
-                    Screen.MODELS -> ModelsScreen(studio)
-                    Screen.SETTINGS -> SettingsScreen(studio)
+                // Each tab stays where it was while another one is open.
+                val here = studio.screen
+                tabs.SaveableStateProvider(here) {
+                    when (here) {
+                        Screen.CREATE -> CreateScreen(studio)
+                        Screen.GALLERY -> GalleryScreen(studio)
+                        Screen.MODELS -> ModelsScreen(studio)
+                        Screen.SETTINGS -> SettingsScreen(studio)
+                    }
                 }
             }
             if (!typing) {
+                Working(studio)
                 Line()
                 Row(Modifier.fillMaxWidth().navigationBarsPadding(), Arrangement.SpaceAround) {
                     for (screen in Screen.entries) {
@@ -147,5 +156,6 @@ private fun Frame(studio: Studio) = Surface(color = Ink.ground, contentColor = I
             )
         }
     }
+    AskToStay(studio)
     BackHandler(studio.screen != Screen.CREATE) { studio.screen = Screen.CREATE }
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import run.hexposure.BuildConfig
 import run.hexposure.data.Chip
@@ -58,6 +59,17 @@ fun SettingsScreen(studio: Studio) {
             },
         )
         Toggle("Use the AI processor", "Much faster. Turn it off only to find out where a problem comes from.", npu) { npu = it; settings.npu = it; studio.app.engine.rest() }
+        Line()
+
+        val stays = remember { mutableStateOf(mayStay(context)) }
+        LifecycleResumeEffect(Unit) { stays.value = mayStay(context); onPauseOrDispose {} }
+        if (!stays.value) Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 16.dp)) {
+                Text("Go on in the background", style = MaterialTheme.typography.titleMedium)
+                Soft("This phone may stop long work when the screen goes dark.")
+            }
+            QuietButton("Allow") { askToStay(context) }
+        } else Soft("Work goes on in the background.", Modifier.padding(vertical = 14.dp))
         Line()
 
         Text("Your keys", Modifier.padding(top = 24.dp), style = MaterialTheme.typography.headlineSmall)

@@ -27,6 +27,11 @@ class Settings(context: Context) {
         get() = store.getBoolean("photos", false)
         set(value) = store.edit().putBoolean("photos", value).apply()
 
+    /** Whether the question about work in the background was shown. */
+    var askedToStay: Boolean
+        get() = store.getBoolean("asked_to_stay", false)
+        set(value) = store.edit().putBoolean("asked_to_stay", value).apply()
+
     /** Null lets the app decide by the phone's chip. */
     var npu: Boolean?
         get() = if (store.contains("npu")) store.getBoolean("npu", true) else null

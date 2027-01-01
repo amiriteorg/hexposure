@@ -79,6 +79,7 @@ object Icons {
     val down by lazy { icon("Down", "M7,10 L12,15 L17,10") }
     val play by lazy { icon("Play", "M8,5.5 L18.5,12 L8,18.5 Z") }
     val check by lazy { icon("Chosen", "M5,12.5 L10,17.5 L19,7") }
+    val next by lazy { icon("Open", "M9.5,5.5 L16,12 L9.5,18.5") }
     val back by lazy { icon("Back", "M14.5,5.5 L8,12 L14.5,18.5") }
     val search by lazy { icon("Search", "M10.5,4 A6.5,6.5 0 1,0 10.5,17 A6.5,6.5 0 1,0 10.5,4 Z", "M15.5,15.5 L20,20") }
 }

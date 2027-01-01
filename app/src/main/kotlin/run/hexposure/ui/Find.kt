@@ -62,44 +62,12 @@ import java.io.BufferedInputStream
 @Composable
 fun FindScreen(studio: Studio) {
     val app = studio.app
-    var site by rememberSaveable { mutableStateOf(Site.CIVITAI) }
-    var kind by rememberSaveable { mutableStateOf(Kind.LORA) }
-    var familyId by rememberSaveable { mutableStateOf(studio.family(studio.model(app.models.value))?.id ?: "ltx25") }
-    var text by rememberSaveable { mutableStateOf("") }
-    var asked by rememberSaveable { mutableStateOf("") }
-    var finds by remember { mutableStateOf(emptyList<Find>()) }
-    var next by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var round by remember { mutableIntStateOf(0) }
+    val hunt = studio.hunt
     var open by remember { mutableStateOf<Find?>(null) }
     var pick by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
-    val family = app.catalogue.family(familyId)
-
-    suspend fun more() {
-        busy = true
-        error = null
-        try {
-            // Strict filters can leave a page almost empty, so a few pages may be needed for one screen.
-            var tries = 0
-            do {
-                val page = withContext(Dispatchers.IO) { app.hub(site).search(Search(asked, kind, family, app.settings.adult), next) }
-                finds = (finds + page.finds).distinctBy { it.id }
-                next = page.next
-            } while (next != null && finds.size < 8 && ++tries < 4)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: java.net.UnknownHostException) {
-            error = "There is no connection."
-        } catch (e: Exception) {
-            error = e.message ?: "The search did not work."
-        } finally {
-            busy = false
-        }
-    }
-    LaunchedEffect(site, kind, familyId, asked, round) { finds = emptyList(); next = null; more() }
+    val family = app.catalogue.family(hunt.familyId)
+    LaunchedEffect(Unit) { hunt.begin(studio.family(studio.model(app.models.value))?.id ?: "ltx25") }
     LaunchedEffect(studio.link) {
         val link = studio.link ?: return@LaunchedEffect
         studio.link = null
@@ -109,18 +77,18 @@ fun FindScreen(studio: Studio) {
     LazyVerticalGrid(GridCells.Adaptive(155.dp), Modifier.fillMaxSize().padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
-                Field(text, "Search, or paste a link", keyboard = KeyboardOptions(imeAction = ImeAction.Search), actions = KeyboardActions(onSearch = {
+                Field(hunt.text, "Search, or paste a link", keyboard = KeyboardOptions(imeAction = ImeAction.Search), actions = KeyboardActions(onSearch = {
                     focus.clearFocus()
-                    if (Link.read(text) != null) { studio.link = text; text = "" } else { asked = text; round++ }
-                })) { text = it }
-                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 14.dp), Arrangement.spacedBy(8.dp)) { for (s in Site.entries) Chip(s.title, on = s == site) { site = s } }
+                    if (Link.read(hunt.text) != null) { studio.link = hunt.text; hunt.text = "" } else hunt.look(asked = hunt.text)
+                })) { hunt.text = it }
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 14.dp), Arrangement.spacedBy(8.dp)) { for (s in Site.entries) Chip(s.title, on = s == hunt.site) { hunt.look(site = s) } }
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 8.dp), Arrangement.spacedBy(8.dp)) {
                     Chip("For ${family?.title ?: "all models"}", icon = Icons.down) { pick = true }
-                    for ((k, title) in listOf(Kind.LORA to "LoRAs", Kind.MODEL to "Models")) Chip(title, on = k == kind) { kind = k }
+                    for ((k, title) in listOf(Kind.LORA to "LoRAs", Kind.MODEL to "Models")) Chip(title, on = k == hunt.kind) { hunt.look(kind = k) }
                 }
             }
         }
-        items(finds, key = { it.id }) { find ->
+        items(hunt.finds, key = { it.id }) { find ->
             Column(Modifier.clickable(role = Role.Button, onClickLabel = "Open") { open = find }) {
                 Photo(find.picture, Modifier.fillMaxWidth().aspectRatio(0.8f).clip(Round))
                 Text(find.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2)
@@ -130,21 +98,21 @@ fun FindScreen(studio: Studio) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.fillMaxWidth().padding(vertical = 20.dp)) {
                 when {
-                    busy -> Soft("Searching ${site.title}")
-                    error != null -> {
-                        Text(error!!, style = MaterialTheme.typography.bodyMedium)
+                    hunt.busy -> Soft("Searching ${hunt.site.title}")
+                    hunt.error != null -> {
+                        Text(hunt.error.orEmpty(), style = MaterialTheme.typography.bodyMedium)
                         Gap(10.dp)
-                        QuietButton("Try again") { round++ }
+                        QuietButton("Try again") { hunt.more() }
                     }
-                    finds.isEmpty() -> Soft("Nothing found. Try fewer words, or look for another model.", style = MaterialTheme.typography.bodyMedium)
-                    next != null -> QuietButton("Show more", Modifier.fillMaxWidth()) { scope.launch { more() } }
+                    hunt.finds.isEmpty() -> Soft("Nothing found. Try fewer words, or look for another model.", style = MaterialTheme.typography.bodyMedium)
+                    hunt.next != null -> QuietButton("Show more", Modifier.fillMaxWidth()) { hunt.more() }
                 }
             }
         }
     }
     if (pick) Sheet("For which model", { pick = false }) {
-        for (f in app.catalogue.families) Choice(f.title, f.id == familyId, if (f.video) "Video" else "Pictures") { familyId = f.id; pick = false }
-        Choice("All models", family == null) { familyId = ""; pick = false }
+        for (f in app.catalogue.families) Choice(f.title, f.id == hunt.familyId, if (f.video) "Video" else "Pictures") { hunt.look(familyId = f.id); pick = false }
+        Choice("All models", family == null) { hunt.look(familyId = ""); pick = false }
     }
     open?.let { FoundSheet(studio, it) { open = null } }
 }
@@ -166,11 +134,9 @@ private fun follow(app: App, text: String): Find = when (val link = Link.read(te
 private fun FoundSheet(studio: Studio, first: Find, close: () -> Unit) {
     val context = LocalContext.current
     val app = studio.app
-    val scope = rememberCoroutineScope()
+    val hunt = studio.hunt
     var find by remember(first.id) { mutableStateOf(first) }
     var error by remember(first.id) { mutableStateOf<String?>(null) }
-    var checking by remember(first.id) { mutableStateOf<String?>(null) }
-    var seen by remember(first.id) { mutableStateOf(mapOf<String, Finding>()) }
     LaunchedEffect(first.id) { try { find = withContext(Dispatchers.IO) { app.hub(first.site).open(first) } } catch (e: CancellationException) { throw e } catch (e: Exception) { error = e.message } }
     Sheet(find.title, close) {
         Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp)) {
@@ -178,40 +144,13 @@ private fun FoundSheet(studio: Studio, first: Find, close: () -> Unit) {
             Soft(listOfNotNull(find.author?.let { "By $it" }, find.base, find.licence?.let { "licence: $it" }).joinToString(" · "))
             if (find.triggers.isNotEmpty()) Text("Words it knows: " + find.triggers.take(8).joinToString(", "), style = MaterialTheme.typography.bodyMedium)
             if (find.gated) Text("The makers want you to agree to their terms on its page first. Hexposure also needs your Hugging Face token for it.", style = MaterialTheme.typography.bodyMedium)
-            error?.let { Text(it, color = Ink.light, style = MaterialTheme.typography.bodyMedium) }
+            (hunt.problems[first.id] ?: error)?.let { Text(it, color = Ink.light, style = MaterialTheme.typography.bodyMedium) }
             if (find.files.isEmpty() && error == null) Soft(if (find === first) "Reading the list of files" else "There is no file here that Hexposure can open. It takes safetensors and GGUF files.")
         }
-        for (file in find.files.take(60)) Line(studio, find, file, seen[file.url], checking == file.url) {
-            scope.launch {
-                checking = file.url
-                try {
-                    val finding = withContext(Dispatchers.IO) { probe(app, file) }
-                    seen = seen + (file.url to finding)
-                    if (finding.fit != Fit.NO) {
-                        // What the file says about itself is surer than what the page says about it.
-                        val family: Family? = app.catalogue.byEngineName(finding.engine)
-                        app.downloads.add(find.copy(kind = if (finding.kind == Kind.OTHER) find.kind else finding.kind), file.copy(family = family?.id ?: file.family))
-                        studio.message = "${file.name} is being downloaded."
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    error = e.message ?: "The file could not be read."
-                } finally {
-                    checking = null
-                }
-            }
-        }
+        for (file in find.files.take(60)) Line(studio, find, file, hunt.seen[file.url], file.url in hunt.seen && hunt.seen[file.url] == null) { hunt.get(find, file) }
         QuietButton("Open its page", Modifier.fillMaxWidth().padding(20.dp)) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(find.page))) }
     }
 }
-
-private fun probe(app: App, file: FindFile): Finding =
-    app.http.get(file.url, mapOf("Range" to "bytes=0-${Header.LIMIT}")).use { reply ->
-        val site = if (file.url.startsWith(Site.HUGGING_FACE.home)) Site.HUGGING_FACE else Site.CIVITAI
-        if (reply.code !in 200..299) throw java.io.IOException(site.explain(reply.code))
-        Detect.look(Header.read(BufferedInputStream(reply.body, 1 shl 16)), file.name)
-    }
 
 @Composable
 private fun Line(studio: Studio, find: Find, file: FindFile, finding: Finding?, checking: Boolean, get: () -> Unit) {

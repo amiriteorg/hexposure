@@ -169,7 +169,7 @@ private fun Running(studio: Studio, downloads: List<Download>) {
                         downloads.any { it.progress == Progress.CHECKING } -> "Checking that nothing is damaged"
                         downloads.any { it.waits } -> "Connecting"
                         failed != null -> failed.error ?: "It stopped."
-                        else -> "Paused"
+                        else -> downloads.firstNotNullOfOrNull { it.error } ?: "Paused"
                     },
                 )
             }

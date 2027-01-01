@@ -1,0 +1,119 @@
+package run.hexposure.ui
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import run.hexposure.App
+import run.hexposure.core.Detect
+import run.hexposure.core.Find
+import run.hexposure.core.FindFile
+import run.hexposure.core.Finding
+import run.hexposure.core.Fit
+import run.hexposure.core.Header
+import run.hexposure.core.Kind
+import run.hexposure.core.Search
+import run.hexposure.core.Site
+import java.io.BufferedInputStream
+
+/** The search on the Find screen. It isn't part of the screen, so switching tabs loses neither the results nor what is going on. */
+class Hunt(private val app: App, private val scope: CoroutineScope, private val say: (String) -> Unit) {
+    var site by mutableStateOf(Site.CIVITAI)
+        private set
+    var kind by mutableStateOf(Kind.LORA)
+        private set
+    /** Empty for all models, null before the first search. */
+    var familyId by mutableStateOf<String?>(null)
+        private set
+    var text by mutableStateOf("")
+    private var asked = ""
+
+    var finds by mutableStateOf(emptyList<Find>())
+        private set
+    var next by mutableStateOf<String?>(null)
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var error by mutableStateOf<String?>(null)
+        private set
+    private var job: Job? = null
+
+    /** What the files say about themselves, by address. Null while that is being read. */
+    val seen = mutableStateMapOf<String, Finding?>()
+    val problems = mutableStateMapOf<String, String>()
+
+    fun begin(family: String) { if (familyId == null) look(familyId = family) }
+
+    fun look(site: Site = this.site, kind: Kind = this.kind, familyId: String? = this.familyId, asked: String = this.asked) {
+        this.site = site
+        this.kind = kind
+        this.familyId = familyId
+        this.asked = asked
+        finds = emptyList()
+        next = null
+        more()
+    }
+
+    fun more() {
+        job?.cancel()
+        busy = true
+        error = null
+        job = scope.launch {
+            try {
+                // Strict filters can leave a page almost empty, so a few pages may be needed for one screen.
+                var tries = 0
+                do {
+                    val from = next
+                    val page = withContext(Dispatchers.IO) { app.hub(site).search(Search(asked, kind, app.catalogue.family(familyId), app.settings.adult), from) }
+                    finds = (finds + page.finds).distinctBy { it.id }
+                    next = page.next
+                } while (next != null && finds.size < 8 && ++tries < 4)
+                busy = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: java.net.UnknownHostException) {
+                busy = false
+                error = "There is no connection."
+            } catch (e: Exception) {
+                busy = false
+                error = e.message ?: "The search did not work."
+            }
+        }
+    }
+
+    /** Reads the first part of a file, and downloads the rest when the phone can use it. */
+    fun get(find: Find, file: FindFile) {
+        if (file.url in seen && seen[file.url] == null) return
+        seen[file.url] = null
+        problems.remove(find.id)
+        scope.launch {
+            try {
+                val finding = withContext(Dispatchers.IO) { probe(file) }
+                seen[file.url] = finding
+                if (finding.fit == Fit.NO) return@launch
+                // What the file says about itself is surer than what the page says about it.
+                val family = app.catalogue.byEngineName(finding.engine)
+                app.downloads.add(find.copy(kind = if (finding.kind == Kind.OTHER) find.kind else finding.kind), file.copy(family = family?.id ?: file.family))
+                say("${file.name} is being downloaded.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                seen.remove(file.url)
+                problems[find.id] = e.message ?: "The file could not be read."
+            }
+        }
+    }
+
+    private fun probe(file: FindFile): Finding =
+        app.http.get(file.url, mapOf("Range" to "bytes=0-${Header.LIMIT}")).use { reply ->
+            val site = if (file.url.startsWith(Site.HUGGING_FACE.home)) Site.HUGGING_FACE else Site.CIVITAI
+            if (reply.code !in 200..299) throw java.io.IOException(site.explain(reply.code))
+            Detect.look(Header.read(BufferedInputStream(reply.body, 1 shl 16)), file.name)
+        }
+}

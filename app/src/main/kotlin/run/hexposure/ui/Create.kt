@@ -185,27 +185,14 @@ private fun Easel(studio: Studio, job: JobState?, shape: Shape) {
 @Composable
 private fun Status(studio: Studio, job: JobState) {
     val engine by studio.app.engine.state.collectAsStateWithLifecycle()
-    // The engine only reports between steps, so the clock runs here.
-    var clock by remember(job.id, job.step, job.stage) { mutableDoubleStateOf(0.0) }
-    LaunchedEffect(job.id, job.step, job.stage) { while (true) { delay(1000); clock += 1.0 } }
+    val clock = clock(job)
     Column(Modifier.fillMaxWidth()) {
-        val part = if (job.steps > 0) ((job.step + if (job.stepSeconds > 0) minOf(0.95, clock / job.stepSeconds) else 0.0) / job.steps).toFloat() else null
-        Bar(part)
+        Bar(partDone(job, clock))
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(
-                    when (job.stage) {
-                        Stage.LOADING -> "Loading the model" + if (job.steps > 0) ", ${job.step * 100 / job.steps}%" else ""
-                        Stage.READING -> "Reading your words"
-                        Stage.DRAWING -> if (job.steps > 0) "Drawing, step ${minOf(job.step + 1, job.steps)} of ${job.steps}" else "Drawing"
-                        Stage.REFINING -> if (job.steps > 0) "Adding detail, step ${minOf(job.step + 1, job.steps)} of ${job.steps}" else "Adding detail"
-                        Stage.DECODING -> if (job.video) "Turning it into a video" else "Turning it into a picture"
-                        else -> "Saving"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                )
+                Text(stageText(job), style = MaterialTheme.typography.titleSmall)
                 val passed = job.seconds + clock
-                val left = if (job.stepSeconds > 0 && job.steps > 0) job.stepSeconds * (job.steps - job.step) - clock else job.expected - passed
+                val left = timeLeft(job, clock)
                 Soft("${clockText(passed)} so far" + (if (left > 3) " · about ${about(left)} left" else "") + if (engine.waiting.isNotEmpty()) " · ${engine.waiting.size} waiting" else "")
             }
             QuietButton("Stop") { studio.app.engine.stop(job.id) }
