@@ -80,8 +80,8 @@ joined the parts. Now it holds them once.
 
 ### How much work each one is
 
-Worked out from the size of each model, the number of steps and the number of places it looks at, for about 5 seconds. Not
-measured. Our clip from a phone with Wan 2.2 5B is 1.
+Worked out from the size of each model, the number of steps and the number of places it looks at, for about 5 seconds. Our four
+Kandinsky qualities are counted in a dry run of the whole clip. None of it is a measured time. Our clip from a phone with Wan 2.2 5B is 1.
 
 | Model and quality | Size | Work |
 | --- | --- | --- |
@@ -89,10 +89,11 @@ measured. Our clip from a phone with Wan 2.2 5B is 1.
 | LTX-2.5, Fast (two steps) | 768 × 448 | 1 |
 | LTX-2.5, Good (two passes) | 768 × 448 | 2.4 |
 | LTX-2.5, Best (two passes) | 1280 × 704 | 7 |
-| Kandinsky 6.0 Lite, Quick (6 steps), 3 seconds | 512 × 320 | 1 |
-| Kandinsky 6.0 Lite, Quick (6 steps) | 512 × 320 | 2.2 |
-| Kandinsky 6.0 Lite, Good (10 steps), 3 seconds | 640 × 384 | 3.2 |
-| Kandinsky 6.0 Lite, 10 steps | 864 × 480 | 17 |
+| Kandinsky 6.0 Lite, Quick (6 steps), 3 seconds | 512 × 320 | 0.9 |
+| Kandinsky 6.0 Lite, Quick (6 steps) | 512 × 320 | 1.7 |
+| Kandinsky 6.0 Lite, Good (two passes) | 816 × 432 | 2.9 |
+| Kandinsky 6.0 Lite, Best (two passes) | 1008 × 576 | 8 |
+| Kandinsky 6.0 Lite, as its makers run it (10 steps) | 864 × 480 | 17 |
 
 LTX-2.5 looks at blocks of 32 × 32 dots and 8 frames, Kandinsky at blocks of 16 × 16 dots and 4 frames. That's eight times as
 many blocks, and the work grows faster than their number. LTX-2.5 also has to read its 21.5 GB from storage in every step, which
@@ -117,7 +118,7 @@ The exact files, with version, size and SHA-256, are in `core/src/main/resources
 | Wan 2.2 5B (FastWan) | **LCM** sampler, 3 steps at `1.0, 0.757, 0.522, 0.0`, no guidance. Not Euler: this model guesses the finished video at each step and adds new noise | Read on its page; the comparison is running |
 | Wan 2.2 14B (lightx2v, 4 steps) | Euler at `1.0, 0.9375, 0.8333, 0.625, 0.0`, two steps with each half | Read in the makers' code |
 | Z-Image Turbo, Krea 2 Turbo | 8 even steps with a shift of 3, and of 3.158 (Krea's "mu 1.15"). The engine's own list ends with a step from 0.001 to 0, which takes as long as the others and changes nothing | Read; the comparison is running |
-| Kandinsky 6.0 Lite, distilled | Euler without guidance, with the maker's own list of steps (`1 - i / (steps - 0.5)`, then a shift of 5) and the maker's own way to take each step | Measured at 512 × 320, 3 seconds: 10 steps are very good, 6 nearly the same and a little softer |
+| Kandinsky 6.0 Lite, distilled | Euler without guidance, with the maker's own list of steps (`1 - i / (steps - 0.5)`, then a shift of 5) and the maker's own way to take each step | Measured at 512 × 320, 3 seconds: 10 steps are very good, 6 nearly the same and a little softer, 5 still good. Good and Best add a second pass of two steps |
 | FLUX.2 Klein 4B, Z-Image Turbo, FLUX.3 Image Klein | 4, 8 and 4 steps | Measured at 4 bits and 512 × 512: very good, very good, and good with a slight texture |
 | FLUX.2 Klein 4B, editing | Same model, with a photo and "make it winter" | Measured: very good |
 
@@ -137,8 +138,23 @@ The changes are in `native/patches`. What they do for LTX-2.5:
 
 For Kandinsky 6.0 Lite, which the engine didn't know before (`kandinsky6.hpp`, written from diffusers' Apache-2.0 code):
 
-- **Everything in the video model runs on the AI processor**, and one step at 512 × 320 and 3 seconds is 38 million million
-  multiplications: 17 in 16 bits for the attention, 21 in 8 bits for the rest. Runs of such steps are joined into one.
+- **Everything in the video model runs on the AI processor**, and one complete step at 512 × 320 and 3 seconds is 38 million
+  million multiplications: 17 in 16 bits for the attention, 21 in 8 bits for the rest. Runs of such steps are joined into one.
+- **Windows in time.** In the first step every frame reads every other one, because that step decides what happens. After it, in
+  four of five blocks four frames at a time read only the three frames before and after them. A step of 5 seconds at 512 × 320
+  needs 56 million million multiplications instead of 80, and the saving grows with the length and the size. Checked with real clips:
+  a speaking woman stayed the same person, and a fox walked cleanly. What didn't work: windows from the first step (a second fox
+  walked in), two frames around instead of three (a turning face smeared), every second dot in both directions (only coloured
+  squares), and only the best quarter of all blocks of dots (the picture fell apart, in one small test with two steps).
+- **Two passes.** The small video is made into pictures, these are enlarged by half and read in again, get noise, and two more steps draw
+  the details (`0.652, 0.333, 0`). The sound of the first pass stays, and a start picture is read again in the larger size. Enlarging
+  in the model's own numbers is quicker, but it drew scribbles on walls and hair and made a face older.
+- **The small video encoder** (from the same TAEHV file) reads the enlarged video four frames at a time, with the same dots as all at
+  once, and all of it runs on the AI processor. Halving gets its border as a step of its own for that. It was taught with the
+  missing pictures added at the end. Added in front, which looks right on paper, the second pass came three pictures after its sound.
+- **Pictures with few channels**, like the three colours, go through the AI processor too, for every model. It takes channels 32 at a time,
+  and the engine sent all others to the ordinary processor: 753 MB of work in the second pass. In Qualcomm's simulator 3, 4 and 16
+  channels are as exact as 32.
 - **The maker's list of steps** is used. The engine's default list looked similar and wasted the last step.
 - **The small video decoder** (TAEHV, 22 MB) makes two frames at a time and remembers the last one between the pieces. The
   result has exactly the same dots as all frames at once. Before, 44 of 73 frames were visibly different. It enlarges
@@ -146,14 +162,15 @@ For Kandinsky 6.0 Lite, which the engine didn't know before (`kandinsky6.hpp`, w
 - **Speech works.** A clip made on a server with "Good morning, the coffee is ready." has moving lips, and a speech recogniser
   (Whisper) hears exactly these words. Words in quotation marks are spoken, and a line that begins with "Sound:" says what
   else is heard. The app turns both into the marks that the model knows.
-- **Memory** besides the model, in a dry run of 5 seconds: 4.0 GB at 544 × 304, 4.4 GB at 608 × 400, 5.2 GB at 768 × 512.
+- **Memory** in a dry run of 5 seconds, all together: 4.0 GB for Quick, 5.0 GB for Good, 5.7 GB for Best.
+- **The file for the phone** (8 bits) gives nearly the same video as the original with 16 bits: 39.4 dB apart, on a server.
 
 **Where the time goes** is in the log now, for every model: the AI processor counts the time of each kind and size of step. "Copy
 the report" has the 40 largest. That's how we find what to make faster on a real phone.
 
 Checked without a phone: real pictures on a server, a dry run of the whole job with a stand-in for the phone's driver,
 and the changed steps in Qualcomm's simulator for the newest processor (v81) against plain C. The largest difference so
-far was 4.4 in 100,000.
+far was 4.4 in 100,000, and 3.6 in 10,000 for the convolutions, which the processor calculates with 16 bits.
 
 ## Faults in others' code that we met
 
@@ -167,6 +184,9 @@ Not reported yet.
 - The ordinary-processor attention reads F16 wrongly.
 - Converting a file squeezes the shape of its norm weights.
 - The text model always calculates 1,024 places, also for a short text.
+- Qualcomm's compiler for the v81 (tools 21.0.04) turns a number into another format twice in ggml's step from 16 to 32 bits, when a row
+  doesn't fill a register. The result is nonsense. The phone's programs don't have it, because they are compiled as a whole at the
+  end. `tools/check-formats.py` looks for it after each build.
 - While a file loads, the engine holds a lock and looks for progress only every 200 ms.
 - The debug listing of the scheduler writes past the end of its buffer.
 

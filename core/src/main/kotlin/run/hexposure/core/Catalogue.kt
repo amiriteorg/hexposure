@@ -2,6 +2,7 @@ package run.hexposure.core
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlin.math.roundToInt
 
 /** Everything the app knows about models lives in catalogue.json, so a new model needs no new code. */
 @Serializable
@@ -123,9 +124,16 @@ data class Recipe(
     val sound: List<String>? = null,
 )
 
+/** Draws again in a larger size. With a part "hires_model" that file enlarges the video before, otherwise the engine does it. */
 @Serializable
-data class SecondPass(val scale: Int, val sigmas: String) {
+data class SecondPass(val scale: Double, val sigmas: String) {
     val steps: Int get() = sigmas.count { it == ',' }
+
+    /** The first pass of a video that ends with `size` dots. */
+    fun before(size: Int): Int = (size / scale).roundToInt()
+
+    /** Sizes that both passes can draw, when the model wants multiples of `step`. */
+    fun sizeStep(step: Int): Int = generateSequence(step) { it + step }.first { val b = it / scale; b == Math.rint(b) && b.toInt() % step == 0 }
 }
 
 @Serializable

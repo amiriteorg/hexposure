@@ -698,7 +698,7 @@ index e01273b..ba1c341 100644
                                  k->type == v->type &&
                                  neq1 >= Q_TILE_SZ);
 diff --git a/src/ggml-hexagon/ggml-hexagon.cpp b/src/ggml-hexagon/ggml-hexagon.cpp
-index edad06a..cc04ef9 100644
+index edad06a..92a850f 100644
 --- a/src/ggml-hexagon/ggml-hexagon.cpp
 +++ b/src/ggml-hexagon/ggml-hexagon.cpp
 @@ -6,6 +6,7 @@
@@ -790,7 +790,20 @@ index edad06a..cc04ef9 100644
      void flush_sync(bool all = true);
      void flush_async();
      void flush_batch(size_t min_ops = 1);
-@@ -1522,28 +1560,8 @@ static int sum_s4_pair(uint8_t x) {
+@@ -1424,6 +1462,12 @@ static bool ggml_hexagon_is_conv2d_hmx_weight(const ggml_tensor * tensor) {
+            tensor->ne[2] % 32 == 0;
+ }
+ 
++// Weights whose channels don't fill a block of 32 are only known by their use. In three dimensions ne[3] holds the channels of both sides.
++static uint32_t ggml_hexagon_conv_depth(const ggml_tensor * tensor, uint32_t ic, uint32_t oc) {
++    GGML_ASSERT(tensor->type == GGML_TYPE_F16 && tensor->ne[2] * tensor->ne[3] % ((int64_t) ic * oc) == 0);
++    return (uint32_t) (tensor->ne[2] * tensor->ne[3] / ((int64_t) ic * oc));
++}
++
+ static void repack_conv2d_f16_hmx_data(
+         void * dst_data, const void * data,
+         uint32_t kw, uint32_t kh, uint32_t ic, uint32_t oc, uint32_t kd = 1) {
+@@ -1522,28 +1566,8 @@ static int sum_s4_pair(uint8_t x) {
  }
  
  static void repack_convrot_weight_w8(ggml_tensor * tensor, const void * data) {
@@ -820,7 +833,53 @@ index edad06a..cc04ef9 100644
  }
  
  static void repack_convrot_weight(ggml_tensor * tensor, const void * data) {
-@@ -3345,6 +3363,11 @@ struct ggml_hexagon_opqueue {
+@@ -1660,12 +1684,10 @@ static void ggml_backend_hexagon_buffer_set_tensor(ggml_backend_buffer_t buffer,
+ 
+     if (ggml_backend_buffer_get_usage(buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS &&
+         (extra->flags & GGML_HEXAGON_TENSOR_CONV2D)) {
+-        GGML_ASSERT(tensor->type == GGML_TYPE_F16 &&
+-                    tensor->ne[3] == (int64_t) extra->conv_ic * extra->conv_oc);
+         GGML_ASSERT(offset == 0 && size == ggml_nbytes(tensor));
+         repack_conv2d_f16_hmx_data(tensor->data, data,
+             (uint32_t) tensor->ne[0], (uint32_t) tensor->ne[1],
+-            extra->conv_ic, extra->conv_oc, (uint32_t) tensor->ne[2]);
++            extra->conv_ic, extra->conv_oc, ggml_hexagon_conv_depth(tensor, extra->conv_ic, extra->conv_oc));
+         return;
+     }
+ 
+@@ -1721,12 +1743,10 @@ static void ggml_backend_hexagon_buffer_get_tensor(ggml_backend_buffer_t buffer,
+ 
+     if (ggml_backend_buffer_get_usage(buffer) == GGML_BACKEND_BUFFER_USAGE_WEIGHTS &&
+         (extra->flags & GGML_HEXAGON_TENSOR_CONV2D)) {
+-        GGML_ASSERT(tensor->type == GGML_TYPE_F16 &&
+-                    tensor->ne[3] == (int64_t) extra->conv_ic * extra->conv_oc);
+         GGML_ASSERT(offset == 0 && size == ggml_nbytes(tensor));
+         unpack_conv2d_f16_hmx_data(data, tensor->data,
+             (uint32_t) tensor->ne[0], (uint32_t) tensor->ne[1],
+-            extra->conv_ic, extra->conv_oc, (uint32_t) tensor->ne[2]);
++            extra->conv_ic, extra->conv_oc, ggml_hexagon_conv_depth(tensor, extra->conv_ic, extra->conv_oc));
+         return;
+     }
+ 
+@@ -2033,7 +2053,7 @@ static size_t ggml_backend_hexagon_buffer_type_get_alloc_size(ggml_backend_buffe
+         }
+     }
+     if (conv_ic != 0 && conv_oc != 0) {
+-        return (size_t) t->ne[0] * t->ne[1] * t->ne[2] * hex_round_up(conv_ic, 32) *
++        return (size_t) t->ne[0] * t->ne[1] * ggml_hexagon_conv_depth(t, conv_ic, conv_oc) * hex_round_up(conv_ic, 32) *
+                hex_round_up(conv_oc, 32) * sizeof(ggml_fp16_t);
+     }
+     if (ggml_hexagon_is_conv2d_hmx_weight(t)) {
+@@ -2257,7 +2277,7 @@ struct ggml_hexagon_opbatch {
+         const bool is_conv2d = (extra->flags & GGML_HEXAGON_TENSOR_CONV2D) != 0;
+         const bool is_repack = (extra->flags & GGML_HEXAGON_TENSOR_REPACK) != 0;
+         if (is_conv2d) {
+-            h.size  = (size_t) t->ne[0] * t->ne[1] * t->ne[2] * hex_round_up(extra->conv_ic, 32) *
++            h.size  = (size_t) t->ne[0] * t->ne[1] * ggml_hexagon_conv_depth(t, extra->conv_ic, extra->conv_oc) * hex_round_up(extra->conv_ic, 32) *
+                       hex_round_up(extra->conv_oc, 32) * sizeof(ggml_fp16_t);
+             h.ne[0] = t->ne[0]; h.ne[1] = t->ne[1]; h.ne[2] = t->ne[2]; h.ne[3] = t->ne[3];
+             h.nb[0] = t->nb[0]; h.nb[1] = t->nb[1]; h.nb[2] = t->nb[2]; h.nb[3] = t->nb[3];
+@@ -3345,6 +3365,11 @@ struct ggml_hexagon_opqueue {
                  trace_events = (const htp_trace_desc *) (p_ptr + p_size);
              }
  
@@ -832,7 +891,7 @@ index edad06a..cc04ef9 100644
              if (opt_profile) {
                  ggml_hexagon_dump_batch_prof(shm_buf->sess->name, rsp);
              }
-@@ -3435,6 +3458,32 @@ void ggml_hexagon_session::flush_pending(bool all) {
+@@ -3435,6 +3460,32 @@ void ggml_hexagon_session::flush_pending(bool all) {
      }
  }
  
@@ -865,7 +924,7 @@ index edad06a..cc04ef9 100644
  void ggml_hexagon_session::flush_sync(bool all) {
      flush_async();
      flush_pending(all);
-@@ -4042,18 +4091,27 @@ void ggml_hexagon_session::allocate(const ggml_hexagon_device_config & config) n
+@@ -4042,18 +4093,27 @@ void ggml_hexagon_session::allocate(const ggml_hexagon_device_config & config) n
      this->op_batch = new ggml_hexagon_opbatch(this, opt_opbatch, this->max_vmem);
  
      // Start dspqueue/opbatch processing
@@ -895,7 +954,7 @@ index edad06a..cc04ef9 100644
          if (err != 0) {
              GGML_LOG_ERROR("ggml-hex: failed to enable profiling: 0x%08x\n", (unsigned) err);
          }
-@@ -4067,6 +4125,11 @@ void ggml_hexagon_session::release() noexcept(true) {
+@@ -4067,6 +4127,11 @@ void ggml_hexagon_session::release() noexcept(true) {
  
      int err;
  
@@ -907,7 +966,16 @@ index edad06a..cc04ef9 100644
      if (this->valid_iface) {
          // Stop dspqueue/opbatch processing
          err = htp_iface_stop(this->handle);
-@@ -5793,7 +5856,8 @@ static bool ggml_hexagon_precompute_conv2d_params(
+@@ -5785,7 +5850,7 @@ static bool ggml_hexagon_precompute_conv2d_params(
+                                    (uint32_t) op->src[0]->ne[2];
+     const uint32_t oc = causal3d ? (uint32_t) (op->src[0]->ne[3] / ic) :
+                                    (uint32_t) op->src[0]->ne[3];
+-    const uint32_t ic_padded = causal3d ? (ic + 31u) & ~31u : ic;
++    const uint32_t ic_padded = (ic + 31u) & ~31u;
+     const uint32_t ow = (uint32_t) op->ne[0];
+     const uint32_t oh = (uint32_t) op->ne[1];
+     const uint32_t input_element_size = (uint32_t) ggml_type_size(op->src[1]->type);
+@@ -5793,7 +5858,8 @@ static bool ggml_hexagon_precompute_conv2d_params(
          (ow + HTP_CONV2D_TILE_W - 1u) & ~(HTP_CONV2D_TILE_W - 1u);
  
      const bool history = causal3d && op->src[3];
@@ -917,7 +985,41 @@ index edad06a..cc04ef9 100644
      const uint32_t stride = ggml_get_op_params_i32(op, 0);
      auto build_layout = [&](struct htp_conv2d_kernel_params * result,
                              uint32_t n_tiles_per_block,
-@@ -6074,6 +6138,13 @@ static bool ggml_hexagon_supported_qknorm_rope(const struct ggml_tensor * op) {
+@@ -5945,7 +6011,6 @@ static bool ggml_hexagon_supported_conv2d(const struct ggml_hexagon_session * se
+         (!down && (s0 != 1 || s1 != 1)) || d0 != 1 || d1 != 1 ||
+         (upscale != 1 && upscale != 2) ||
+         (!down && (p0 != (kw - 1) / 2 || p1 != (kh - 1) / 2)) ||
+-        ic % 32 != 0 ||
+         src->ne[2] != ic || op->ne[2] != oc ||
+         (!down && (op->ne[0] != src->ne[0] * upscale || op->ne[1] != src->ne[1] * upscale))) {
+         return false;
+@@ -5963,10 +6028,25 @@ static bool ggml_hexagon_supported_conv2d(const struct ggml_hexagon_session * se
+         return false;
+     }
+ 
++    // The weights are stored as the matrix unit wants them, and that happens when they are loaded, not for a result of another step.
++    if (weight->op != GGML_OP_NONE) {
++        return false;
++    }
++
+     struct htp_conv2d_kernel_params kparams;
+     if (!ggml_hexagon_precompute_conv2d_params(sess, op, &kparams)) {
+         return false;
+     }
++    if (ic % 32 != 0) {
++        const auto * extra = weight->buffer && ggml_backend_buffer_is_hexagon(weight->buffer)
++            ? static_cast<const ggml_hexagon_tensor_extra *>(weight->extra) : nullptr;
++        if ((upscale != 1 && ic % kparams.activation_group_channels != 0) || (weight->buffer && !(extra && (extra->flags & GGML_HEXAGON_TENSOR_CONV2D)))) {
++            return false;
++        }
++        if (!weight->buffer) {
++            sess->conv2d_weights[weight] = { static_cast<uint32_t>(ic), static_cast<uint32_t>(oc) };
++        }
++    }
+ 
+     return true;
+ }
+@@ -6074,6 +6154,13 @@ static bool ggml_hexagon_supported_qknorm_rope(const struct ggml_tensor * op) {
      const struct ggml_tensor * src    = op->src[0];
      const struct ggml_tensor * weight = op->src[1];
      const struct ggml_tensor * theta  = op->src[2];
@@ -931,7 +1033,7 @@ index edad06a..cc04ef9 100644
      if (!src || !theta || src->type != GGML_TYPE_F32 ||
          theta->type != GGML_TYPE_F32 || op->type != GGML_TYPE_F32) {
          return false;
-@@ -6574,6 +6645,7 @@ static ggml_status ggml_backend_hexagon_graph_compute(ggml_backend_t backend, gg
+@@ -6574,6 +6661,7 @@ static ggml_status ggml_backend_hexagon_graph_compute(ggml_backend_t backend, gg
      }
  
      // Queue and execute
@@ -939,7 +1041,7 @@ index edad06a..cc04ef9 100644
      for (const auto & node : *nodes_ptr) {
          sess->enqueue_op(node);
      }
-@@ -7314,6 +7386,7 @@ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, cons
+@@ -7314,6 +7402,7 @@ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, cons
              const int group = ggml_get_op_params_i32(op, 0);
              supp = sess->n_hmx != 0 && ggml_hexagon_is_convrot_weight(op->src[0]) &&
                     (group == 4 || group == 16 || group == 64 || group == 256) &&
@@ -947,7 +1049,7 @@ index edad06a..cc04ef9 100644
                     (!ggml_get_op_params_i32(op, 2) || op->ne[0] % 64 == 0) &&
                     ggml_is_contiguous(op->src[1]) && ggml_is_contiguous(op->src[2]) &&
                     (!op->src[3] || ggml_is_contiguous(op->src[3])) &&
-@@ -7778,8 +7851,76 @@ static ggml_backend_buffer_type_t ggml_backend_hexagon_split_buffer_type(int mai
+@@ -7778,8 +7867,76 @@ static ggml_backend_buffer_type_t ggml_backend_hexagon_split_buffer_type(int mai
      return &dev_ctx->buffer_type;
  }
  
@@ -1024,7 +1126,7 @@ index edad06a..cc04ef9 100644
      if (strcmp(name, "ggml_backend_split_buffer_type") == 0) {
          return (void *) ggml_backend_hexagon_split_buffer_type;
      }
-@@ -7934,6 +8075,7 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+@@ -7934,6 +8091,7 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
      const char * str_mbuf     = getenv("GGML_HEXAGON_MBUF");
      const char * str_optrace  = getenv("GGML_HEXAGON_OPTRACE");
      const char * str_hostbuf  = getenv("GGML_HEXAGON_HOSTBUF");
@@ -1032,7 +1134,7 @@ index edad06a..cc04ef9 100644
  
      // Init Arch first since it affects other defaults
      if (!str_arch) {
-@@ -7969,6 +8111,9 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+@@ -7969,6 +8127,9 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
      opt_opbatch   = str_opbatch  ? strtoul(str_opbatch, NULL, 0)          : opt_opbatch;
      opt_opqueue   = str_opqueue  ? strtoul(str_opqueue, NULL, 0)          : opt_opqueue;
      opt_optrace   = str_optrace  ? strtoul(str_optrace, NULL, 0)          : (opt_opbatch * 256);
@@ -1043,7 +1145,7 @@ index edad06a..cc04ef9 100644
      opt_opfusion  = str_opfusion ? atoi(str_opfusion)                     : opt_opfusion;
      opt_profile   = str_profile  ? atoi(str_profile)                      : 0;
 diff --git a/src/ggml-hexagon/htp/conv2d-ops.c b/src/ggml-hexagon/htp/conv2d-ops.c
-index fe88caf..26c6bb8 100644
+index fe88caf..a4f386a 100644
 --- a/src/ggml-hexagon/htp/conv2d-ops.c
 +++ b/src/ggml-hexagon/htp/conv2d-ops.c
 @@ -28,6 +28,7 @@ struct conv2d_prepare_state {
@@ -1054,7 +1156,46 @@ index fe88caf..26c6bb8 100644
      uint32_t taps;
      uint32_t channel_stride;
      uint32_t stride;
-@@ -481,6 +482,10 @@ static void conv2d_prepare_activation_worker(unsigned int nth, unsigned int ith,
+@@ -49,6 +50,7 @@ struct conv2d_prepare_state {
+     uint32_t kh;
+     uint32_t kw;
+     uint32_t ic_blocks;
++    uint32_t channels;
+     uint32_t n_groups;
+     uint32_t group_channels;
+     uint32_t k_tiles;
+@@ -107,6 +109,12 @@ static inline void conv2d_upscale2_row_f16(__fp16 * dst, const __fp16 * src,
+     }
+ }
+ 
++// A group can be wider than what is left of the channels, as with the three colours of a picture. The weights there are zero, so any channel
++// that exists will do.
++static inline uint32_t conv2d_channel(const struct conv2d_prepare_state * st, uint32_t c) {
++    return c < st->channels ? c : 0;
++}
++
+ static void conv2d_push_halo_group(
+         const struct conv2d_prepare_state * st,
+         dma_queue * q,
+@@ -136,7 +144,7 @@ static void conv2d_push_halo_group(
+         for (uint32_t c = 0; c < st->group_channels; ++c) {
+             __fp16 * d = x + ((size_t) c * st->halo_h + st->dy) * st->halo_w + st->dx;
+             const __fp16 * s = (const __fp16 *) st->src +
+-                ((size_t) (channel_first + c) * st->channel_stride + st->sy_begin * st->iw) +
++                ((size_t) conv2d_channel(st, channel_first + c) * st->channel_stride + st->sy_begin * st->iw) +
+                 st->sx_begin;
+             while (!dma_queue_push(q, dma_make_ptr(d, s),
+                                    st->halo_w * sizeof(__fp16), st->iw * sizeof(__fp16),
+@@ -167,7 +175,7 @@ static void conv2d_push_halo_group(
+     }
+     for (uint32_t c = 0; c < st->group_channels; ++c) {
+         float * d = x + ((size_t) c * st->halo_h + st->dy) * st->halo_w + st->dx;
+-        const float * s = st->src + ((size_t) (channel_first + c) * st->channel_stride + st->sy_begin * st->iw) + st->sx_begin;
++        const float * s = st->src + ((size_t) conv2d_channel(st, channel_first + c) * st->channel_stride + st->sy_begin * st->iw) + st->sx_begin;
+         while (!dma_queue_push(q, dma_make_ptr(d, s),
+                                st->halo_w * sizeof(float), st->iw * sizeof(float),
+                                st->copy_w * sizeof(float), st->copy_h)) {
+@@ -481,6 +489,10 @@ static void conv2d_prepare_activation_worker(unsigned int nth, unsigned int ith,
      const size_t slab = (size_t) slice.x_tiles * slice.halo_h * slice.activation_k_tiles * HTP_MM_HMX_TILE_N_ELMS;
      for (uint32_t t = 0; t < slice.taps; ++t) {
          int32_t frame = slice.first_frame + (int32_t) t;
@@ -1065,7 +1206,7 @@ index fe88caf..26c6bb8 100644
          const struct htp_tensor * src = frame < 0 ? slice.history : slice.input;
          if (frame < 0 && src) {
              frame += src->ne[2];
-@@ -958,6 +963,7 @@ static void conv2d_init_prepare_state(
+@@ -958,6 +970,7 @@ static void conv2d_init_prepare_state(
          .history = (kp->flags & HTP_CONV2D_HISTORY) ? octx->src[3] : NULL,
          .first_frame = (kp->flags & HTP_CONV2D_CAUSAL3D) && kp->taps > 1 ?
                         octx->op_params[9] * octx->op_params[7] - octx->op_params[8] : octx->op_params[9],
@@ -1073,6 +1214,16 @@ index fe88caf..26c6bb8 100644
          .taps = kp->taps,
          .a = a,
          .iw = iw,
+@@ -977,7 +990,8 @@ static void conv2d_init_prepare_state(
+         .kh = kp->kh,
+         .kw = kp->kw,
+         .ic_blocks = kp->ic_padded / 32,
+-        .n_groups = kp->ic / kp->activation_group_channels,
++        .channels = kp->ic,
++        .n_groups = (kp->ic + kp->activation_group_channels - 1) / kp->activation_group_channels,
+         .group_channels = kp->activation_group_channels,
+         .k_tiles = kp->k_tiles / kp->taps,
+         .activation_k_tiles = kp->activation_k_tiles,
 diff --git a/src/ggml-hexagon/htp/hmx-w4a8-activation.h b/src/ggml-hexagon/htp/hmx-w4a8-activation.h
 index 2a10c0a..dfd1f81 100644
 --- a/src/ggml-hexagon/htp/hmx-w4a8-activation.h

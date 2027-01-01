@@ -38,7 +38,9 @@ class CatalogueTest {
             assertTrue(family.id, family.parts.filter { it.extra != null }.all { it.role in extras })
             assertEquals(family.id, family.qualities.any { it.boost }, family.recipe.boost != null && family.parts.any { it.role == "boost" })
             if (family.video) assertTrue(family.id, family.seconds.isNotEmpty() && family.recipe.frameStep > 1)
-            if (family.qualities.any { it.secondPass }) assertTrue(family.id, family.recipe.secondPass != null && family.parts.any { it.role == "hires_model" })
+            if (family.qualities.any { it.secondPass }) assertTrue(family.id, family.recipe.secondPass != null)
+            // LTX has a model of its own that enlarges. For the others the engine does it.
+            assertEquals(family.id, family.id == "ltx25", family.parts.any { it.role == "hires_model" })
         }
     }
 

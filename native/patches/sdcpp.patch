@@ -315,10 +315,10 @@ index a4b8f04..5c3a0d9 100644
  class LayerNorm : public UnaryBlock {
 diff --git a/src/model/diffusion/kandinsky6.hpp b/src/model/diffusion/kandinsky6.hpp
 new file mode 100644
-index 0000000..a7d5eac
+index 0000000..2e92d44
 --- /dev/null
 +++ b/src/model/diffusion/kandinsky6.hpp
-@@ -0,0 +1,779 @@
+@@ -0,0 +1,830 @@
 +#ifndef __SD_MODEL_DIFFUSION_KANDINSKY6_HPP__
 +#define __SD_MODEL_DIFFUSION_KANDINSKY6_HPP__
 +
@@ -499,6 +499,23 @@ index 0000000..a7d5eac
 +        return ggml_add(g, x, ggml_mul(g, update, gate));
 +    }
 +
++    // Most of the work of a long video is that every frame reads every other one. The first step needs that, because it decides
++    // what happens in the video: without it a second animal can walk in. After it, in four of five blocks some frames are
++    // taken together and read only the frames around them, so the work grows with the length and no longer with its square.
++    struct Windows {
++        int64_t frames = 0;  // 0: everything reads everything
++        int64_t size   = 0;  // tokens of one frame
++
++        static constexpr float FIRST_STEP = 0.97f;  // more noise than this
++        static constexpr int FULL_EVERY   = 5;
++        static constexpr int TOGETHER     = 4;
++        static constexpr int AROUND       = 3;  // with 2, a face smeared while it turned
++
++        Windows in_block(int block) const {
++            return block % FULL_EVERY == 0 || frames <= TOGETHER + 2 * AROUND ? Windows{} : *this;
++        }
++    };
++
 +    struct Attention : public GGMLBlock {
 +        int64_t dim;
 +        int64_t head_dim;
@@ -530,12 +547,42 @@ index 0000000..a7d5eac
 +            return pe == nullptr ? ggml_cont(g, ggml_permute(g, x, 0, 2, 1, 3)) : Rope::apply_rope(g, x, pe);
 +        }
 +
++        // q, k and v: [head_dim, tokens, heads] in 16 bits. Returns [dim, tokens].
++        ggml_tensor* attend(ggml_context* g, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v) {
++            auto out = ggml_flash_attn_ext(g, q, k, v, nullptr, 1.f / std::sqrt(static_cast<float>(head_dim)), 0.f, 0.f);
++            ggml_flash_attn_ext_set_prec(out, GGML_PREC_F32);
++            return ggml_reshape_2d(g, out, dim, q->ne[1]);
++        }
++
++        ggml_tensor* attend_near(ggml_context* g, ggml_tensor* q, ggml_tensor* k, ggml_tensor* v, const Windows& w) {
++            auto frames = [&](ggml_tensor* x, int64_t from, int64_t to) {
++                return ggml_view_3d(g, x, x->ne[0], (to - from) * w.size, x->ne[2], x->nb[1], x->nb[2], x->nb[1] * from * w.size);
++            };
++            std::vector<ggml_tensor*> parts;
++            for (int64_t from = 0; from < w.frames; from += Windows::TOGETHER) {
++                const int64_t to    = std::min(from + Windows::TOGETHER, w.frames);
++                const int64_t first = std::max<int64_t>(from - Windows::AROUND, 0);
++                const int64_t last  = std::min(to + Windows::AROUND, w.frames);
++                parts.push_back(attend(g, frames(q, from, to), frames(k, first, last), frames(v, first, last)));
++            }
++            // Joined in pairs, so that no part is copied again and again.
++            while (parts.size() > 1) {
++                std::vector<ggml_tensor*> joined;
++                for (size_t i = 0; i < parts.size(); i += 2) {
++                    joined.push_back(i + 1 < parts.size() ? ggml_concat(g, parts[i], parts[i + 1], 1) : parts[i]);
++                }
++                parts = std::move(joined);
++            }
++            return parts[0];
++        }
++
 +        // x: [dim, tokens], context: [context_dim, context tokens]
 +        ggml_tensor* forward(GGMLRunnerContext* ctx,
 +                             ggml_tensor* x,
 +                             ggml_tensor* context    = nullptr,
 +                             ggml_tensor* pe         = nullptr,
-+                             ggml_tensor* context_pe = nullptr) {
++                             ggml_tensor* context_pe = nullptr,
++                             const Windows& windows  = {}) {
 +            auto g         = ctx->ggml_ctx;
 +            auto to_query  = std::dynamic_pointer_cast<Linear>(blocks["to_query"]);
 +            auto to_key    = std::dynamic_pointer_cast<Linear>(blocks["to_key"]);
@@ -557,9 +604,8 @@ index 0000000..a7d5eac
 +                if (v->type != GGML_TYPE_F16) {
 +                    v = ggml_cast(g, v, GGML_TYPE_F16);
 +                }
-+                auto out = ggml_flash_attn_ext(g, q, k, ggml_permute(g, v, 0, 2, 1, 3), nullptr, 1.f / std::sqrt(static_cast<float>(head_dim)), 0.f, 0.f);
-+                ggml_flash_attn_ext_set_prec(out, GGML_PREC_F32);
-+                x = ggml_reshape_2d(g, out, dim, x->ne[1]);
++                v = ggml_permute(g, v, 0, 2, 1, 3);
++                x = windows.frames > 0 ? attend_near(g, q, k, v, windows) : attend(g, q, k, v);
 +            } else {
 +                x = ggml_ext_attention_ext(g, ctx->backend, q, k, v, n, nullptr, true, ctx->flash_attn_enabled);
 +                x = ggml_reshape_2d(g, x, dim, x->ne[1]);
@@ -617,9 +663,9 @@ index 0000000..a7d5eac
 +            return v;
 +        }
 +
-+        ggml_tensor* self_attention(GGMLRunnerContext* ctx, ggml_tensor* x, const Values& v, ggml_tensor* pe) {
++        ggml_tensor* self_attention(GGMLRunnerContext* ctx, ggml_tensor* x, const Values& v, ggml_tensor* pe, const Windows& windows = {}) {
 +            auto attn = std::dynamic_pointer_cast<Attention>(blocks["self_attention"]);
-+            return add_gated(ctx, x, attn->forward(ctx, modulate(ctx, x, v.shift[0], v.scale[0]), nullptr, pe), v.gate[0]);
++            return add_gated(ctx, x, attn->forward(ctx, modulate(ctx, x, v.shift[0], v.scale[0]), nullptr, pe, nullptr, windows), v.gate[0]);
 +        }
 +
 +        ggml_tensor* cross_attention(GGMLRunnerContext* ctx, ggml_tensor* normed, ggml_tensor* text) {
@@ -655,12 +701,13 @@ index 0000000..a7d5eac
 +                                                      ggml_tensor* video_time,
 +                                                      ggml_tensor* audio_time,
 +                                                      ggml_tensor* video_pe,
-+                                                      ggml_tensor* audio_pe) {
++                                                      ggml_tensor* audio_pe,
++                                                      const Windows& windows) {
 +            auto video_layers = std::dynamic_pointer_cast<Stream>(blocks["video_dec_block"]);
 +            auto audio_layers = std::dynamic_pointer_cast<Stream>(blocks["audio_dec_block"]);
 +
 +            const auto v    = video_layers->values(ctx, video_time);
-+            video           = video_layers->self_attention(ctx, video, v, video_pe);
++            video           = video_layers->self_attention(ctx, video, v, video_pe, windows);
 +            auto video_norm = modulate(ctx, video, v.shift[1], v.scale[1]);
 +            video           = add_gated(ctx, video, video_layers->cross_attention(ctx, video_norm, video_text), v.gate[1]);
 +            if (audio == nullptr) {
@@ -782,6 +829,7 @@ index 0000000..a7d5eac
 +        ggml_tensor* video_pe;
 +        ggml_tensor* audio_pe;
 +        ggml_tensor* text_pe;
++        Windows windows;
 +    };
 +
 +    struct Transformer : public GGMLBlock {
@@ -858,7 +906,7 @@ index 0000000..a7d5eac
 +            }
 +            for (int i = 0; i < config.blocks; ++i) {
 +                auto block             = std::dynamic_pointer_cast<FusedBlock>(blocks["visual_transformer_blocks." + std::to_string(i)]);
-+                std::tie(video, audio) = block->forward(ctx, video, audio, video_text, audio_text, video_time, audio_time, in.video_pe, in.audio_pe);
++                std::tie(video, audio) = block->forward(ctx, video, audio, video_text, audio_text, video_time, audio_time, in.video_pe, in.audio_pe, in.windows.in_block(i));
 +                cut("kandinsky6.blocks." + std::to_string(i));
 +            }
 +            video = std::dynamic_pointer_cast<OutLayer>(blocks["out_layer"])->forward(ctx, video, video_time, weights);
@@ -941,14 +989,14 @@ index 0000000..a7d5eac
 +            return angles;
 +        }
 +
-+        // A start picture comes after the other frames and takes the place of the first one.
++        // A start picture comes before the other frames and takes the same place as the first one.
 +        std::vector<float> video_angles(int64_t width, int64_t height, int64_t frames, bool start_picture) const {
 +            std::vector<float> angles;
 +            angles.reserve(static_cast<size_t>(width * height * frames * config.head_dim / 2));
 +            for (int64_t t = 0; t < frames; ++t) {
 +                for (int64_t y = 0; y < height; ++y) {
 +                    for (int64_t x = 0; x < width; ++x) {
-+                        const int64_t at[3] = {start_picture && t == frames - 1 ? 0 : t, y, x};
++                        const int64_t at[3] = {start_picture && t > 0 ? t - 1 : t, y, x};
 +                        for (size_t axis = 0; axis < 3; ++axis) {
 +                            const int pairs = config.axes[axis] / 2;
 +                            for (int i = 0; i < pairs; ++i) {
@@ -999,16 +1047,18 @@ index 0000000..a7d5eac
 +                                 const std::vector<float>& weights) {
 +            const int64_t width = x.shape()[0], height = x.shape()[1], frames = x.shape()[2];
 +            const int64_t per_frame  = (width / 2) * (height / 2);
-+            const int64_t all_frames = frames + (start_picture != nullptr ? 1 : 0);
++            const int64_t pictures   = start_picture != nullptr ? 1 : 0;
++            const int64_t all_frames = frames + pictures;
 +
 +            video_input_ = sd::Tensor<float>::zeros({config.input_dim(), per_frame * all_frames});
-+            add_tokens(x.data(), width, height, frames, 0, false);
++            add_tokens(x.data(), width, height, frames, per_frame * pictures, false);
 +            Inputs in{};
++            in.windows = sigma > Windows::FIRST_STEP ? Windows{} : Windows{all_frames, per_frame};
 +            if (start_picture != nullptr) {
 +                GGML_ASSERT(start_picture->shape()[0] == width && start_picture->shape()[1] == height);
-+                add_tokens(start_picture->data(), width, height, 1, per_frame * frames, true);
++                add_tokens(start_picture->data(), width, height, 1, 0, true);
 +                frame_kind_ = sd::Tensor<int32_t>::zeros({per_frame * all_frames});
-+                std::fill(frame_kind_.data() + per_frame * frames, frame_kind_.data() + per_frame * all_frames, 1);
++                std::fill(frame_kind_.data(), frame_kind_.data() + per_frame, 1);
 +                in.frame_kind = make_input(frame_kind_);
 +            }
 +            in.video = make_input(video_input_);
@@ -1066,7 +1116,8 @@ index 0000000..a7d5eac
 +            const int64_t width = x.shape()[0], height = x.shape()[1], frames = x.shape()[2];
 +            const int64_t row = config.latent_channels * 4, all = result->numel() / row;
 +            auto out         = sd::Tensor<float>::zeros(x.shape());
-+            const float* src = result->data();
++            const int64_t skip = start != nullptr ? (width / 2) * (height / 2) : 0;
++            const float* src   = result->data() + skip * row;
 +            for (int64_t c = 0; c < config.latent_channels; ++c) {
 +                for (int64_t t = 0; t < frames; ++t) {
 +                    for (int64_t y = 0; y < height; ++y) {
@@ -1080,7 +1131,7 @@ index 0000000..a7d5eac
 +            if (extra->audio_length > 0) {
 +                const int64_t size = extra->audio_length * config.audio_channels;
 +                const int64_t rows = (size + row - 1) / row;
-+                std::copy_n(src + (all - rows) * row, size, out.data() + width * height * frames * config.latent_channels);
++                std::copy_n(result->data() + (all - rows) * row, size, out.data() + width * height * frames * config.latent_channels);
 +            }
 +            return out;
 +        }
@@ -2496,14 +2547,14 @@ index 0000000..58f951a
 +
 +#endif  // __SD_MODEL_VAE_MMAUDIO_VAE_HPP__
 diff --git a/src/model/vae/tae.hpp b/src/model/vae/tae.hpp
-index 95bc0b2..325e8b0 100644
+index 95bc0b2..2667f0c 100644
 --- a/src/model/vae/tae.hpp
 +++ b/src/model/vae/tae.hpp
-@@ -423,6 +423,32 @@ public:
-     }
- };
+@@ -361,6 +361,32 @@ ggml_tensor* unpatchify(ggml_context* ctx,
+     return x;
+ }
  
-+// What a video decoder that works in pieces has to remember: each block also looks at the frame before, and for the first
++// What a small video coder that works in pieces has to remember: each block also looks at the frame before, and for the first
 +// frame of a piece that is the last one of the piece before.
 +struct TinyVideoMemory {
 +    std::vector<ggml_tensor*> before;
@@ -2529,10 +2580,50 @@ index 95bc0b2..325e8b0 100644
 +    }
 +};
 +
- class TinyVideoDecoder : public UnaryBlock {
-     int z_channels               = 4;
-     int out_channels             = 3;
-@@ -469,6 +495,10 @@ public:
+ class TinyVideoEncoder : public UnaryBlock {
+     int in_channels = 3;
+     int hidden      = 64;
+@@ -385,7 +411,8 @@ public:
+         for (int i = 0; i < num_layers; i++) {
+             int stride                      = time_downscale[i] ? 2 : 1;
+             blocks[std::to_string(index++)] = std::shared_ptr<GGMLBlock>(new TPool(hidden, stride));
+-            blocks[std::to_string(index++)] = std::shared_ptr<GGMLBlock>(new Conv2d(hidden, hidden, {3, 3}, {2, 2}, {1, 1}, {1, 1}, false));
++            // Its border is added before, see below.
++            blocks[std::to_string(index++)] = std::shared_ptr<GGMLBlock>(new Conv2d(hidden, hidden, {3, 3}, {2, 2}, {0, 0}, {1, 1}, false));
+             for (int j = 0; j < num_blocks; j++) {
+                 blocks[std::to_string(index++)] = std::shared_ptr<GGMLBlock>(new MemBlock(hidden, hidden));
+             }
+@@ -394,6 +421,10 @@ public:
+     }
+ 
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z) override {
++        return forward(ctx, z, nullptr);
++    }
++
++    ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z, TinyVideoMemory* memory) {
+         auto first_conv = std::dynamic_pointer_cast<Conv2d>(blocks["0"]);
+ 
+         if (patch_size > 1) {
+@@ -409,12 +440,14 @@ public:
+             auto conv = std::dynamic_pointer_cast<UnaryBlock>(blocks[std::to_string(index++)]);
+ 
+             h = pool->forward(ctx, h);
+-            h = conv->forward(ctx, h);
++            // Halving an even size with a border of one dot never reads the right and the lower border. The AI processor wants
++            // the border as a step of its own.
++            const int odd_w = static_cast<int>(h->ne[0] % 2), odd_h = static_cast<int>(h->ne[1] % 2);
++            h               = ggml_ext_pad_ext(ctx->ggml_ctx, ctx->backend, h, 1, odd_w, 1, odd_h, 0, 0, 0, 0);
++            h               = conv->forward(ctx, h);
+             for (int j = 0; j < num_blocks; j++) {
+                 auto block = std::dynamic_pointer_cast<MemBlock>(blocks[std::to_string(index++)]);
+-                auto mem   = ggml_ext_pad_ext(ctx->ggml_ctx, ctx->backend, h, 0, 0, 0, 0, 0, 0, 1, 0);
+-                mem        = ggml_view_4d(ctx->ggml_ctx, mem, h->ne[0], h->ne[1], h->ne[2], h->ne[3], h->nb[1], h->nb[2], h->nb[3], 0);
+-                h          = block->forward(ctx, h, mem);
++                h          = block->forward(ctx, h, TinyVideoMemory::previous_frames(ctx, h, memory));
+             }
+         }
+         auto last_conv = std::dynamic_pointer_cast<Conv2d>(blocks[std::to_string(index)]);
+@@ -469,6 +502,10 @@ public:
      }
  
      ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z) override {
@@ -2543,7 +2634,7 @@ index 95bc0b2..325e8b0 100644
          auto first_conv = std::dynamic_pointer_cast<Conv2d>(blocks["1"]);
  
          // Clamp()
-@@ -483,8 +513,7 @@ public:
+@@ -483,8 +520,7 @@ public:
          int index = 3;
          for (int i = 0; i < num_layers; i++) {
              for (int j = 0; j < num_blocks; j++) {
@@ -2553,7 +2644,7 @@ index 95bc0b2..325e8b0 100644
                  if (is_wide) {
                      auto block = std::dynamic_pointer_cast<WideMemBlock>(blocks[std::to_string(index++)]);
                      h          = block->forward(ctx, h, mem);
-@@ -493,13 +522,12 @@ public:
+@@ -493,13 +529,12 @@ public:
                      h          = block->forward(ctx, h, mem);
                  }
              }
@@ -2572,7 +2663,7 @@ index 95bc0b2..325e8b0 100644
          }
          h = ggml_relu_inplace(ctx->ggml_ctx, h);
  
-@@ -508,6 +536,9 @@ public:
+@@ -508,6 +543,9 @@ public:
          if (patch_size > 1) {
              h = unpatchify(ctx->ggml_ctx, h, patch_size, 1);
          }
@@ -2582,7 +2673,7 @@ index 95bc0b2..325e8b0 100644
          // shape(W, H, 3, (t_upscale - 1) + T) => shape(W, H, 3, T)
          h = ggml_view_4d(ctx->ggml_ctx, h, h->ne[0], h->ne[1], h->ne[2], h->ne[3] - (t_upscale - 1), h->nb[1], h->nb[2], h->nb[3], (t_upscale - 1) * h->nb[3]);
          return h;
-@@ -551,13 +582,13 @@ public:
+@@ -551,13 +589,13 @@ public:
          }
      }
  
@@ -2599,7 +2690,7 @@ index 95bc0b2..325e8b0 100644
  
          if (sd_version_is_minimax_h3(version)) {
              int64_t num_frames   = result->ne[3];
-@@ -583,7 +614,7 @@ public:
+@@ -583,7 +621,7 @@ public:
                                    result->nb[1], result->nb[2], result->nb[3], 0);
          }
  
@@ -2608,29 +2699,49 @@ index 95bc0b2..325e8b0 100644
              // (W, H, T, C) -> (W, H, C, T)
              result = ggml_cont(ctx->ggml_ctx, ggml_permute(ctx->ggml_ctx, result, 0, 1, 3, 2));
          }
-@@ -660,7 +691,7 @@ public:
+@@ -659,8 +697,8 @@ public:
+         return ggml_cont(ctx->ggml_ctx, ggml_permute(ctx->ggml_ctx, out, 0, 1, 3, 2));
      }
  
-     ggml_tensor* encode(GGMLRunnerContext* ctx, ggml_tensor* x) {
+-    ggml_tensor* encode(GGMLRunnerContext* ctx, ggml_tensor* x) {
 -        if (sd_version_is_wan(version) || sd_version_is_hunyuan_video(version) || sd_version_is_ltxav(version) || (sd_version_is_minimax_h3(version) && x->ne[3] > 1)) {
++    ggml_tensor* encode(GGMLRunnerContext* ctx, ggml_tensor* x, TinyVideoMemory* memory = nullptr) {
 +        if (sd_version_is_wan(version) || sd_version_is_hunyuan_video(version) || sd_version_is_kandinsky6(version) || sd_version_is_ltxav(version) || (sd_version_is_minimax_h3(version) && x->ne[3] > 1)) {
              // (W, H, T, C) -> (W, H, C, T)
              x = ggml_cont(ctx->ggml_ctx, ggml_permute(ctx->ggml_ctx, x, 0, 1, 3, 2));
          }
-@@ -679,7 +710,7 @@ public:
+@@ -678,8 +716,8 @@ public:
+                 x = ggml_concat(ctx->ggml_ctx, x, last_frame, 3);
              }
          }
-         x = encoder->forward(ctx, x);
+-        x = encoder->forward(ctx, x);
 -        if (sd_version_is_wan(version) || sd_version_is_hunyuan_video(version) || sd_version_is_ltxav(version)) {
++        x = encoder->forward(ctx, x, memory);
 +        if (sd_version_is_wan(version) || sd_version_is_hunyuan_video(version) || sd_version_is_kandinsky6(version) || sd_version_is_ltxav(version)) {
              // (W, H, C, T) -> (W, H, T, C)
              x = ggml_cont(ctx->ggml_ctx, ggml_permute(ctx->ggml_ctx, x, 0, 1, 3, 2));
          }
-@@ -869,6 +900,48 @@ struct TinyVideoAutoEncoder : public VAE {
+@@ -824,13 +862,12 @@ struct TinyVideoAutoEncoder : public VAE {
+     }
+ 
+     bool supports_temporal_tiling(VAETemporalDirection direction) const override {
+-        return direction == VAETemporalDirection::DECODE && !sd_version_is_minimax_h3(version);
++        return (direction == VAETemporalDirection::DECODE || !decode_only) && !sd_version_is_minimax_h3(version);
+     }
+ 
+     int get_temporal_tile_output_scale(VAETemporalDirection direction) const override {
+-        SD_UNUSED(direction);
+         int scale = 1;
+-        for (bool upscale : taehv.time_upscale) {
++        for (bool upscale : direction == VAETemporalDirection::DECODE ? taehv.time_upscale : taehv.time_downscale) {
+             if (upscale) {
+                 scale *= 2;
+             }
+@@ -869,6 +906,51 @@ struct TinyVideoAutoEncoder : public VAE {
          return gf;
      }
  
-+    ggml_cgraph* build_piece_graph(const sd::Tensor<float>& z_tensor, bool start) {
++    ggml_cgraph* build_piece_graph(const sd::Tensor<float>& z_tensor, bool start, bool decode_graph) {
 +        ggml_cgraph* gf = ggml_new_graph_custom(compute_ctx, 4096, false);
 +        ggml_tensor* z  = make_input(z_tensor);
 +        auto runner_ctx = get_context();
@@ -2640,7 +2751,7 @@ index 95bc0b2..325e8b0 100644
 +        for (size_t block = 0; ggml_tensor* last = get_cache_tensor_by_name(name(block)); ++block) {
 +            memory.before.push_back(last);
 +        }
-+        ggml_tensor* out = taehv.decode(&runner_ctx, z, &memory);
++        ggml_tensor* out = decode_graph ? taehv.decode(&runner_ctx, z, &memory) : taehv.encode(&runner_ctx, z, &memory);
 +        // In this order, so that no block's numbers have to wait in memory for the end of the piece.
 +        for (size_t block = 0; block < memory.after.size(); ++block) {
 +            cache(name(block), memory.after[block]);
@@ -2655,16 +2766,19 @@ index 95bc0b2..325e8b0 100644
 +                                              const sd::Tensor<float>& input,
 +                                              VAETemporalDirection direction,
 +                                              const VAETemporalTilingConfig& config) override {
-+        if (direction != VAETemporalDirection::DECODE) {
++        const bool decode = direction == VAETemporalDirection::DECODE;
++        const int scale   = get_temporal_tile_output_scale(direction);
++        if (!decode && input.shape()[2] % scale != 0) {
 +            return _compute(n_threads, input, false);
 +        }
-+        auto plan            = make_vae_temporal_tile_plan(input.shape()[2], {config.tile_frames, 0});
-+        const int64_t frames = 1 + (input.shape()[2] - 1) * get_temporal_tile_output_scale(direction);
-+        LOG_VERBOSE("taehv decodes %lld latent frames in %d pieces", (long long)input.shape()[2], (int)plan.tiles.size());
++        // The size of a piece counts latent frames both ways.
++        auto plan            = make_vae_temporal_tile_plan(input.shape()[2], {config.tile_frames * (decode ? 1 : scale), 0});
++        const int64_t frames = decode ? 1 + (input.shape()[2] - 1) * scale : input.shape()[2] / scale;
++        LOG_VERBOSE("taehv %s %lld frames in %d pieces", decode ? "decodes" : "encodes", (long long)input.shape()[2], (int)plan.tiles.size());
 +        free_cache_ctx_and_buffer();
 +        auto output = process_vae_temporal_tiles_reserved(input, plan, frames, [&](const sd::Tensor<float>& piece, const VAETemporalTile& tile) {
 +            auto get_graph = [&]() -> ggml_cgraph* {
-+                return build_piece_graph(piece, tile.first);
++                return build_piece_graph(piece, tile.first, decode);
 +            };
 +            return restore_trailing_singleton_dims(GGMLRunner::compute(get_graph, n_threads, false), input.dim());
 +        });
@@ -3257,7 +3371,7 @@ index 49190fa..a39ca15 100644
              scheduler_t scheduler = resolve_scheduler(sd,
                                                        sample_params->scheduler,
 diff --git a/src/pipeline/video.cpp b/src/pipeline/video.cpp
-index cc979c0..3405808 100644
+index cc979c0..5000a24 100644
 --- a/src/pipeline/video.cpp
 +++ b/src/pipeline/video.cpp
 @@ -8,6 +8,7 @@
@@ -3348,7 +3462,134 @@ index cc979c0..3405808 100644
              if (sd_version_is_minimax_h3(sd->version)) {
                  embeds.uncond.c_ref_images       = latents.ref_latents;
                  embeds.uncond.c_ref_audios       = latents.reference_audio_latents;
-@@ -1117,7 +1157,7 @@ namespace sd::pipeline {
+@@ -1104,6 +1144,126 @@ namespace sd::pipeline {
+         return embeds;
+     }
+ 
++    // Draws a small Kandinsky video again in a larger size, from the middle of the noise. The sound of the first pass stays,
++    // because it had all the steps.
++    static bool refine_kandinsky6(StableDiffusionGGML* sd,
++                                  const sd_vid_gen_params_t* sd_vid_gen_params,
++                                  const SamplePlan& plan,
++                                  const ImageGenerationLatents& latents,
++                                  GenerationRequest* request,
++                                  ImageGenerationEmbeds* embeds,
++                                  sd::Tensor<float>* latent) {
++        request->width  = request->hires.target_width;
++        request->height = request->hires.target_height;
++
++        const int64_t channels = sd->get_latent_channel();
++        const auto sound       = unpack_kandinsky6_audio_latent(*latent, latents.audio_length, static_cast<int>(channels));
++        auto video             = latent->shape()[3] > channels ? sd::ops::slice(*latent, 3, 0, channels) : *latent;
++        auto shape             = video.shape();
++        LOG_INFO("second pass: %" PRId64 "x%" PRId64 " -> %dx%d", shape[0] * request->vae_scale_factor, shape[1] * request->vae_scale_factor, request->width, request->height);
++        shape[0] = request->width / request->vae_scale_factor;
++        shape[1] = request->height / request->vae_scale_factor;
++        const auto upscaler = request->hires.upscaler;
++        const auto mode     = upscaler == SD_HIRES_UPSCALER_LATENT_NEAREST                                                            ? sd::ops::InterpolateMode::Nearest
++                              : upscaler == SD_HIRES_UPSCALER_LATENT_NEAREST_EXACT                                                     ? sd::ops::InterpolateMode::NearestExact
++                              : upscaler == SD_HIRES_UPSCALER_LATENT_BICUBIC || upscaler == SD_HIRES_UPSCALER_LATENT_BICUBIC_ANTIALIASED ? sd::ops::InterpolateMode::Bicubic
++                                                                                                                                       : sd::ops::InterpolateMode::Bilinear;
++        if (upscaler == SD_HIRES_UPSCALER_LANCZOS) {
++            // Real pictures, because the model's own numbers don't survive being stretched: walls got scribbles and a face aged.
++            const int64_t begin = ggml_time_ms();
++            auto pictures       = sd->decode_first_stage(video, true);
++            if (pictures.empty()) {
++                LOG_ERROR("failed to decode the small video for the second pass");
++                return false;
++            }
++            auto large = pictures.shape();
++            large[0]   = request->width;
++            large[1]   = request->height;
++            // The small encoder takes four pictures at a time. It was taught to expect the extra ones at the end: in front, the video comes
++            // three pictures too late for its sound.
++            const auto last = sd::ops::slice(pictures, 2, large[2] - 1, large[2]);
++            for (int i = 0; i < 3; ++i) {
++                pictures = sd::ops::concat(pictures, last, 2);
++            }
++            large[2] += 3;
++            const int64_t decoded = ggml_time_ms();
++            pictures   = sd::ops::clamp(sd::ops::interpolate(pictures, large, sd::ops::InterpolateMode::Lanczos), 0.0f, 1.0f);
++            const int64_t enlarged = ggml_time_ms();
++            video      = sd->encode_first_stage(pictures);
++            if (video.empty() || video.shape()[0] != shape[0] || video.shape()[1] != shape[1] || video.shape()[2] != shape[2]) {
++                LOG_ERROR("failed to encode the enlarged video for the second pass");
++                return false;
++            }
++            LOG_INFO("enlarged in %.2fs: decoding %.2fs, resizing %.2fs, encoding %.2fs", (ggml_time_ms() - begin) / 1000.f,
++                     (decoded - begin) / 1000.f, (enlarged - decoded) / 1000.f, (ggml_time_ms() - enlarged) / 1000.f);
++        } else {
++            video = sd::ops::interpolate(video, shape, mode, false, false);
++        }
++
++        if (sd_vid_gen_params->init_image.data) {
++            const auto picture = sd_image_to_tensor(sd_vid_gen_params->init_image, request->width, request->height);
++            auto encoded       = sd->encode_first_stage(picture.reshape({picture.shape()[0], picture.shape()[1], 1, picture.shape()[2], 1}));
++            if (encoded.empty()) {
++                LOG_ERROR("failed to encode the start picture for the second pass");
++                return false;
++            }
++            embeds->cond.c_ref_images = {encoded};
++            if (request->use_uncond) {
++                embeds->uncond.c_ref_images = {encoded};
++            }
++        }
++
++        std::vector<float> sigmas;
++        if (request->hires.custom_sigmas_count > 0) {
++            sigmas.assign(request->hires.custom_sigmas, request->hires.custom_sigmas + request->hires.custom_sigmas_count);
++        } else {
++            // The last steps of a short list that the model knows.
++            const int steps = request->hires.steps > 0 ? request->hires.steps : 2;
++            sigmas          = Kandinsky6::policy_schedule(std::max(6, 2 * steps), Kandinsky6::Config().shift);
++            sigmas.erase(sigmas.begin(), sigmas.end() - (steps + 1));
++        }
++
++        auto x     = pack_ltxav_audio_and_video_latents(video, sound);
++        auto noise = sd::Tensor<float>::randn_like(x, sd->rng);
++
++        const int64_t start = ggml_time_ms();
++        auto result         = sd->sample(sd->diffusion_model,
++                                         true,
++                                         x,
++                                         std::move(noise),
++                                         embeds->cond,
++                                         request->use_uncond ? embeds->uncond : SDCondition(),
++                                         embeds->img_uncond,
++                                         sd::Tensor<float>(),
++                                         0.f,
++                                         sd_vid_gen_params->sample_params.guidance,
++                                         resolve_eta(sd, sd_vid_gen_params->sample_params.eta, plan.sample_method),
++                                         sd_vid_gen_params->sample_params.shifted_timestep,
++                                         plan.sample_method,
++                                         sd->is_flow_denoiser(),
++                                         plan.extra_sample_args,
++                                         sigmas,
++                                         std::vector<sd::Tensor<float>>{},
++                                         RefImageParams(),
++                                         sd::Tensor<float>(),
++                                         sd::Tensor<float>(),
++                                         request->vace_strength,
++                                         latents.audio_length,
++                                         static_cast<float>(request->fps),
++                                         request->cache_params,
++                                         false);
++        if (result.empty()) {
++            LOG_ERROR("the second pass failed after %.2fs", (ggml_time_ms() - start) / 1000.f);
++            return false;
++        }
++        LOG_INFO("second pass completed with %zu steps, taking %.2fs", sigmas.size() - 1, (ggml_time_ms() - start) / 1000.f);
++        if (!sound.empty()) {
++            std::copy_n(sound.data(), sound.numel(), result.data() + video.numel());
++        }
++        *latent = std::move(result);
++        return true;
++    }
++
+     static sd_image_t* decode_video_outputs(StableDiffusionGGML* sd,
+                                             const GenerationRequest& request,
+                                             const sd::Tensor<float>& final_latent,
+@@ -1117,7 +1277,7 @@ namespace sd::pipeline {
              return nullptr;
          }
          sd::Tensor<float> video_latent = final_latent;
@@ -3357,7 +3598,48 @@ index cc979c0..3405808 100644
              video_latent.shape()[3] > sd->get_latent_channel()) {
              video_latent = sd::ops::slice(video_latent, 3, 0, sd->get_latent_channel());
          }
-@@ -1725,7 +1765,7 @@ namespace sd::pipeline {
+@@ -1439,7 +1599,13 @@ namespace sd::pipeline {
+         GenerationRequest request(sd, sd_vid_gen_params);
+         bool latent_upscale_enabled     = request.hires.enabled;
+         GenerationRequest hires_request = request;
+-        if (latent_upscale_enabled) {
++        const bool kandinsky_refine = latent_upscale_enabled && sd_version_is_kandinsky6(sd->version);
++        if (kandinsky_refine) {
++            if (request.hires.upscaler == SD_HIRES_UPSCALER_MODEL || request.hires.upscaler == SD_HIRES_UPSCALER_NEAREST) {
++                LOG_ERROR("The second pass of Kandinsky 6 needs Lanczos or one of the latent upscalers");
++                return false;
++            }
++        } else if (latent_upscale_enabled) {
+             if (!sd_version_is_ltxav(sd->version)) {
+                 LOG_ERROR("LTX latent spatial upscale is only supported for LTX video models");
+                 return false;
+@@ -1473,7 +1639,7 @@ namespace sd::pipeline {
+                                                                        request,
+                                                                        latents);
+         if (latent_upscale_enabled) {
+-            LOG_INFO("generate_video %dx%dx%d -> LTX latent spatial upscale",
++            LOG_INFO("generate_video %dx%dx%d -> latent spatial upscale",
+                      request.width,
+                      request.height,
+                      request.frames);
+@@ -1580,7 +1746,15 @@ namespace sd::pipeline {
+         }
+         LOG_INFO("sampling completed, taking %.2fs", (sampling_end - sampling_start) * 1.0f / 1000);
+ 
+-        if (latent_upscale_enabled) {
++        if (kandinsky_refine) {
++            if (sd->get_cancel_flag() == SD_CANCEL_ALL) {
++                LOG_ERROR("cancelling generation before the second pass");
++                return false;
++            }
++            if (!refine_kandinsky6(sd, sd_vid_gen_params, plan, latents, &hires_request, &embeds, &final_latent)) {
++                return false;
++            }
++        } else if (latent_upscale_enabled) {
+             if (sd->get_cancel_flag() == SD_CANCEL_ALL) {
+                 LOG_ERROR("cancelling generation before latent upscale");
+                 return false;
+@@ -1725,7 +1899,7 @@ namespace sd::pipeline {
          LOG_INFO("generating latent video completed, taking %.2fs", (latent_end - latent_start) * 1.0f / 1000);
  
          sd_audio_t* generated_audio = nullptr;
@@ -3366,7 +3648,7 @@ index cc979c0..3405808 100644
              latents.audio_length > 0 &&
              sd->audio_vae_model != nullptr) {
              if (sd->get_cancel_flag() == SD_CANCEL_ALL) {
-@@ -1738,6 +1778,10 @@ namespace sd::pipeline {
+@@ -1738,6 +1912,10 @@ namespace sd::pipeline {
                                      ? unpack_minimax_h3_audio_latent(final_latent,
                                                                       latents.audio_length,
                                                                       sd->get_latent_channel())

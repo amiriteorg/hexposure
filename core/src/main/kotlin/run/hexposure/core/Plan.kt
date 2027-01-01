@@ -69,7 +69,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
     data class Size(val width: Int, val height: Int)
 
     fun size(family: Family, quality: Quality, shape: Shape): Size {
-        val step = family.recipe.sizeStep * if (quality.secondPass) (family.recipe.secondPass?.scale ?: 1) else 1
+        val step = family.recipe.run { secondPass?.takeIf { quality.secondPass }?.sizeStep(sizeStep) ?: sizeStep }
         fun round(value: Double) = max(step, (value / step).roundToInt() * step)
         return Size(round(sqrt(quality.pixels * shape.ratio)), round(sqrt(quality.pixels / shape.ratio)))
     }
@@ -144,8 +144,8 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         }
         run += "prompt=${prompt(wish, recipe)}"
         if (family.can("negative") && cfg > 1.0 && wish.negative.isNotBlank()) run += "negative=${wish.negative.trim()}"
-        run += "width=${target.width / (second?.scale ?: 1)}"
-        run += "height=${target.height / (second?.scale ?: 1)}"
+        run += "width=${second?.before(target.width) ?: target.width}"
+        run += "height=${second?.before(target.height) ?: target.height}"
         run += "seed=${wish.seed}"
         run += "cfg=$cfg"
         (boost?.sampler ?: fast?.sampler ?: recipe.sampler)?.let { run += "sampler=$it" }
@@ -159,9 +159,8 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         (sigmas ?: recipe.shift?.let { spaced(steps, it) })?.let { run += "sigmas=$it" }
         if (twoParts) run += "high_noise_steps=$early"
         if (second != null) {
-            val model = files.first { it.first == "hires_model" }.second
             run += "hires=1"
-            run += "hires_model=${library.path(model).path}"
+            files.firstOrNull { it.first == "hires_model" }?.let { run += "hires_model=${library.path(it.second).path}" }
             run += "hires_scale=${second.scale}"
             run += "hires_sigmas=${second.sigmas}"
         }

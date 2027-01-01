@@ -127,7 +127,7 @@
     {
      "id": "kandinsky6-int8",
      "title": "Distilled, 8-bit",
-     "line": "10 steps.",
+     "line": "5 to 8 steps, and 2 more in the large size.",
      "ram": 12,
      "role": "diffusion",
      "file": {
@@ -194,6 +194,7 @@
     "steps": 10,
     "cfg": 1,
     "sampler": "euler",
+    "secondPass": {"scale": 1.5, "sigmas": "0.652,0.333,0.0"},
     "sizeStep": 16,
     "frameStep": 4,
     "fps": 24,
@@ -204,12 +205,12 @@
    },
    "qualities": [
     {"id": "quick", "title": "Quick", "pixels": 163840, "steps": 6},
-    {"id": "good", "title": "Good", "pixels": 245760},
-    {"id": "best", "title": "Best", "pixels": 393216}
+    {"id": "good", "title": "Good", "pixels": 368640, "steps": 5, "secondPass": true},
+    {"id": "best", "title": "Best", "pixels": 552960, "steps": 8, "secondPass": true}
    ],
    "seconds": [2, 3, 5],
    "abilities": ["start", "sound"],
-   "speed": {"pixels": 163840, "frames": 121, "steps": 10, "seconds": 470, "from": "guess"},
+   "speed": {"pixels": 163840, "frames": 121, "steps": 6, "seconds": 350, "from": "guess"},
    "civitai": [],
    "hub": ["kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers", "kandinskylab/Kandinsky-6.0-Lite-5s-Diffusers"]
   },

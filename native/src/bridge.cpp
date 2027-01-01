@@ -288,7 +288,7 @@ void fill_hires(const Settings& s, sd_hires_params_t& h, std::vector<float>& sig
     h.enabled = s.yes("hires", false);
     if (!h.enabled) return;
     h.model_path         = s.text("hires_model");
-    h.upscaler           = h.model_path ? SD_HIRES_UPSCALER_MODEL : SD_HIRES_UPSCALER_LATENT;
+    h.upscaler           = h.model_path ? SD_HIRES_UPSCALER_MODEL : SD_HIRES_UPSCALER_LANCZOS;
     h.scale              = s.real("hires_scale", 2.0f);
     h.steps              = s.number("hires_steps", 0);
     h.denoising_strength = s.real("hires_strength", h.denoising_strength);

@@ -69,8 +69,13 @@ class PlanTest {
     @Test fun everyFamilyHasGoodSizes() {
         for (family in catalogue.families) for (quality in family.qualities) for (shape in Shape.entries) {
             val size = planner.size(family, quality, shape)
-            val step = family.recipe.sizeStep * if (quality.secondPass) 2 else 1
+            val step = family.recipe.sizeStep
             assertTrue("${family.id} $size", size.width % step == 0 && size.height % step == 0)
+            family.recipe.secondPass?.takeIf { quality.secondPass }?.let { second ->
+                for (side in listOf(size.width, size.height)) {
+                    assertTrue("${family.id} $size", second.before(side) % step == 0 && second.before(side) * second.scale == side.toDouble())
+                }
+            }
             val off = (size.width.toLong() * size.height).toDouble() / quality.pixels
             assertTrue("${family.id} ${quality.id} $shape $size", off in 0.8..1.25)
         }
@@ -111,7 +116,16 @@ class PlanTest {
         val plan = planner.plan(wish("kandinsky6", "quick").copy(seconds = 3), onePlus15)
         assertEquals(Triple(544, 304, 73), Triple(plan.width, plan.height, plan.frames))
         assertEquals(listOf("6"), plan.run("steps")); assertEquals(6, plan.steps)
-        assertEquals(listOf("10"), planner.plan(wish("kandinsky6", "good"), onePlus15).run("steps"))
+        assertTrue(plan.run("hires").isEmpty()); assertEquals(0, plan.secondSteps)
+        // Good: small first, then half as large again. Kandinsky has no file of its own that enlarges.
+        val good = planner.plan(wish("kandinsky6", "good"), onePlus15)
+        assertEquals(816 to 432, good.width to good.height)
+        assertEquals(listOf("544", "288"), good.run("width") + good.run("height"))
+        assertEquals(listOf("1", "1.5"), good.run("hires") + good.run("hires_scale"))
+        assertTrue(good.run("hires_model").isEmpty())
+        assertEquals(5 to 2, good.steps to good.secondSteps)
+        assertEquals("0.652,0.333,0.0", good.run("hires_sigmas").single())
+        assertEquals(listOf("10"), planner.plan(wish("kandinsky6", "good").copy(steps = 10), onePlus15).run("steps"))
         assertEquals(listOf("12"), planner.plan(wish("kandinsky6", "quick").copy(steps = 12), onePlus15).run("steps"))
         // The engine has the list of steps that the model was distilled for, and uses it when nobody gives another one.
         assertTrue(plan.run("sigmas").isEmpty() && plan.run("scheduler").isEmpty() && plan.run("shift").isEmpty())
