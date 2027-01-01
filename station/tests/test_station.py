@@ -310,6 +310,24 @@ class Loads(Base):
         self.assertIsNotNone(self.station.shelf.get(d["item"]["file"]))
 
 
+class Lists(Base):
+    async def test_quick_changes_lose_nothing(self):
+        real = shelf.os.replace
+
+        def still(a, b):
+            """Windows' clock for files is coarse, so here it stands still."""
+            real(a, b)
+            shelf.os.utime(b, (1, 1))
+
+        shelf.os.replace = still
+        try:
+            for i in range(20):
+                self.own(f"x/{i}.safetensors", "lora", "zimage")
+        finally:
+            shelf.os.replace = real
+        self.assertEqual(len(self.station.shelf.items()), 20)
+
+
 class Take(Base):
     async def test_a_file_that_is_here_already_is_used_without_a_copy(self):
         file = self.home / "mine" / "Illustrious.safetensors"

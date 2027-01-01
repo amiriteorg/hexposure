@@ -77,6 +77,7 @@ class Shelf:
 
     def save(self, items):
         keep(self.list, items)
+        self.read = None  # Two quick changes can have the same time on Windows.
         self.items()
         self.changed()
 

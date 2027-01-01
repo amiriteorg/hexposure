@@ -22,7 +22,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, Downloads, Shelf, Trouble, header, kept
 from work import Work
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 PORT = 4390
 HERE = Path(__file__).resolve().parent
 log = logging.getLogger("hexposure")
@@ -50,7 +50,7 @@ class Station:
             web.delete("/v1/library", self.forget), web.get("/v1/follow", self.follow), web.post("/v1/jobs", self.add), web.put("/v1/pictures/{sha}", self.take),
             web.get("/v1/pictures/{sha}", self.have), web.post("/v1/jobs/{id}/stop", self.stop), web.get("/v1/preview", self.preview), web.get("/v1/made/{id}/{what}", self.result),
             web.post("/v1/made/{id}/got", self.got), web.post("/v1/downloads", self.fetch), web.post("/v1/downloads/{what}", self.change), web.post("/v1/rest", self.rest),
-            web.get("/v1/log", self.words),
+            web.get("/v1/log", self.words), web.post("/v1/update", self.update),
         ])
         app.on_startup.append(self.begin)
         app.on_cleanup.append(self.end)
@@ -200,10 +200,26 @@ class Station:
             await self.comfy.stop()
         return web.json_response({})
 
+    async def update(self, request):
+        """Runs the installer again. It gets the newest version of this program, and starts it in place of this one."""
+        now = self.work.now
+        if now and now["stage"] not in ("DONE", "STOPPED", "FAILED"):
+            raise Trouble("The computer is drawing. Wait until it is ready, then update.")
+        if sys.platform != "win32":
+            raise Trouble("This works on Windows only.")
+        with open(self.home / "update.log", "wb") as out:
+            subprocess.Popen(
+                ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "install.ps1"), "-Folder", str(self.home.parent), "-Name", self.config["name"], "-Port", str(self.config.get("port", PORT))],
+                stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
+            )
+        return web.json_response({})
+
     async def words(self, request):
         """For the report in the app's settings. No key and no description is ever written to these logs."""
-        own = (self.home / "station.log").read_text(encoding="utf-8", errors="replace")[-10_000:] if (self.home / "station.log").exists() else ""
-        return web.Response(text=f"Hexposure {VERSION} on {platform.platform()}, {self.card}\n-- station --\n{own}\n-- ComfyUI --\n{self.comfy.words()}")
+        def end(name):
+            return (self.home / name).read_text(encoding="utf-8", errors="replace")[-10_000:] if (self.home / name).exists() else ""
+
+        return web.Response(text=f"Hexposure {VERSION} on {platform.platform()}, {self.card}\n-- station --\n{end('station.log')}\n-- update --\n{end('update.log')}\n-- ComfyUI --\n{self.comfy.words()}")
 
 
 def card():

@@ -52,8 +52,12 @@ foreach ($tool in 'git', 'uv', 'tailscale', 'nvidia-smi') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is missing. Install it first, then run this again." }
 }
 $driver = (Ask nvidia-smi '--query-gpu=driver_version' '--format=csv,noheader').Trim().Split("`n")[0].Trim()
-$cuda = if ([int]$driver.Split('.')[0] -ge 580) { 'cu130' } else { 'cu126' }
-if ($cuda -eq 'cu126') { Write-Warning "The graphics driver $driver is old. It works, but slower. Install version 580 or newer with the NVIDIA app, then run this again." }
+$major = [int]$driver.Split('.')[0]
+if ($major -lt 570) { throw "The graphics driver $driver is too old. Install version 580 or newer with the NVIDIA app, then run this again." }
+# The last PyTorch for cu128 is 2.11.0. Older kinds have no code for RTX 50 cards.
+$cuda = if ($major -ge 580) { 'cu130' } else { 'cu128' }
+if ($cuda -eq 'cu128') { $Torch = '2.11.0' }
+if ($cuda -eq 'cu128') { Write-Warning "The graphics driver $driver is old. It works, but slower. Install version 580 or newer with the NVIDIA app, then run this again." }
 $tail = Ask tailscale status --json | ConvertFrom-Json
 $owner = $tail.User.($tail.Self.UserID.ToString()).LoginName
 $address = $tail.Self.DNSName.TrimEnd('.')
@@ -75,13 +79,14 @@ if (-not (Test-Path "$Folder\ComfyUI\.git")) { Run git clone --quiet --filter=bl
 else { Run git -C "$Folder\ComfyUI" fetch --quiet origin }
 Run git -C "$Folder\ComfyUI" -c advice.detachedHead=false checkout --quiet $ComfyVersion
 
-Step "Getting Python and PyTorch for driver $driver (about 3 GB, a few minutes)"
+Step "Getting Python and PyTorch for driver $driver (about 3 GB the first time, a few minutes)"
 Stop-Station
 $python = "$Folder\python\Scripts\python.exe"
 if (-not (Test-Path $python)) { Run uv venv --quiet --python 3.13 "$Folder\python" }
-Run uv pip install --quiet --python $python "torch==$Torch" torchvision --index-url "https://download.pytorch.org/whl/$cuda" --reinstall-package torch --reinstall-package torchvision
+$have = try { (Ask $python -c "import importlib.metadata as m; print(m.version('torch'))").Trim() } catch { '' }
+if ($have -ne "$Torch+$cuda") { Run uv pip install --quiet --python $python "torch==$Torch" torchvision --index-url "https://download.pytorch.org/whl/$cuda" --reinstall-package torch --reinstall-package torchvision }
 Run uv pip install --quiet --python $python -r "$Folder\ComfyUI\requirements.txt" certifi
-Run $python -c "import torch; assert torch.cuda.is_available(); print('PyTorch', torch.__version__, 'on', torch.cuda.get_device_name())"
+Run $python -c "import torch; assert torch.cuda.is_available(); x = torch.ones(8, 8, device='cuda'); assert x.mm(x).sum().item() == 512; print('PyTorch', torch.__version__, 'on', torch.cuda.get_device_name())"
 
 Step 'Connecting it'
 $data = "$Folder\data"
