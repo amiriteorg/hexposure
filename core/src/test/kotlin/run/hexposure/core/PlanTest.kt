@@ -119,6 +119,24 @@ class PlanTest {
         }
     }
 
+    @Test fun drawsInTwoStepsWithTheExtraFile() {
+        val ltx = catalogue.family("ltx25")!!
+        val extra = ltx.parts.first { it.role == "boost" }
+        val plan = planner.plan(wish("ltx25", "fast"), onePlus15)
+        assertEquals(listOf("1.0,0.909375,0.0"), plan.run("sigmas"))
+        assertEquals(listOf("euler_a"), plan.run("sampler"))
+        assertEquals(listOf("2"), plan.run("steps")); assertEquals(2, plan.steps); assertEquals(0, plan.secondSteps)
+        assertEquals("1.0|0|" + library.path(library.of(extra.file)!!).path, plan.run("lora").single())
+        assertEquals("HTP0=5.8", plan.open("max_vram"))
+        assertTrue(plan.seconds < planner.plan(wish("ltx25", "quick"), onePlus15).seconds)
+        assertTrue(planner.plan(wish("ltx25"), onePlus15).run("lora").isEmpty())
+        // The model is complete without it.
+        library.remove(library.of(extra.file)!!)
+        assertTrue(library.missing(ltx, ltx.variants.first()).isEmpty())
+        assertEquals(8, planner.plan(wish("ltx25", "quick"), onePlus15).steps)
+        assertTrue(assertThrows(CantPlan::class.java) { planner.plan(wish("ltx25", "fast"), onePlus15) }.message!!.contains("one more file"))
+    }
+
     @Test fun countsFramesTheWayTheModelsNeed() {
         assertEquals(listOf(49, 73, 121, 241), catalogue.family("ltx25")!!.seconds.map { planner.frames(catalogue.family("ltx25")!!, it) })
         assertEquals(81, planner.frames(catalogue.family("wan14b")!!, 5))

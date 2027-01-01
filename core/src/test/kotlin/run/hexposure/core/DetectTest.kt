@@ -67,11 +67,12 @@ class DetectTest {
             val seen = http.get(file.url, mapOf("Range" to "bytes=0-${Header.LIMIT}")).use { Detect.look(Header.read(BufferedInputStream(it.body, 1 shl 16)), file.name) }
             println("${file.name}: ${seen.kind} ${seen.role} ${seen.engine} ${seen.fit} ${seen.formats}")
             val fits = if (role == "vae" || role == "audio_vae" || role == "hires_model" || role == "upscaler") seen.fit != Fit.NO else seen.fit == Fit.FAST
+            if (role == "boost") { if (seen.kind != Kind.LORA) wrong += "${file.name}: $seen"; return }
             if (seen.role != role && !(role == "high_noise" && seen.role == "diffusion") || engine != null && seen.engine != engine || !fits) wrong += "${file.name}: $seen"
         }
         for (family in catalogue.families) {
             family.variants.forEach { check(it.file, it.role, family.engine) }
-            family.parts.forEach { check(it.file, it.role, if (it.role == "high_noise") family.engine else null) }
+            family.parts.forEach { check(it.file, it.role, if (it.role == "high_noise" || it.role == "boost") family.engine else null) }
         }
         catalogue.upscalers.forEach { check(it.file, "upscaler", null) }
         assertEquals(emptyList<String>(), wrong)

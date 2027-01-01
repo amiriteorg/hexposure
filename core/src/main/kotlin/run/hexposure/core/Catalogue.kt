@@ -69,9 +69,9 @@ data class Variant(
     val file: RemoteFile,
 )
 
-/** A file that the main model can't work without. `role` is the name of the engine setting it goes into. */
+/** A file that the main model needs. `role` is the name of the engine setting it goes into. With `extra`, it also works without, and this says what the file adds. */
 @Serializable
-data class Part(val role: String, val title: String, val file: RemoteFile)
+data class Part(val role: String, val title: String, val file: RemoteFile, val extra: String? = null)
 
 @Serializable
 data class RemoteFile(
@@ -107,6 +107,7 @@ data class Recipe(
     /** For models with even steps: how far these are moved towards the noise. */
     val shift: Double? = null,
     val secondPass: SecondPass? = null,
+    val boost: Boost? = null,
     val sizeStep: Int = 16,
     val frameStep: Int = 1,
     val fps: Int = 24,
@@ -124,7 +125,13 @@ data class SecondPass(val scale: Int, val sigmas: String) {
 }
 
 @Serializable
-data class Quality(val id: String, val title: String, val pixels: Long, val secondPass: Boolean = false)
+data class Quality(val id: String, val title: String, val pixels: Long, val secondPass: Boolean = false, val boost: Boolean = false)
+
+/** Fewer steps, with the LoRA that the family has as the part `boost`. */
+@Serializable
+data class Boost(val sampler: String, val sigmas: String) {
+    val steps: Int get() = sigmas.count { it == ',' }
+}
 
 /** One measured or guessed time, to scale from. */
 @Serializable

@@ -375,7 +375,8 @@ class EngineService : Service() {
     private val notes by lazy { getSystemService(NotificationManager::class.java) }
 
     private fun finished(job: Job, now: JobState) {
-        notes.notify(WORKING, note(now))
+        // The model stays in memory for a few minutes, in case another one is wanted.
+        notes.notify(WORKING, note(null))
         if (watched || now.stage == Stage.STOPPED) return
         try { unseen.writeText(json.encodeToString(JobState.serializer(), now)) } catch (e: Exception) { Log.e(TAG, "unseen", e) }
         val done = now.stage == Stage.DONE

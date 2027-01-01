@@ -81,7 +81,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
     }
 
     fun quality(family: Family, id: String): Quality =
-        family.qualities.firstOrNull { it.id == id } ?: family.qualities.getOrNull(1) ?: family.qualities.first()
+        family.qualities.firstOrNull { it.id == id } ?: family.qualities.firstOrNull { it.id == "good" } ?: family.qualities.first()
 
     /** `learned` is how much longer or shorter than expected this phone took before with this family. */
     fun plan(wish: Wish, phone: Phone, learned: Double? = null): Plan {
@@ -100,6 +100,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
             if (part.role == "hires_model") {
                 if (!quality.secondPass) continue
             }
+            if (part.role == "boost") continue
             val have = library.of(part.file) ?: throw CantPlan("${part.title} is missing. Open Models and finish the download.")
             files += part.role to have
         }
@@ -112,7 +113,15 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         // The finished pictures wait in memory twice, as the decoder's numbers and as plain colours.
         val finished = pixels * frames * 15
         val decode = pixels * recipe.decode
-        val sizes = files.map { it.first to it.second.size }
+        val boost = recipe.boost?.takeIf { quality.boost }
+        val loras = ArrayList<Pair<Double, File>>()
+        if (boost != null) {
+            val item = library.of(family.parts.first { it.role == "boost" }.file) ?: throw CantPlan("${quality.title} needs one more file. Get it in Models, under ${family.title}.")
+            loras += 1.0 to library.path(item)
+        }
+        for (lora in wish.loras) loras += lora.weight to File(library.folder, lora.file)
+        // A LoRA stays in memory next to the model that it changes.
+        val sizes = files.map { it.first to it.second.size } + ("lora" to library.all().filter { i -> loras.any { it.second == library.path(i) } }.sumOf { it.size })
         val decoder = sizes.filter { it.first in decoderRoles }.sumOf { it.second }
         val inParts = family.video && phone.npu != null && decoder + decode + finished > budget(phone)
         open += placement(sizes, phone, if (inParts) finished + (decode * PART * PART).toLong() else finished + decode)
@@ -122,7 +131,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         if (main.fit == Fit.CONVERTED || main.role == "model") recipe.weightType?.let { open += "weight_type=$it" }
 
         val fast = family.faster.firstOrNull { f -> f.match.any { m -> main.base.equals(m, true) || main.file.contains(m, true) } }
-        val steps = wish.steps ?: fast?.steps ?: recipe.steps
+        val steps = boost?.steps ?: wish.steps ?: fast?.steps ?: recipe.steps
         val cfg = wish.cfg ?: fast?.cfg ?: recipe.cfg
         val own = wish.steps != null && wish.steps != recipe.steps
         val second = recipe.secondPass?.takeIf { quality.secondPass }
@@ -139,14 +148,14 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         run += "height=${target.height / (second?.scale ?: 1)}"
         run += "seed=${wish.seed}"
         run += "cfg=$cfg"
-        (fast?.sampler ?: recipe.sampler)?.let { run += "sampler=$it" }
+        (boost?.sampler ?: fast?.sampler ?: recipe.sampler)?.let { run += "sampler=$it" }
         (fast?.scheduler ?: recipe.scheduler)?.let { run += "scheduler=$it" }
         recipe.shift?.let { run += "shift=$it" }
         // The engine adds the steps of both halves together.
         val twoParts = files.any { it.first == "high_noise" }
         val early = if (twoParts) steps / 2 else 0
         run += "steps=${steps - early}"
-        val sigmas = if (own) null else recipe.sigmas
+        val sigmas = boost?.sigmas ?: if (own) null else recipe.sigmas
         (sigmas ?: recipe.shift?.let { spaced(steps, it) })?.let { run += "sigmas=$it" }
         if (twoParts) run += "high_noise_steps=$early"
         if (second != null) {
@@ -157,7 +166,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
             run += "hires_sigmas=${second.sigmas}"
         }
         if (!family.video && wish.pictures.any { it.role == "start" }) run += "strength=${wish.strength}"
-        for (lora in wish.loras) for (stage in stages(lora.file, twoParts)) run += "lora=${lora.weight}|$stage|${File(library.folder, lora.file).path}"
+        for ((weight, file) in loras) for (stage in stages(file.name, twoParts)) run += "lora=$weight|$stage|${file.path}"
         run += "preview_every=1"
 
         // Large pictures are decoded in tiles, or the decoder alone would need several gigabytes.
@@ -208,7 +217,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
             max(text, drawing) + work <= budget -> out += "params_backend=te=disk,diffusion=disk,vae=disk"
             else -> {
                 out += "params_backend=te=disk,diffusion=disk,vae=disk"
-                out += "max_vram=HTP0=" + String.format(java.util.Locale.ROOT, "%.1f", budget / 1073741824.0)
+                out += "max_vram=HTP0=" + String.format(Locale.ROOT, "%.1f", (budget - files.filter { it.first == "lora" }.sumOf { it.second }) / 1073741824.0)
             }
         }
         return out

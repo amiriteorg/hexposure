@@ -40,9 +40,9 @@ class Library(val folder: File) {
     fun of(file: RemoteFile): Installed? =
         all().firstOrNull { file.sha256 != null && it.sha256 == file.sha256 } ?: all().firstOrNull { it.file == place(file) && it.size == file.size }
 
-    /** All files of a catalogue model: the main one, then its parts. */
+    /** All files that a catalogue model needs: the main one, then its parts. */
     fun missing(family: Family, variant: Variant?): List<RemoteFile> =
-        (listOfNotNull(variant?.file) + family.parts.map { it.file }).filter { of(it) == null }
+        (listOfNotNull(variant?.file) + family.parts.filter { it.extra == null }.map { it.file }).filter { of(it) == null }
 
     @Synchronized
     fun add(item: Installed) {

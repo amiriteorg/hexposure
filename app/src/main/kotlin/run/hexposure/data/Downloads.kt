@@ -25,6 +25,7 @@ import run.hexposure.core.Http
 import run.hexposure.core.Installed
 import run.hexposure.core.Kind
 import run.hexposure.core.Library
+import run.hexposure.core.Part
 import run.hexposure.core.RemoteFile
 import run.hexposure.core.Site
 import run.hexposure.core.Upscaler
@@ -106,6 +107,12 @@ class Downloads(
             val part = family.parts.firstOrNull { it.file == remote }
             add(remote, if (part != null) Library.item(family, part) else Library.item(family, variant))
         }
+        start()
+    }
+
+    /** An extra of a catalogue model. */
+    fun add(family: Family, part: Part) {
+        add(part.file, Library.item(family, part))
         start()
     }
 

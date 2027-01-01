@@ -77,6 +77,19 @@
       "sha256": "eb5a71fe4068ee87ccdb1c3aa635e547ca76bd2d30ae20ae889f2c325c0677e8",
       "gated": false
      }
+    },
+    {
+     "role": "boost",
+     "title": "Two-step drawing",
+     "extra": "Adds the quality Fast: two steps instead of eight. Best for videos from words; a start picture changes more.",
+     "file": {
+      "repo": "lvladikov/LTX-2.5-Stage1-Distill-2step-LoRA",
+      "path": "ltx25_stage1_distill_2step_rank_64_lora.safetensors",
+      "rev": "5951658527b95a6eb8a5ce0c39caee5f73ecd4a5",
+      "size": 1233502216,
+      "sha256": "6bd81f963e1d85833b8e10cd78bc32dcca448ce5376e04e5b6b069520f08a40c",
+      "gated": false
+     }
     }
    ],
    "recipe": {
@@ -85,11 +98,13 @@
     "sampler": "euler",
     "sigmas": "1.0,0.99375,0.9875,0.98125,0.975,0.909375,0.725,0.421875,0.0",
     "secondPass": {"scale": 2, "sigmas": "0.85,0.725,0.421875,0.0"},
+    "boost": {"sampler": "euler_a", "sigmas": "1.0,0.909375,0.0"},
     "sizeStep": 32, "decode": 3400,
     "frameStep": 8,
     "fps": 24
    },
    "qualities": [
+    {"id": "fast", "title": "Fast", "pixels": 344064, "boost": true},
     {"id": "quick", "title": "Quick", "pixels": 163840},
     {"id": "good", "title": "Good", "pixels": 344064, "secondPass": true},
     {"id": "best", "title": "Best", "pixels": 901120, "secondPass": true}

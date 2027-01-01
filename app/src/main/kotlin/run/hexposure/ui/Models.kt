@@ -109,6 +109,7 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
     val context = LocalContext.current
     val library = studio.app.library
     var variant by remember(family.id) { mutableStateOf(family.variants.firstOrNull { library.missing(family, it).isEmpty() } ?: suited(family, gigabytes)) }
+    val downloads by studio.app.downloads.items.collectAsStateWithLifecycle()
     val missing = library.missing(family, variant)
     val size = missing.sumOf { it.size }
     val short = size + Downloader.SPARE - library.folder.usableSpace
@@ -126,7 +127,7 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
         }
         Column {
             Line()
-            for ((title, file) in listOf("Model" to variant.file) + family.parts.map { it.title to it.file }) Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            for ((title, file) in listOf("Model" to variant.file) + family.parts.filter { it.extra == null }.map { it.title to it.file }) Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.bodyMedium)
                     Soft(file.repo, lines = 1)
@@ -134,6 +135,18 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
                 Soft(if (file in missing) Downloader.bytes(file.size) else "Here")
             }
             Line()
+            for (part in family.parts.filter { it.extra != null }) {
+                val here = library.of(part.file) != null
+                val coming = downloads.any { it.waits && it.sha256 == part.file.sha256 }
+                Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text("Extra: ${part.title}", style = MaterialTheme.typography.bodyMedium)
+                        Soft(part.extra.orEmpty())
+                    }
+                    if (here || coming) Soft(if (here) "Here" else "Downloading") else QuietButton("Get ${Downloader.bytes(part.file.size)}") { studio.app.downloads.add(family, part) }
+                }
+                Line()
+            }
         }
         Soft("Licence: ${family.licence.name}. ${family.licence.note.orEmpty()}", Modifier.clickable(role = Role.Button, onClickLabel = "Open the model's page") { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(family.licence.url))) })
         when {
