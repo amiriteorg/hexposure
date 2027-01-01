@@ -78,6 +78,25 @@ def build(family, job):
     return graph
 
 
+def own(nodes):
+    """Somebody's own workflow, as ComfyUI saves it for programs ("Export (API)"). What a node does is told from its kind."""
+    if not isinstance(nodes, dict) or not 1 <= len(nodes) <= 1000 or any(not isinstance(n, dict) or not isinstance(n.get("class_type"), str) for n in nodes.values()):
+        raise CantMake("This is not a workflow. In ComfyUI, choose Export (API) and take that file.")
+    graph = Graph()
+    graph.nodes = nodes
+    for name, node in nodes.items():
+        kind = node["class_type"]
+        graph.stages[name] = next((stage for word, stage in KINDS if word in kind), None)
+    return graph
+
+
+# The first word that is part of a node's kind says what it does.
+KINDS = [
+    ("Loader", "LOADING"), ("KSamplerSelect", None), ("Sampler", "DRAWING"), ("Decode", "DECODING"), ("Save", "SAVING"), ("CreateVideo", "SAVING"), ("TextEncode", "READING"),
+    ("TextGenerate", "READING"), ("ImageTo", "READING"), ("ImgTo", "READING"),
+]
+
+
 # What the recipes share
 
 def half(name):

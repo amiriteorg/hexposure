@@ -58,6 +58,11 @@ class Work:
 
     def prepare(self, ask):
         """Finds the files for a job, and builds its workflow."""
+        if ask.get("graph"):
+            try:
+                return recipes.own(ask["graph"])
+            except recipes.CantMake as e:
+                raise Trouble(str(e)) from None
         family, wish = self.families[ask["family"]], ask["wish"]
         main = self.shelf.get(wish["model"])
         if not main:
@@ -235,6 +240,8 @@ class Work:
         import av
         from PIL import Image
 
+        if file.suffix.lower() != (".mp4" if ask["video"] else ".png"):
+            raise Trouble(f"The workflow made a {file.suffix} file. The app takes PNG pictures and MP4 videos.")
         to = self.made / (ask["id"] + file.suffix.lower())
         file.replace(to)
         frames, fps, sound = 1, 0, False

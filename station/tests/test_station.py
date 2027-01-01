@@ -17,6 +17,7 @@ from aiohttp.test_utils import TestClient, TestServer, unused_port
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
+import recipes  # noqa: E402
 import shelf  # noqa: E402
 import station as program  # noqa: E402
 
@@ -150,6 +151,18 @@ class Jobs(Base):
         # Another request for the same job, after an answer that got lost on the way, must not draw it again.
         await self.send(self.ask("j1", "zimage", model))
         self.assertEqual(self.station.work.queue, [])
+
+    async def test_somebodys_own_workflow(self):
+        model = self.family("zimage")
+        own = {**self.ask("o1", "zimage", "gone/model.safetensors", prompt="not used"), "graph": recipes.build("zimage", recipes.Job(
+            self.ask("o1", "zimage", model, prompt="a cat"), "m.safetensors", {"llm": "l.safetensors", "vae": "v.safetensors"}, [], {}, self.station.work.families["zimage"],
+        )).nodes}
+        await self.send(own)
+        seen = await self.until(over("o1"))
+        self.assertLessEqual({"DRAWING", "DECODING", "DONE"}, {s["now"]["stage"] for s in seen if s["now"]})
+        for nonsense in ([], {"1": "x"}, {"1": {"inputs": {}}}):
+            reply = await self.client.post("/v1/jobs", json={**own, "id": "o2", "graph": nonsense or "x"})
+            self.assertEqual(reply.status, 409, await reply.text())
 
     async def test_a_video_with_its_facts(self):
         model = self.family("wan14b_words")

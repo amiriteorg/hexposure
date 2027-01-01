@@ -98,11 +98,12 @@ def make(station, family, args):
         item = next(i for i in library if i["kind"] == "LORA" and name.lower() in (i["title"] + i["file"]).lower())
         loras.append({"file": item["file"], "title": item["title"], "weight": float(weight or 1)})
     number = time.strftime("%Y%m%d-%H%M%S-000")
+    graph = json.loads(Path(args.graph).read_text()) if args.graph else None
     wish = {"family": family["id"], "model": model["file"], "prompt": args.words, "negative": args.negative, "quality": quality["id"], "seed": args.seed, "steps": args.steps, "loras": loras, "improve": args.improve}
     began = time.time()
     station.ask("POST", "/v1/jobs", {
         "id": number, "from": "terminal", "title": args.words[:60], "video": video, "width": width, "height": height, "frames": frames, "fps": fps, "family": family["id"], "model": model["title"],
-        "expected": 0, "pictures": pictures, "wish": wish,
+        "expected": 0, "pictures": pictures, "wish": wish, **({"graph": graph} if graph else {}),
     }).close()
     print(f"{family['title']}, {width} x {height}, {frames} pictures", flush=True)
     stage = None
@@ -141,7 +142,7 @@ def main():
     one = what.add_parser("make")
     one.add_argument("family")
     one.add_argument("words")
-    for name, value in (("quality", "good"), ("shape", "16:9"), ("negative", ""), ("out", "out/station"), ("model", None), ("start", None), ("end", None)):
+    for name, value in (("quality", "good"), ("shape", "16:9"), ("negative", ""), ("out", "out/station"), ("model", None), ("start", None), ("end", None), ("graph", None)):
         one.add_argument("--" + name, default=value)
     for name, value in (("seconds", 5), ("seed", 7), ("steps", None)):
         one.add_argument("--" + name, type=int, default=value)
