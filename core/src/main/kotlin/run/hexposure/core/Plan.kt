@@ -109,9 +109,10 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         files.filter { it.first != "hires_model" }.forEach { (role, item) -> open += "$role=${library.path(item).path}" }
         val target = size(family, quality, wish.shape)
         val frames = frames(family, wish.seconds)
+        val settle = if (wish.pictures.any { it.role == "start" }) 0 else recipe.settle
         val pixels = target.width.toLong() * target.height
         // The finished pictures wait in memory twice, as the decoder's numbers and as plain colours.
-        val finished = pixels * frames * 15
+        val finished = pixels * (frames + settle) * 15
         val decode = pixels * recipe.decode
         val boost = recipe.boost?.takeIf { quality.boost }
         val loras = ArrayList<Pair<Double, File>>()
@@ -139,7 +140,8 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         val run = ArrayList<String>()
         if (family.video) {
             run += "video=1"
-            run += "frames=$frames"
+            run += "frames=${frames + settle}"
+            if (settle > 0) run += "skip=$settle"
             run += "fps=${recipe.fps}"
         }
         run += "prompt=${prompt(wish, recipe)}"
@@ -176,7 +178,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
             recipe.decodeStep?.let { run += "vae_tiling_args=temporal_tile_frames=$it" }
             if (inParts) { run += "vae_tiling=1"; run += "vae_part=${PART}x$PART" }
         }
-        val (seconds, from) = estimate(family, pixels, frames, steps, second, learned, files.sumOf { it.second.size }, wish)
+        val (seconds, from) = estimate(family, pixels, frames + settle, steps, second, learned, files.sumOf { it.second.size }, wish)
         return Plan(open, run, target.width, target.height, frames, recipe.fps, steps, second?.steps ?: 0, seconds, from)
     }
 

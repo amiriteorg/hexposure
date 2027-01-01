@@ -3,6 +3,7 @@
 #include <android/log.h>
 #include <jni.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -537,7 +538,13 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_run(JNIEnv* env, jclass,
         ok = safely("picture", false, [&] { return generate_image(ctx, &p, &out, &count); });
     }
 
-    for (int i = 0; ok && i < count; ++i) {
+    // Some video models need a few pictures to settle. Those are made and not shown.
+    const int skip = std::min(std::max(0, s.number("skip", 0)), std::max(0, count - 1));
+    for (int i = 0; ok && i < skip; ++i) {
+        free(out[i].data);
+        out[i].data = nullptr;
+    }
+    for (int i = skip; ok && i < count; ++i) {
         if (out[i].data == nullptr) continue;
         jbyteArray rgb = write_picture(env, out[i]);
         if (rgb == nullptr) {
@@ -545,14 +552,14 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_run(JNIEnv* env, jclass,
             ok = false;
             break;
         }
-        env->CallVoidMethod(target, listener.frame, i, count, static_cast<jint>(out[i].width), static_cast<jint>(out[i].height), rgb);
+        env->CallVoidMethod(target, listener.frame, i - skip, count - skip, static_cast<jint>(out[i].width), static_cast<jint>(out[i].height), rgb);
         env->DeleteLocalRef(rgb);
         free(out[i].data);  // 121 frames are heavy, so give each back as soon as it is handed over
         out[i].data = nullptr;
         listener.check();
     }
     if (out) free_sd_images(out, count);
-    return ok ? count : 0;
+    return ok ? count - skip : 0;
 }
 
 JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_upscale(JNIEnv* env, jclass, jstring model, jstring backend, jint threads,

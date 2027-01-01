@@ -698,7 +698,7 @@ index e01273b..ba1c341 100644
                                  k->type == v->type &&
                                  neq1 >= Q_TILE_SZ);
 diff --git a/src/ggml-hexagon/ggml-hexagon.cpp b/src/ggml-hexagon/ggml-hexagon.cpp
-index edad06a..92a850f 100644
+index edad06a..ccc513c 100644
 --- a/src/ggml-hexagon/ggml-hexagon.cpp
 +++ b/src/ggml-hexagon/ggml-hexagon.cpp
 @@ -6,6 +6,7 @@
@@ -1033,7 +1033,15 @@ index edad06a..92a850f 100644
      if (!src || !theta || src->type != GGML_TYPE_F32 ||
          theta->type != GGML_TYPE_F32 || op->type != GGML_TYPE_F32) {
          return false;
-@@ -6574,6 +6661,7 @@ static ggml_status ggml_backend_hexagon_graph_compute(ggml_backend_t backend, gg
+@@ -6238,6 +6325,7 @@ static htp_op_code op_remap_to_htp(const ggml_tensor * t) {
+     switch (t->op) {
+         case GGML_OP_CONV_1D_DIRECT:  return HTP_OP_CONV_1D_DIRECT;
+         case GGML_OP_ANTIALIAS_SNAKE: return HTP_OP_ANTIALIAS_SNAKE;
++        case GGML_OP_CONV_2D_DW:      return HTP_OP_CONV_2D_DW;
+         case GGML_OP_VSA:             return HTP_OP_VSA;
+         case GGML_OP_FLASH_ATTN_EXT:  return HTP_OP_FLASH_ATTN_EXT;
+         case GGML_OP_MUL_MAT:         return HTP_OP_MUL_MAT;
+@@ -6574,6 +6662,7 @@ static ggml_status ggml_backend_hexagon_graph_compute(ggml_backend_t backend, gg
      }
  
      // Queue and execute
@@ -1041,7 +1049,7 @@ index edad06a..92a850f 100644
      for (const auto & node : *nodes_ptr) {
          sess->enqueue_op(node);
      }
-@@ -7314,6 +7402,7 @@ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, cons
+@@ -7314,6 +7403,7 @@ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, cons
              const int group = ggml_get_op_params_i32(op, 0);
              supp = sess->n_hmx != 0 && ggml_hexagon_is_convrot_weight(op->src[0]) &&
                     (group == 4 || group == 16 || group == 64 || group == 256) &&
@@ -1049,7 +1057,25 @@ index edad06a..92a850f 100644
                     (!ggml_get_op_params_i32(op, 2) || op->ne[0] % 64 == 0) &&
                     ggml_is_contiguous(op->src[1]) && ggml_is_contiguous(op->src[2]) &&
                     (!op->src[3] || ggml_is_contiguous(op->src[3])) &&
-@@ -7778,8 +7867,76 @@ static ggml_backend_buffer_type_t ggml_backend_hexagon_split_buffer_type(int mai
+@@ -7416,6 +7506,17 @@ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, cons
+                    op->ne[0] == x->ne[0] * stride && (transposed ? dil == 1 && op->ne[1] % 2 == 0 : stride == 1);
+             break;
+         }
++        case GGML_OP_CONV_2D_DW: {
++            const ggml_tensor * w = op->src[0];
++            const ggml_tensor * x = op->src[1];
++            const auto at = [&](int i) { return ggml_get_op_params_i32(op, i); };
++            const size_t rows = w->ne[1] * ((x->ne[0] + 63) / 64 * 64 + 32 + w->ne[0] * 32) * sizeof(float);
++            supp = x->type == GGML_TYPE_F32 && w->type == GGML_TYPE_F32 && op->type == GGML_TYPE_F32 &&
++                   ggml_is_contiguous(x) && ggml_is_contiguous(w) && ggml_is_contiguous(op) &&
++                   at(0) == 1 && at(1) == 1 && at(4) == 1 && at(5) == 1 && ggml_are_same_shape(x, op) &&
++                   w->ne[0] <= 32 && at(3) < w->ne[1] && rows * sess->n_threads <= sess->vtcm_size;
++            break;
++        }
+         case GGML_OP_ANTIALIAS_SNAKE:
+             supp = ggml_nelements(op->src[3]) == 12 && ggml_nelements(op->src[4]) == 12;
+             for (int i = 0; i < 5 && supp; ++i) {
+@@ -7778,8 +7879,76 @@ static ggml_backend_buffer_type_t ggml_backend_hexagon_split_buffer_type(int mai
      return &dev_ctx->buffer_type;
  }
  
@@ -1126,7 +1152,7 @@ index edad06a..92a850f 100644
      if (strcmp(name, "ggml_backend_split_buffer_type") == 0) {
          return (void *) ggml_backend_hexagon_split_buffer_type;
      }
-@@ -7934,6 +8091,7 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+@@ -7934,6 +8103,7 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
      const char * str_mbuf     = getenv("GGML_HEXAGON_MBUF");
      const char * str_optrace  = getenv("GGML_HEXAGON_OPTRACE");
      const char * str_hostbuf  = getenv("GGML_HEXAGON_HOSTBUF");
@@ -1134,7 +1160,7 @@ index edad06a..92a850f 100644
  
      // Init Arch first since it affects other defaults
      if (!str_arch) {
-@@ -7969,6 +8127,9 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
+@@ -7969,6 +8139,9 @@ static void ggml_hexagon_init(ggml_backend_reg * reg) {
      opt_opbatch   = str_opbatch  ? strtoul(str_opbatch, NULL, 0)          : opt_opbatch;
      opt_opqueue   = str_opqueue  ? strtoul(str_opqueue, NULL, 0)          : opt_opqueue;
      opt_optrace   = str_optrace  ? strtoul(str_optrace, NULL, 0)          : (opt_opbatch * 256);
@@ -1144,6 +1170,109 @@ index edad06a..92a850f 100644
      opt_oppoll    = str_oppoll   ? strtoul(str_oppoll,  NULL, 0)          : opt_oppoll;
      opt_opfusion  = str_opfusion ? atoi(str_opfusion)                     : opt_opfusion;
      opt_profile   = str_profile  ? atoi(str_profile)                      : 0;
+diff --git a/src/ggml-hexagon/htp/CMakeLists.txt b/src/ggml-hexagon/htp/CMakeLists.txt
+index 9aa0f8f..47f6888 100644
+--- a/src/ggml-hexagon/htp/CMakeLists.txt
++++ b/src/ggml-hexagon/htp/CMakeLists.txt
+@@ -27,6 +27,7 @@ add_library(${HTP_LIB} SHARED
+     flash-attn-ops.c
+     vsa-ops.c
+     audio-ops.c
++    conv2d-dw-ops.c
+     gated-delta-net-ops.c
+     binary-ops.c
+     unary-ops.c
+diff --git a/src/ggml-hexagon/htp/conv2d-dw-ops.c b/src/ggml-hexagon/htp/conv2d-dw-ops.c
+new file mode 100644
+index 0000000..9c4633c
+--- /dev/null
++++ b/src/ggml-hexagon/htp/conv2d-dw-ops.c
+@@ -0,0 +1,85 @@
++#include "htp-ctx.h"
++#include "htp-tensor.h"
++#include "hvx-utils.h"
++#include "hex-utils.h"
++
++// A small filter for each channel on its own, with zeros around the picture. Each thread keeps the rows that the filter touches in the
++// fast memory, with their border, and replaces the oldest one for each new row.
++enum { AHEAD = 16 };
++
++static inline size_t dw_pitch(const struct htp_ops_context * op) {
++    return hex_round_up(op->src[1]->ne[0], 64) + 32;  // two vectors are read at once, and a filter of up to 32 more
++}
++
++static inline size_t dw_scratch(const struct htp_ops_context * op) {
++    const size_t kw = op->src[0]->ne[0], kh = op->src[0]->ne[1];
++    return (kh * dw_pitch(op) + kh * kw * 32) * sizeof(float);
++}
++
++static inline void dw_clear(float * x, size_t n) {
++    for (size_t i = 0; i < n; i += 32) hvx_vmem(x + i) = Q6_V_vzero();
++}
++
++static void conv_2d_dw(unsigned nth, unsigned ith, void * data) {
++    struct htp_ops_context * op = data;
++    const int w = op->src[1]->ne[0], h = op->src[1]->ne[1];
++    const int channels = op->src[1]->ne[2], planes = channels * op->src[1]->ne[3];
++    const int kw = op->src[0]->ne[0], kh = op->src[0]->ne[1];
++    const int px = op->op_params[2], py = op->op_params[3];
++    const size_t pitch = dw_pitch(op);
++
++    HVX_Vector * taps = (HVX_Vector *) (op->ctx->vtcm_base + ith * dw_scratch(op));
++    float * rows = (float *) (taps + kh * kw);
++
++    const int first = planes * ith / nth, last = planes * (ith + 1) / nth;
++    for (int p = first; p < last; ++p) {
++        const float * filter = (const float *) op->src[0]->data + (size_t) (p % channels) * kw * kh;
++        const float * src = (const float *) op->src[1]->data + (size_t) p * w * h;
++        float * dst = (float *) op->dst->data + (size_t) p * w * h;
++        hex_l2fetch(src, w * sizeof(float), w * sizeof(float), hex_smin(h, 2 * AHEAD));
++
++        for (int i = 0; i < kh * kw; ++i) taps[i] = hvx_vec_splat_f32(filter[i]);
++        dw_clear(rows, kh * pitch);
++        for (int y = 0; y < kh - 1 - py; ++y) {
++            if (y < h) hvx_copy_f32_uu((uint8_t *) (rows + ((y + py) % kh) * pitch + px), (const uint8_t *) (src + (size_t) y * w), w);
++        }
++
++        for (int y = 0; y < h; ++y) {
++            if (y % AHEAD == 0 && y + 2 * AHEAD < h) {
++                hex_l2fetch(src + (size_t) (y + 2 * AHEAD) * w, w * sizeof(float), w * sizeof(float), hex_smin(AHEAD, h - y - 2 * AHEAD));
++            }
++            const int next = y + kh - 1 - py;
++            float * newest = rows + ((y + kh - 1) % kh) * pitch;
++            if (next < h) hvx_copy_f32_uu((uint8_t *) (newest + px), (const uint8_t *) (src + (size_t) next * w), w);
++            else dw_clear(newest, pitch);
++
++            float * out = dst + (size_t) y * w;
++            for (int x = 0; x < w; x += 64) {
++                // Two vectors side by side, so that a sum isn't needed again right after it was made.
++                const float * r = rows + (y % kh) * pitch + x;
++                hvx_acc_t a = hvx_acc_mul_f32(hvx_vmemu(r), taps[0]);
++                hvx_acc_t b = hvx_acc_mul_f32(hvx_vmemu(r + 32), taps[0]);
++                for (int j = 0; j < kh; ++j) {
++                    r = rows + ((y + j) % kh) * pitch + x;
++                    const HVX_Vector * t = taps + j * kw;
++                    for (int i = j ? 0 : 1; i < kw; ++i) {
++                        a = hvx_acc_add(a, hvx_acc_mul_f32(hvx_vmemu(r + i), t[i]));
++                        b = hvx_acc_add(b, hvx_acc_mul_f32(hvx_vmemu(r + i + 32), t[i]));
++                    }
++                }
++                const int left = w - x;
++                if (left >= 32) hvx_vmemu(out + x) = hvx_acc_finish(a);
++                else hvx_vec_store_u(out + x, left * sizeof(float), hvx_acc_finish(a));
++                if (left >= 64) hvx_vmemu(out + x + 32) = hvx_acc_finish(b);
++                else if (left > 32) hvx_vec_store_u(out + x + 32, (left - 32) * sizeof(float), hvx_acc_finish(b));
++            }
++        }
++    }
++}
++
++int op_conv_2d_dw(struct htp_ops_context * op) {
++    if (op->flags & HTP_OPFLAGS_SKIP_COMPUTE) return HTP_STATUS_OK;
++    if (op->n_threads * dw_scratch(op) > op->ctx->vtcm_size) return HTP_STATUS_VTCM_TOO_SMALL;
++    work_queue_run(op->ctx->work_queue, conv_2d_dw, op, op->n_threads);
++    return HTP_STATUS_OK;
++}
 diff --git a/src/ggml-hexagon/htp/conv2d-ops.c b/src/ggml-hexagon/htp/conv2d-ops.c
 index fe88caf..a4f386a 100644
 --- a/src/ggml-hexagon/htp/conv2d-ops.c
@@ -1401,7 +1530,7 @@ index 9a2adb6..7546ac4 100644
              for (uint32_t wj = 0, part = 0; wj < width; wj += wb, ++part, weight_slot ^= 1) {
                  struct w8a8_panel job = output;
 diff --git a/src/ggml-hexagon/htp/htp-ctx.h b/src/ggml-hexagon/htp/htp-ctx.h
-index 15692a9..44e1077 100644
+index 15692a9..6084f15 100644
 --- a/src/ggml-hexagon/htp/htp-ctx.h
 +++ b/src/ggml-hexagon/htp/htp-ctx.h
 @@ -124,6 +124,7 @@ struct htp_context {
@@ -1411,6 +1540,26 @@ index 15692a9..44e1077 100644
 +    atomic_bool            hold;       // wait before the next op (see htp_iface_power)
      size_t                 footprint;
  };
+ 
+@@ -165,6 +166,7 @@ int op_rope(struct htp_ops_context * octx);
+ int op_vsa(struct htp_ops_context * octx);
+ int op_conv_1d_direct(struct htp_ops_context * octx);
+ int op_antialias_snake(struct htp_ops_context * octx);
++int op_conv_2d_dw(struct htp_ops_context * octx);
+ int op_flash_attn_ext(struct htp_ops_context * octx);
+ int op_set_rows(struct htp_ops_context * octx);
+ int op_get_rows(struct htp_ops_context * octx);
+diff --git a/src/ggml-hexagon/htp/htp-ops.h b/src/ggml-hexagon/htp/htp-ops.h
+index 3873bbf..0a7f313 100644
+--- a/src/ggml-hexagon/htp/htp-ops.h
++++ b/src/ggml-hexagon/htp/htp-ops.h
+@@ -117,6 +117,7 @@ enum htp_op_code {
+     HTP_OP_VSA,
+     HTP_OP_CONV_1D_DIRECT,
+     HTP_OP_ANTIALIAS_SNAKE,
++    HTP_OP_CONV_2D_DW,
+     HTP_OP_SIN,
+     HTP_OP_COS,
  
 diff --git a/src/ggml-hexagon/htp/htp_iface.idl b/src/ggml-hexagon/htp/htp_iface.idl
 index 47693d8..ab5e339 100644
@@ -1433,7 +1582,7 @@ index 47693d8..ab5e339 100644
  
  #endif /* HTP_IDL */
 diff --git a/src/ggml-hexagon/htp/main.c b/src/ggml-hexagon/htp/main.c
-index f295ceb..a5f9f4f 100644
+index f295ceb..3c4767f 100644
 --- a/src/ggml-hexagon/htp/main.c
 +++ b/src/ggml-hexagon/htp/main.c
 @@ -319,7 +319,100 @@ static void htp_main_thread(void * context);
@@ -1631,7 +1780,16 @@ index f295ceb..a5f9f4f 100644
  
      if (!use_callbacks) {
          // Start main compute thread
-@@ -1122,6 +1149,24 @@ static int proc_op_req(struct htp_ops_context * octx, struct htp_buf_desc * bufs
+@@ -848,6 +875,8 @@ static int execute_op(struct htp_ops_context * octx) {
+             return op_conv_1d_direct(octx);
+         case HTP_OP_ANTIALIAS_SNAKE:
+             return op_antialias_snake(octx);
++        case HTP_OP_CONV_2D_DW:
++            return op_conv_2d_dw(octx);
+         case HTP_OP_VSA:
+             return op_vsa(octx);
+ 
+@@ -1122,6 +1151,24 @@ static int proc_op_req(struct htp_ops_context * octx, struct htp_buf_desc * bufs
      return octx->status;
  }
  
@@ -1656,7 +1814,7 @@ index f295ceb..a5f9f4f 100644
  static void process_opbatch(struct htp_context * ctx, const struct htp_opbatch_req * req, const struct dspqueue_buffer * dbuf) {
      dspqueue_t queue = ctx->dsp_queue;
      int err;
-@@ -1194,6 +1239,10 @@ static void process_opbatch(struct htp_context * ctx, const struct htp_opbatch_r
+@@ -1194,6 +1241,10 @@ static void process_opbatch(struct htp_context * ctx, const struct htp_opbatch_r
      for (uint32_t i = 0; i < n_ops; i++) {
          struct profile_data prof;
  

@@ -51,7 +51,7 @@ const char* op_name(uint32_t op) {
         "L2_NORM", "GATED_DELTA_NET", "TRI", "PAD", "NORM", "CONCAT", "CLAMP", "LEAKY_RELU", "IM2COL", "FENCE",
         "ALLREDUCE", "ALLREDUCE_ADD", "SWIGLU_CLAMP", "MDEV_GROUP", "QKNORM_ROPE", "CONV_2D", "GROUP_NORM",
         "MUL_MAT_SEGMENTED", "RMS_NORM_MUL_SILU", "MODULATE", "GATED_RESIDUAL", "MUL_MAT_CONVROT", "MEAN", "VSA",
-        "CONV_1D_DIRECT", "ANTIALIAS_SNAKE", "SIN", "COS"};
+        "CONV_1D_DIRECT", "ANTIALIAS_SNAKE", "CONV_2D_DW", "SIN", "COS"};
     static_assert(sizeof(names) / sizeof(*names) == HTP_OP_INVALID, "keep this list like enum htp_op_code");
     return op < HTP_OP_INVALID ? names[op] : "?";
 }
@@ -88,7 +88,14 @@ double macs_of(const htp_op_desc& o, const htp_tensor* t) {
             const htp_tensor *q = src(0), *k = src(1);
             return q && k ? 2.0 * q->ne[0] * q->ne[1] * q->ne[2] * q->ne[3] * k->ne[1] : 0;
         }
-        case HTP_OP_CONV_2D: return src(0) ? out * src(0)->ne[0] * src(0)->ne[1] * src(0)->ne[2] : 0;
+        case HTP_OP_CONV_2D: {
+            const htp_tensor* k = src(0);
+            if (!k) return 0;
+            const double area = double(k->ne[0]) * k->ne[1];
+            // Pictures: [w, h, in, out] gives [w, h, out, frames]. Video: [w, h, t, in * out] gives [w, h, frames, out].
+            return out * area * (k->ne[3] == d->ne[2] ? k->ne[2] : double(k->ne[2]) * k->ne[3] / d->ne[3]);
+        }
+        case HTP_OP_CONV_2D_DW: return src(0) ? out * src(0)->ne[0] * src(0)->ne[1] : 0;
         default: return 0;
     }
 }

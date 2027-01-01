@@ -92,14 +92,16 @@ class PlanTest {
         val wan = planner.plan(wish("wan5b").copy(shape = Shape.PORTRAIT), onePlus15)
         assertEquals(544 to 736, wan.width to wan.height)
         assertEquals(listOf("1"), wan.run("vae_temporal_tiling"))
-        assertEquals(listOf("temporal_tile_frames=1"), wan.run("vae_tiling_args"))
+        assertEquals(listOf("temporal_tile_frames=2"), wan.run("vae_tiling_args"))
         assertTrue(wan.run("vae_tiling").isEmpty())
         // The drawing model makes room before the decoder begins.
         assertEquals("te=disk,diffusion=disk,vae=disk", wan.open("params_backend"))
         assertEquals(null, wan.open("max_vram"))
-        val best = planner.plan(wish("wan5b", "best"), onePlus15)
-        assertEquals(listOf("1"), best.run("vae_tiling"))
-        assertEquals(listOf("0.625x0.625"), best.run("vae_part"))
+        // The large decoder needed pieces for the largest size. The one that took its place doesn't.
+        assertTrue(planner.plan(wish("wan5b", "best"), onePlus15).run("vae_tiling").isEmpty())
+        val large = planner.plan(wish("ltx25", "best").copy(seconds = 10), onePlus15)
+        assertEquals(listOf("1"), large.run("vae_tiling"))
+        assertEquals(listOf("0.625x0.625"), large.run("vae_part"))
         assertEquals(listOf("1"), planner.plan(wish("ltx25", "best").copy(seconds = 10), onePlus15).run("vae_temporal_tiling"))
         assertTrue(planner.plan(wish("klein4"), onePlus15).run("vae_temporal_tiling").isEmpty())
     }
@@ -109,6 +111,17 @@ class PlanTest {
         assertEquals(listOf("lcm"), plan.run("sampler"))
         assertEquals(listOf("1.0,0.757,0.522,0.0"), plan.run("sigmas"))
         assertEquals(3, plan.steps)
+    }
+
+    /** The first pictures of a clip from words come out too hard and colourful, so they are made and left out. */
+    @Test fun leavesOutThePicturesBeforeTheModelSettles() {
+        val words = planner.plan(wish("wan5b"), onePlus15)
+        assertEquals(121, words.frames)
+        assertEquals(listOf("125", "4"), words.run("frames") + words.run("skip"))
+        val picture = planner.plan(wish("wan5b").copy(pictures = listOf(Given("start", "fox.png"))), onePlus15)
+        assertEquals(listOf("121"), picture.run("frames") + picture.run("skip"))
+        // The full file reads the start picture, the super decoder makes the video.
+        assertTrue(words.open("vae")!!.endsWith("wan2.2_vae.safetensors") && words.open("tae")!!.endsWith("taew2_2_super.safetensors"))
     }
 
     @Test fun plansKandinsky() {

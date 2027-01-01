@@ -118,6 +118,8 @@ data class Recipe(
     val decode: Int = 0,
     /** How many of the model's own pictures the decoder takes at once, where its usual number needs too much memory. */
     val decodeStep: Int? = null,
+    /** Pictures that the model needs to settle, when it starts from words. They are made and left out. */
+    val settle: Int = 0,
     /** What the model wants to see before and after words that somebody says. */
     val speech: List<String>? = null,
     /** The same around a description of what is heard. */

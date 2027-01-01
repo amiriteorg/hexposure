@@ -250,6 +250,23 @@ int main(int argc, char** argv) {
             return ggml_conv_2d_direct(g.ctx, w, ggml_pad_ext(g.ctx, x, 1, int(width % 2), 1, 0, 0, 0, 0, 0), 2, 2, 0, 0, 1, 1);
         });
 
+    // Each channel on its own. Widths and heights around one vector, two vectors and the size of the filter.
+    struct Alone { int64_t size, width, height; };
+    for (const Alone s : {Alone{7, 34, 46}, Alone{7, 3, 2}, Alone{7, 32, 5}, Alone{7, 65, 20}, Alone{7, 136, 9}, Alone{7, 97, 40}, Alone{3, 64, 7}, Alone{5, 1, 1}})
+        steps.emplace_back("each channel alone, " + std::to_string(s.size) + " wide on " + std::to_string(s.width) + " x " + std::to_string(s.height), [=](Graph& g) {
+            auto* w = g.floats(GGML_TYPE_F32, s.size, s.size, 1, 13, 1.f / float(s.size));
+            auto* x = g.floats(GGML_TYPE_F32, s.width, s.height, 13, 2);
+            return ggml_conv_2d_dw_direct(g.ctx, w, x, 1, 1, int(s.size / 2), int(s.size / 2), 1, 1);
+        });
+    // Four channels become two rows of two dots, as the super decoder enlarges.
+    for (const int64_t width : {34, 68})
+        steps.emplace_back("channels to dots, width " + std::to_string(width), [=](Graph& g) {
+            auto* x = g.floats(GGML_TYPE_F32, width, 10, 2, 2 * 8 * 2);
+            x       = ggml_cont(g.ctx, ggml_permute(g.ctx, x, 1, 2, 0, 3));
+            x       = ggml_reshape_4d(g.ctx, x, 2 * width, 10, 2, 8 * 2);
+            return ggml_reshape_4d(g.ctx, ggml_cont(g.ctx, ggml_permute(g.ctx, x, 0, 2, 1, 3)), 2 * width, 20, 8, 2);
+        });
+
     int bad = 0;
     for (auto& [name, build] : steps) {
         if (argc > 1 && name.find(argv[1]) == std::string::npos) continue;
