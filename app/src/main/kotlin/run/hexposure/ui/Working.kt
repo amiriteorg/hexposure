@@ -135,7 +135,8 @@ fun partDone(job: JobState, clock: Double): Float? =
 
 /** Until the whole job is over. The steps say only how long this part takes, and after the last step comes the work of turning it into a video. */
 fun timeLeft(job: JobState, clock: Double): Double {
-    if (job.resting) return 0.0
+    // Saving and fetching take seconds, whatever was expected of the whole job.
+    if (job.resting || job.stage == Stage.SAVING || job.stage == Stage.FETCHING) return 0.0
     val steps = if (job.stepSeconds > 0 && job.steps > 0) job.stepSeconds * (job.steps - job.step) - clock else 0.0
     return maxOf(steps, job.expected - (job.seconds - job.rested) - clock)
 }
