@@ -143,6 +143,9 @@ For Kandinsky 6.0 Lite, which the engine didn't know before (`kandinsky6.hpp`, w
 - **The small video decoder** (TAEHV, 22 MB) makes two frames at a time and remembers the last one between the pieces. The
   result has exactly the same dots as all frames at once. Before, 44 of 73 frames were visibly different. It enlarges
   after its narrow convolution, which is a third less work, and doesn't fall back to the ordinary processor.
+- **Speech works.** A clip made on a server with "Good morning, the coffee is ready." has moving lips, and a speech recogniser
+  (Whisper) hears exactly these words. Words in quotation marks are spoken, and a line that begins with "Sound:" says what
+  else is heard. The app turns both into the marks that the model knows.
 - **Memory** besides the model, in a dry run of 5 seconds: 4.0 GB at 544 × 304, 4.4 GB at 608 × 400, 5.2 GB at 768 × 512.
 
 **Where the time goes** is in the log now, for every model: the AI processor counts the time of each kind and size of step. "Copy
