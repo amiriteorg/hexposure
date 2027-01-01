@@ -1,0 +1,1420 @@
+diff --git a/include/ggml.h b/include/ggml.h
+index a122c7e..18112bb 100644
+--- a/include/ggml.h
++++ b/include/ggml.h
+@@ -1469,6 +1469,18 @@ extern "C" {
+             int                   mode,
+             bool                  rms_norm);
+ 
++    // Queries or keys for attention in one step: RMS norm over all heads of a token, optional scale, split-half RoPE.
++    // a: F32 [head_dim, heads, tokens], weight: NULL or F32 with head_dim*heads values,
++    // theta: NULL or F16 [head_dim/2, 2, 1 or heads, tokens] with the cosines before the sines.
++    // Returns F32 or F16 [head_dim, tokens, heads].
++    GGML_API struct ggml_tensor * ggml_qknorm_rope_heads(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * a,
++            struct ggml_tensor  * weight,
++            struct ggml_tensor  * theta,
++            float                 eps,
++            enum ggml_type        result_type);
++
+     // group normalize along ne0*ne1*n_groups
+     // used in stable-diffusion
+     GGML_API struct ggml_tensor * ggml_group_norm(
+@@ -1515,6 +1527,9 @@ extern "C" {
+             float                 eps,
+             enum ggml_type        result_type);
+ 
++    // Let MODULATE apply ggml_rms_norm to x first.
++    GGML_API void ggml_modulate_set_rms_norm(struct ggml_tensor * modulate, float eps);
++
+     // Split ne[1] at split and apply x + x*scale + shift to each token range.
+     // If scale1 and shift1 are NULL, scale0 and shift0 are used for both ranges.
+     GGML_API struct ggml_tensor * ggml_modulate(
+@@ -1616,7 +1631,13 @@ extern "C" {
+             int32_t               group_size,
+             struct ggml_tensor  * activation_tail);
+ 
+-    // W8 ConvRot can store FP16 projections or apply SwiGLU to the two output halves.
++    enum ggml_convrot_act {
++        GGML_CONVROT_ACT_NONE   = 0,
++        GGML_CONVROT_ACT_SWIGLU = 1, // on the two output halves, F32 only
++        GGML_CONVROT_ACT_GELU   = 2, // tanh form
++    };
++
++    // W8 ConvRot can read and store FP16 activations and apply an activation function to the projection.
+     GGML_API struct ggml_tensor * ggml_mul_mat_convrot_ext(
+             struct ggml_context * ctx,
+             struct ggml_tensor  * weight,
+@@ -1625,7 +1646,7 @@ extern "C" {
+             int32_t               group_size,
+             struct ggml_tensor  * activation_tail,
+             enum ggml_type        result_type,
+-            bool                  swiglu,
++            int                   act,
+             struct ggml_tensor  * bias);
+ 
+     GGML_API struct ggml_tensor * ggml_mul_mat_segmented(
+@@ -2514,6 +2535,18 @@ extern "C" {
+             int                   pad_t,
+             enum ggml_type        result_type);
+ 
++    // As many frames out as in. The kernel reaches `before` frames back: into history, or to the first frame again
++    // without history. Where it reaches past the end it reads the last frame again.
++    GGML_API struct ggml_tensor * ggml_conv_3d_same(
++            struct ggml_context * ctx,
++            struct ggml_tensor  * a,
++            struct ggml_tensor  * b,
++            struct ggml_tensor  * bias,
++            int                   channels,
++            struct ggml_tensor  * history,
++            int                   before,
++            enum ggml_type        result_type);
++
+     enum ggml_op_pool {
+         GGML_OP_POOL_MAX,
+         GGML_OP_POOL_AVG,
+diff --git a/src/ggml-cpu/CMakeLists.txt b/src/ggml-cpu/CMakeLists.txt
+index 1c7338e..6462473 100644
+--- a/src/ggml-cpu/CMakeLists.txt
++++ b/src/ggml-cpu/CMakeLists.txt
+@@ -49,6 +49,8 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
+         ggml-cpu/binary-ops.cpp
+         ggml-cpu/unary-ops.h
+         ggml-cpu/unary-ops.cpp
++        ggml-cpu/merged-ops.h
++        ggml-cpu/merged-ops.cpp
+         ggml-cpu/simd-mappings.h
+         ggml-cpu/vec.h
+         ggml-cpu/vec.cpp
+diff --git a/src/ggml-cpu/binary-ops.cpp b/src/ggml-cpu/binary-ops.cpp
+index da9dede..d1b0621 100644
+--- a/src/ggml-cpu/binary-ops.cpp
++++ b/src/ggml-cpu/binary-ops.cpp
+@@ -182,6 +182,9 @@ void ggml_compute_forward_modulate(const ggml_compute_params * params, ggml_tens
+     GGML_ASSERT((scale1 == nullptr) == (shift1 == nullptr));
+     GGML_ASSERT(x->nb[0] == sizeof(float) && dst->nb[0] == sizeof(float));
+ 
++    const bool  rms_norm = ggml_get_op_params_i32(dst, GGML_MAX_SRC);
++    const float eps      = ggml_get_op_params_f32(dst, GGML_MAX_SRC + 1);
++
+     const auto [ir0, ir1] = get_thread_range(params, x);
+     for (int64_t ir = ir0; ir < ir1; ++ir) {
+         const int64_t i3 = ir/(x->ne[2]*x->ne[1]);
+@@ -195,8 +198,17 @@ void ggml_compute_forward_modulate(const ggml_compute_params * params, ggml_tens
+         const float * sv = token_param_row(scale, i2, i3);
+         const float * bv = token_param_row(shift, i2, i3);
+         float * yv = (float *) ((char *) dst->data + i1*dst->nb[1] + i2*dst->nb[2] + i3*dst->nb[3]);
++        float norm = 1.0f;
++        if (rms_norm) {
++            double sum = 0.0;
++            for (int64_t i0 = 0; i0 < x->ne[0]; ++i0) {
++                sum += (double) xv[i0]*xv[i0];
++            }
++            norm = 1.0f/sqrtf((float) (sum/x->ne[0]) + eps);
++        }
+         for (int64_t i0 = 0; i0 < x->ne[0]; ++i0) {
+-            yv[i0] = (xv[i0] + xv[i0]*sv[i0]) + bv[i0];
++            const float xn = xv[i0]*norm;
++            yv[i0] = (xn + xn*sv[i0]) + bv[i0];
+         }
+     }
+ }
+diff --git a/src/ggml-cpu/ggml-cpu.c b/src/ggml-cpu/ggml-cpu.c
+index 7e216a6..0fd2a8e 100644
+--- a/src/ggml-cpu/ggml-cpu.c
++++ b/src/ggml-cpu/ggml-cpu.c
+@@ -10,6 +10,7 @@
+ #include "quants.h"
+ #include "ggml-threading.h"
+ #include "unary-ops.h"
++#include "merged-ops.h"
+ #include "binary-ops.h"
+ #include "vec.h"
+ #include "ops.h"
+@@ -1782,6 +1783,14 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
+             {
+                 ggml_compute_forward_modulate(params, tensor);
+             } break;
++        case GGML_OP_MUL_MAT_CONVROT:
++            {
++                ggml_compute_forward_mul_mat_convrot(params, tensor);
++            } break;
++        case GGML_OP_QKNORM_ROPE:
++            {
++                ggml_compute_forward_qknorm_rope(params, tensor);
++            } break;
+         case GGML_OP_GATED_RESIDUAL:
+             {
+                 ggml_compute_forward_gated_residual(params, tensor);
+@@ -2149,14 +2158,19 @@ static void ggml_compute_forward(struct ggml_compute_params * params, struct ggm
+                 ggml_compute_forward_opt_step_sgd(params, tensor);
+             }
+             break;
++        case GGML_OP_RMS_NORM_MUL_SILU:
++            {
++                ggml_compute_forward_rms_norm_mul_silu(params, tensor);
++            } break;
++        case GGML_OP_CONV_3D_CAUSAL:
++            {
++                ggml_compute_forward_conv_3d_causal(params, tensor);
++            } break;
+         case GGML_OP_MUL_MAT_SEGMENTED:
+-        case GGML_OP_QKNORM_ROPE:
+         case GGML_OP_GROUP_NORM_AFFINE_SILU:
+-        case GGML_OP_RMS_NORM_MUL_SILU:
+         case GGML_OP_CONV_1D_DIRECT:
+         case GGML_OP_ANTIALIAS_SNAKE:
+         case GGML_OP_VSA:
+-        case GGML_OP_CONV_3D_CAUSAL:
+         case GGML_OP_CONV_2D_BIAS:
+         case GGML_OP_CONV_2D_UPSCALE:
+             GGML_ABORT("operation is not supported by the CPU backend");
+@@ -2368,6 +2382,8 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
+         case GGML_OP_DIV:
+         case GGML_OP_MODULATE:
+         case GGML_OP_GATED_RESIDUAL:
++        case GGML_OP_MUL_MAT_CONVROT:
++        case GGML_OP_QKNORM_ROPE:
+         case GGML_OP_NORM:
+         case GGML_OP_RMS_NORM:
+         case GGML_OP_RMS_NORM_BACK:
+@@ -2510,14 +2526,16 @@ static int ggml_get_n_tasks(struct ggml_tensor * node, int n_threads) {
+             {
+                 n_tasks = n_threads;
+             } break;
++        case GGML_OP_RMS_NORM_MUL_SILU:
++        case GGML_OP_CONV_3D_CAUSAL:
++            {
++                n_tasks = n_threads;
++            } break;
+         case GGML_OP_MUL_MAT_SEGMENTED:
+-        case GGML_OP_QKNORM_ROPE:
+         case GGML_OP_GROUP_NORM_AFFINE_SILU:
+-        case GGML_OP_RMS_NORM_MUL_SILU:
+         case GGML_OP_CONV_1D_DIRECT:
+         case GGML_OP_ANTIALIAS_SNAKE:
+         case GGML_OP_VSA:
+-        case GGML_OP_CONV_3D_CAUSAL:
+         case GGML_OP_CONV_2D_BIAS:
+         case GGML_OP_CONV_2D_UPSCALE:
+             {
+diff --git a/src/ggml-cpu/ggml-cpu.cpp b/src/ggml-cpu/ggml-cpu.cpp
+index 6896389..1748989 100644
+--- a/src/ggml-cpu/ggml-cpu.cpp
++++ b/src/ggml-cpu/ggml-cpu.cpp
+@@ -3,6 +3,7 @@
+ #include "ggml-cpu.h"
+ #include "repack.h"
+ #include "traits.h"
++#include "merged-ops.h"
+ #include "ggml-impl.h"
+ #include "amx/amx.h"
+ 
+@@ -475,15 +476,19 @@ static bool ggml_backend_cpu_device_supports_op(ggml_backend_dev_t dev, const st
+         case GGML_OP_MODULATE:
+         case GGML_OP_GATED_RESIDUAL:
+             return op->type == GGML_TYPE_F32;
+-        case GGML_OP_MUL_MAT_SEGMENTED:
+         case GGML_OP_MUL_MAT_CONVROT:
++            return ggml_cpu_supports_convrot(op);
+         case GGML_OP_QKNORM_ROPE:
+-        case GGML_OP_GROUP_NORM_AFFINE_SILU:
++            return ggml_cpu_supports_qknorm_rope(op);
+         case GGML_OP_RMS_NORM_MUL_SILU:
++            return ggml_cpu_supports_rms_norm_mul_silu(op);
++        case GGML_OP_CONV_3D_CAUSAL:
++            return ggml_cpu_supports_conv_3d_causal(op);
++        case GGML_OP_MUL_MAT_SEGMENTED:
++        case GGML_OP_GROUP_NORM_AFFINE_SILU:
+         case GGML_OP_CONV_1D_DIRECT:
+         case GGML_OP_ANTIALIAS_SNAKE:
+         case GGML_OP_VSA:
+-        case GGML_OP_CONV_3D_CAUSAL:
+         case GGML_OP_CONV_2D_BIAS:
+         case GGML_OP_CONV_2D_UPSCALE:
+             return false;
+diff --git a/src/ggml-cpu/merged-ops.cpp b/src/ggml-cpu/merged-ops.cpp
+new file mode 100644
+index 0000000..8148f99
+--- /dev/null
++++ b/src/ggml-cpu/merged-ops.cpp
+@@ -0,0 +1,307 @@
++// Plain CPU forms of steps that accelerators run in one piece.
++// They let the same graph run without the accelerator and say what its result should be.
++
++#include "merged-ops.h"
++#include "ggml-cpu-impl.h"
++#include "simd-mappings.h"
++#include "vec.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#include <vector>
++
++static inline float load_float(const char * data, ggml_type type, size_t i) {
++    return type == GGML_TYPE_F16 ? GGML_CPU_FP16_TO_FP32(((const ggml_fp16_t *) data)[i]) : ((const float *) data)[i];
++}
++
++static inline void store_float(char * data, ggml_type type, size_t i, float value) {
++    if (type == GGML_TYPE_F16) {
++        ((ggml_fp16_t *) data)[i] = GGML_CPU_FP32_TO_FP16(value);
++    } else {
++        ((float *) data)[i] = value;
++    }
++}
++
++// Multiplies each group by the tensor power of
++//   1  1  1 -1
++//   1  1 -1  1
++//   1 -1  1  1
++//  -1  1  1  1
++// without the factor 1/sqrt(group).
++static void rotate_groups(float * x, int64_t n, int64_t group) {
++    for (int64_t step = 1; step < group; step *= 4) {
++        for (int64_t base = 0; base < n; base += 4 * step) {
++            float * __restrict p = x + base;
++            for (int64_t i = 0; i < step; ++i) {
++                const float a = p[i], b = p[i + step], c = p[i + 2 * step], d = p[i + 3 * step];
++                p[i]            = (a + b) + (c - d);
++                p[i + step]     = (a + b) - (c - d);
++                p[i + 2 * step] = (c + d) + (a - b);
++                p[i + 3 * step] = (c + d) - (a - b);
++            }
++        }
++    }
++}
++
++bool ggml_cpu_supports_convrot(const ggml_tensor * op) {
++    const ggml_tensor * x     = op->src[1];
++    const ggml_tensor * tail  = op->src[3];
++    const int           group = ggml_get_op_params_i32(op, 0);
++    const int64_t       k     = x->ne[0] + (tail ? tail->ne[0] : 0);
++    return (group == 4 || group == 16 || group == 64 || group == 256) && k % group == 0 && ggml_is_contiguous(op->src[0]) &&
++           ggml_is_contiguous(x) && (!tail || ggml_is_contiguous(tail)) && ggml_is_contiguous(op);
++}
++
++void ggml_compute_forward_mul_mat_convrot(const ggml_compute_params * params, ggml_tensor * dst) {
++    const ggml_tensor * w     = dst->src[0];
++    const ggml_tensor * x     = dst->src[1];
++    const ggml_tensor * scale = dst->src[2];
++    const ggml_tensor * tail  = dst->src[3];
++    const ggml_tensor * bias  = dst->src[4];
++
++    const int64_t group = ggml_get_op_params_i32(dst, 0);
++    const bool    w8    = ggml_get_op_params_i32(dst, 1) == 8;
++    const int     act   = ggml_get_op_params_i32(dst, 2);
++    const int64_t k0    = x->ne[0];
++    const int64_t k     = k0 + (tail ? tail->ne[0] : 0);
++    const int64_t n     = w->ne[1];
++    const int64_t m     = ggml_nrows(x);
++
++    const int64_t first = m * params->ith / params->nth;
++    const int64_t last  = m * (params->ith + 1) / params->nth;
++
++    const int64_t block_rows = 64;  // activations kept together
++    const int64_t block_cols = 16;  // weight rows per pass over them
++
++    std::vector<float>   rotated(k);
++    std::vector<int16_t> digits(block_rows * k);
++    std::vector<float>   factor(block_rows);
++    std::vector<int16_t> weights(block_cols * k);
++    std::vector<float>   out(block_rows * n);
++
++    for (int64_t begin = first; begin < last; begin += block_rows) {
++        const int64_t rows = std::min(block_rows, last - begin);
++        for (int64_t r = 0; r < rows; ++r) {
++            const char * head = (const char *) x->data + (begin + r) * x->nb[1];
++            for (int64_t i = 0; i < k0; ++i) {
++                rotated[i] = load_float(head, x->type, i);
++            }
++            if (tail) {
++                memcpy(rotated.data() + k0, (const char *) tail->data + (begin + r) * tail->nb[1], (k - k0) * sizeof(float));
++            }
++            rotate_groups(rotated.data(), k, group);
++            float peak = 0.0f;
++            for (int64_t i = 0; i < k; ++i) {
++                peak = std::max(peak, std::fabs(rotated[i]));
++            }
++            const float inverse = peak > 0.0f ? 127.0f / peak : 0.0f;
++            factor[r] = peak / (127.0f * std::sqrt((float) group));
++            int16_t * q = digits.data() + r * k;
++            for (int64_t i = 0; i < k; ++i) {
++                q[i] = (int16_t) std::nearbyint(rotated[i] * inverse);
++            }
++        }
++
++        for (int64_t col = 0; col < n; col += block_cols) {
++            const int64_t cols = std::min(block_cols, n - col);
++            for (int64_t c = 0; c < cols; ++c) {
++                const int8_t * src = (const int8_t *) w->data + (col + c) * w->ne[0];
++                int16_t *      wide = weights.data() + c * k;
++                if (w8) {
++                    for (int64_t i = 0; i < k; ++i) {
++                        wide[i] = src[i];
++                    }
++                } else {
++                    for (int64_t i = 0; i < k / 2; ++i) {
++                        wide[2 * i]     = (int8_t) ((uint8_t) src[i] << 4) >> 4;
++                        wide[2 * i + 1] = src[i] >> 4;
++                    }
++                }
++            }
++            for (int64_t r = 0; r < rows; ++r) {
++                const int16_t * q = digits.data() + r * k;
++                for (int64_t c = 0; c < cols; ++c) {
++                    const int16_t * wide = weights.data() + c * k;
++                    int32_t         sum  = 0;
++                    for (int64_t i = 0; i < k; ++i) {
++                        sum += (int32_t) q[i] * wide[i];
++                    }
++                    float value = (float) sum * (((const float *) scale->data)[col + c] * factor[r]);
++                    if (bias) {
++                        value += ((const float *) bias->data)[col + c];
++                    }
++                    out[r * n + col + c] = value;
++                }
++            }
++        }
++
++        for (int64_t r = 0; r < rows; ++r) {
++            const float * values = out.data() + r * n;
++            char *        target = (char *) dst->data + (begin + r) * dst->nb[1];
++            for (int64_t i = 0; i < dst->ne[0]; ++i) {
++                float value = values[i];
++                if (act == GGML_CONVROT_ACT_SWIGLU) {
++                    value = value / (1.0f + std::exp(-value)) * values[i + n / 2];
++                } else if (act == GGML_CONVROT_ACT_GELU) {
++                    value = 0.5f * value * (1.0f + std::tanh(0.79788456f * value * (1.0f + 0.044715f * value * value)));
++                }
++                store_float(target, dst->type, i, value);
++            }
++        }
++    }
++}
++
++bool ggml_cpu_supports_qknorm_rope(const ggml_tensor * op) {
++    return ggml_get_op_params_i32(op, 3) == 1 && ggml_is_contiguous(op->src[0]) && ggml_is_contiguous(op) &&
++           (!op->src[2] || ggml_is_contiguous(op->src[2]));
++}
++
++void ggml_compute_forward_qknorm_rope(const ggml_compute_params * params, ggml_tensor * dst) {
++    const ggml_tensor * x      = dst->src[0];
++    const ggml_tensor * weight = dst->src[1];
++    const ggml_tensor * theta  = dst->src[2];
++    GGML_ASSERT(ggml_get_op_params_i32(dst, 3) == 1);
++
++    const float   eps    = ggml_get_op_params_f32(dst, 0);
++    const int64_t dim    = x->ne[0];
++    const int64_t heads  = x->ne[1];
++    const int64_t tokens = x->ne[2];
++    const int64_t half   = dim / 2;
++    const int64_t first  = tokens * params->ith / params->nth;
++    const int64_t last   = tokens * (params->ith + 1) / params->nth;
++
++    std::vector<float> row(dim * heads);
++    for (int64_t t = first; t < last; ++t) {
++        const float * src = (const float *) ((const char *) x->data + t * x->nb[2]);
++        double        sum = 0.0;
++        for (int64_t i = 0; i < dim * heads; ++i) {
++            sum += (double) src[i] * src[i];
++        }
++        const float norm = 1.0f / std::sqrt((float) (sum / (dim * heads)) + eps);
++        for (int64_t i = 0; i < dim * heads; ++i) {
++            row[i] = src[i] * norm * (weight ? ((const float *) weight->data)[i] : 1.0f);
++        }
++        for (int64_t h = 0; h < heads; ++h) {
++            float * v = row.data() + h * dim;
++            if (theta) {
++                const char * angles = (const char *) theta->data + t * theta->nb[3] + (theta->ne[2] > 1 ? h : 0) * theta->nb[2];
++                for (int64_t i = 0; i < half; ++i) {
++                    const float c = load_float(angles, theta->type, i);
++                    const float s = load_float(angles, theta->type, half + i);
++                    const float a = v[i], b = v[i + half];
++                    v[i]        = a * c - b * s;
++                    v[i + half] = a * s + b * c;
++                }
++            }
++            char * target = (char *) dst->data + t * dst->nb[1] + h * dst->nb[2];
++            for (int64_t i = 0; i < dim; ++i) {
++                store_float(target, dst->type, i, v[i]);
++            }
++        }
++    }
++}
++
++// Normalises each position over the channels (ne[3]), multiplies by the weight and applies SiLU.
++bool ggml_cpu_supports_rms_norm_mul_silu(const ggml_tensor * op) {
++    return ggml_get_op_params_i32(op, 0) == 3 && ggml_is_contiguous(op->src[0]) && ggml_is_contiguous(op->src[1]) && ggml_is_contiguous(op);
++}
++
++void ggml_compute_forward_rms_norm_mul_silu(const ggml_compute_params * params, ggml_tensor * dst) {
++    const ggml_tensor * x        = dst->src[0];
++    const float *       weight   = (const float *) dst->src[1]->data;
++    const float         eps      = ggml_get_op_params_f32(dst, 1);
++    const int64_t       channels = x->ne[3];
++    const int64_t       n        = x->ne[0] * x->ne[1] * x->ne[2];
++    const int64_t       first    = n * params->ith / params->nth;
++    const int64_t       last     = n * (params->ith + 1) / params->nth;
++    float               sum[256];
++    for (int64_t i = first; i < last; i += 256) {
++        const int64_t count = std::min<int64_t>(256, last - i);
++        std::fill_n(sum, count, 0.0f);
++        for (int64_t c = 0; c < channels; ++c) {
++            for (int64_t j = 0; j < count; ++j) {
++                const float v = load_float((const char *) x->data, x->type, c * n + i + j);
++                sum[j] += v * v;
++            }
++        }
++        for (int64_t j = 0; j < count; ++j) {
++            sum[j] = 1.0f / std::sqrt(sum[j] / channels + eps);
++        }
++        for (int64_t c = 0; c < channels; ++c) {
++            for (int64_t j = 0; j < count; ++j) {
++                const float v = load_float((const char *) x->data, x->type, c * n + i + j) * sum[j] * weight[c];
++                store_float((char *) dst->data, dst->type, c * n + i + j, v / (1.0f + std::exp(-v)));
++            }
++        }
++    }
++}
++
++// Convolution over frames, rows and columns; earlier frames come from src[3] or are zero (or repeat the first frame).
++bool ggml_cpu_supports_conv_3d_causal(const ggml_tensor * op) {
++    const ggml_tensor * w = op->src[0];
++    return (w->type == GGML_TYPE_F16 || w->type == GGML_TYPE_F32) && ggml_is_contiguous(w) && ggml_is_contiguous(op->src[1]) &&
++           ggml_is_contiguous(op) && (!op->src[3] || (ggml_is_contiguous(op->src[3]) && op->src[3]->type == op->src[1]->type));
++}
++
++void ggml_compute_forward_conv_3d_causal(const ggml_compute_params * params, ggml_tensor * dst) {
++    const ggml_tensor * w       = dst->src[0];
++    const ggml_tensor * x       = dst->src[1];
++    const float *       bias    = dst->src[2] ? (const float *) dst->src[2]->data : nullptr;
++    const ggml_tensor * history = dst->src[3];
++    auto                p       = [&](int i) { return (int64_t) ggml_get_op_params_i32(dst, i); };
++    const int64_t s0 = p(0), s1 = p(1), p0 = p(2), p1 = p(3), d0 = p(4), d1 = p(5), ic = p(6), stride_t = p(7), pad_t = p(8);
++    const bool    repeat = p(11) != 0;
++    const int64_t kw = w->ne[0], kh = w->ne[1], kd = w->ne[2], oc = dst->ne[3], k = kw * kh * kd * ic;
++    const int64_t ow = dst->ne[0], oh = dst->ne[1], frames = dst->ne[2];
++    const int64_t rows  = frames * oh;
++    const int64_t first = rows * params->ith / params->nth, last = rows * (params->ith + 1) / params->nth;
++    if (first == last) {
++        return;
++    }
++    std::vector<float> kernel(k);
++    // Gather the input patches of four rows, then multiply them by one kernel after the other.
++    std::vector<float> patches(k * ow * std::min<int64_t>(last - first, 4));
++    for (int64_t part = first; part < last; part += 4) {
++        const int64_t part_rows = std::min<int64_t>(4, last - part);
++        for (int64_t r = 0; r < part_rows; ++r) {
++            const int64_t t = (part + r) / oh, y = (part + r) % oh;
++            for (int64_t c = 0; c < ic; ++c) {
++                for (int64_t kt = 0; kt < kd; ++kt) {
++                    int64_t             frame = t * stride_t - pad_t + kt;
++                    const ggml_tensor * from  = x;
++                    if (repeat) {
++                        frame = frame >= x->ne[2] ? x->ne[2] - 1 : frame < 0 && !history ? 0 : frame;
++                    }
++                    if (frame < 0 && history) {
++                        from  = history;
++                        frame += history->ne[2];
++                    }
++                    for (int64_t ky = 0; ky < kh; ++ky) {
++                        const int64_t sy = y * s1 - p1 + ky * d1;
++                        const bool    in = frame >= 0 && sy >= 0 && sy < x->ne[1];
++                        const size_t  at = in ? ((c * from->ne[2] + frame) * from->ne[1] + sy) * from->ne[0] : 0;
++                        for (int64_t kx = 0; kx < kw; ++kx) {
++                            const int64_t to = ((c * kd + kt) * kh + ky) * kw + kx;
++                            for (int64_t i = 0; i < ow; ++i) {
++                                const int64_t sx = i * s0 - p0 + kx * d0;
++                                patches[(r * ow + i) * k + to] =
++                                    in && sx >= 0 && sx < x->ne[0] ? load_float((const char *) from->data, from->type, at + sx) : 0.0f;
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        for (int64_t c = 0; c < oc; ++c) {
++            for (int64_t i = 0; i < k; ++i) {
++                kernel[i] = load_float((const char *) w->data, w->type, c * k + i);
++            }
++            for (int64_t i = 0; i < part_rows * ow; ++i) {
++                float value;
++                ggml_vec_dot_f32((int) k, &value, 0, &patches[i * k], 0, kernel.data(), 0, 1);
++                store_float((char *) dst->data, dst->type, (c * rows + part) * ow + i, value + (bias ? bias[c] : 0.0f));
++            }
++        }
++    }
++}
+diff --git a/src/ggml-cpu/merged-ops.h b/src/ggml-cpu/merged-ops.h
+new file mode 100644
+index 0000000..259f8cd
+--- /dev/null
++++ b/src/ggml-cpu/merged-ops.h
+@@ -0,0 +1,20 @@
++#pragma once
++
++#include "common.h"
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++bool ggml_cpu_supports_convrot(const struct ggml_tensor * op);
++bool ggml_cpu_supports_qknorm_rope(const struct ggml_tensor * op);
++bool ggml_cpu_supports_conv_3d_causal(const struct ggml_tensor * op);
++bool ggml_cpu_supports_rms_norm_mul_silu(const struct ggml_tensor * op);
++void ggml_compute_forward_conv_3d_causal(const struct ggml_compute_params * params, struct ggml_tensor * dst);
++void ggml_compute_forward_rms_norm_mul_silu(const struct ggml_compute_params * params, struct ggml_tensor * dst);
++void ggml_compute_forward_mul_mat_convrot(const struct ggml_compute_params * params, struct ggml_tensor * dst);
++void ggml_compute_forward_qknorm_rope(const struct ggml_compute_params * params, struct ggml_tensor * dst);
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/src/ggml-cpu/ops.cpp b/src/ggml-cpu/ops.cpp
+index e01273b..ba1c341 100644
+--- a/src/ggml-cpu/ops.cpp
++++ b/src/ggml-cpu/ops.cpp
+@@ -11,6 +11,7 @@
+ #include <algorithm>
+ #include <cfloat>
+ #include <cmath>
++#include <vector>
+ 
+ // ggml_compute_forward_dup
+ 
+@@ -8643,6 +8644,7 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
+     GGML_ASSERT(ne2 == N);
+ 
+     // input tensor rows must be contiguous
++    GGML_ASSERT(q->type == GGML_TYPE_F32 || q->type == GGML_TYPE_F16);
+     GGML_ASSERT(nbq0 == ggml_type_size(q->type));
+     GGML_ASSERT(nbk0 == ggml_type_size(k->type));
+     GGML_ASSERT(nbv0 == ggml_type_size(v->type));
+@@ -8730,6 +8732,12 @@ static void ggml_compute_forward_flash_attn_ext_f16_one_chunk(
+         const int iv2 = iq2 / rv2;
+ 
+         const float * pq = (const float *) ((char *) q->data + (iq1*nbq1 + iq2*nbq2 + iq3*nbq3));
++        if (q->type == GGML_TYPE_F16) {
++            thread_local std::vector<float> q_f32;
++            q_f32.resize(DK);
++            ggml_cpu_fp16_to_fp32((const ggml_fp16_t *) pq, q_f32.data(), DK);
++            pq = q_f32.data();
++        }
+         q_to_vec_dot(pq, Q_q, DK);
+ 
+         // online softmax / attention
+@@ -8877,6 +8885,7 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
+     GGML_ASSERT(ne2 == N);
+ 
+     // input tensor rows must be contiguous
++    GGML_ASSERT(q->type == GGML_TYPE_F32 || q->type == GGML_TYPE_F16);
+     GGML_ASSERT(nbq0 == ggml_type_size(q->type));
+     GGML_ASSERT(nbk0 == ggml_type_size(k->type));
+     GGML_ASSERT(nbv0 == ggml_type_size(v->type));
+@@ -8982,8 +8991,12 @@ static void ggml_compute_forward_flash_attn_ext_tiled(
+         {
+             float * Q_f32 = (float *)Q_q;
+             for (int tq = 0; tq < tile_rows; tq++) {
+-                const float * pq = (const float *) ((char *) q->data + ((iq1 + tq)*nbq1 + iq2*nbq2 + iq3*nbq3));
+-                memcpy(Q_f32 + tq * DK, pq, DK * sizeof(float));
++                const char * pq = (const char *) q->data + ((iq1 + tq)*nbq1 + iq2*nbq2 + iq3*nbq3);
++                if (q->type == GGML_TYPE_F16) {
++                    ggml_cpu_fp16_to_fp32((const ggml_fp16_t *) pq, Q_f32 + tq * DK, DK);
++                } else {
++                    memcpy(Q_f32 + tq * DK, pq, DK * sizeof(float));
++                }
+             }
+             for (int tq = tile_rows; tq < Q_TILE_SZ; tq++) {
+                 memset(Q_f32 + tq * DK, 0, DK * sizeof(float));
+@@ -9236,6 +9249,7 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+     GGML_ASSERT(ne2 == N);
+ 
+     // input tensor rows must be contiguous
++    GGML_ASSERT(q->type == GGML_TYPE_F32 || q->type == GGML_TYPE_F16);
+     GGML_ASSERT(nbq0 == ggml_type_size(q->type));
+     GGML_ASSERT(nbk0 == ggml_type_size(k->type));
+     GGML_ASSERT(nbv0 == ggml_type_size(v->type));
+@@ -9317,7 +9331,7 @@ static void ggml_compute_forward_flash_attn_ext_f16(
+ 
+         static constexpr int64_t Q_TILE_SZ  = ggml_fa_tile_config::Q;
+         bool use_tiled = !use_ref &&
+-                               (q->type == GGML_TYPE_F32 &&
++                               ((q->type == GGML_TYPE_F32 || q->type == GGML_TYPE_F16) &&
+                                 kv_is_f32_or_f16 &&
+                                 k->type == v->type &&
+                                 neq1 >= Q_TILE_SZ);
+diff --git a/src/ggml-hexagon/ggml-hexagon.cpp b/src/ggml-hexagon/ggml-hexagon.cpp
+index edad06a..48d82ec 100644
+--- a/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -50,6 +50,7 @@
+ #include "ggml-impl.h"
+ #include "ggml-quants.h"
+ #include "htp-opnode.h"
++#include "repack-w8.h"
+ #include "htp-ops.h"
+ #include "htp/matmul-ops.h"
+ #include "htp/flash-attn-ops.h"
+@@ -1522,28 +1523,8 @@ static int sum_s4_pair(uint8_t x) {
+ }
+ 
+ static void repack_convrot_weight_w8(ggml_tensor * tensor, const void * data) {
+-    const size_t k = tensor->ne[0];
+-    const size_t n = tensor->ne[1];
+-    const auto * src = (const int8_t *) data;
+     auto * dst = (int8_t *) tensor->data;
+-    auto * correction = (int32_t *) (dst + ggml_nbytes(tensor));
+-    std::fill_n(correction, n, 0);
+-
+-    // weight.b:deep reads two N32 tiles for each K32 activation tile.
+-    for (size_t col = 0; col < n; col += 64) {
+-        for (size_t tile = 0; tile < k; tile += 32) {
+-            for (size_t half = 0; half < 64; half += 32) {
+-                for (size_t q = tile; q < tile + 32; q += 4) {
+-                    for (size_t lane = col + half; lane < col + half + 32; ++lane) {
+-                        const int8_t * row = src + lane * k + q;
+-                        memcpy(dst, row, 4);
+-                        dst += 4;
+-                        correction[lane] -= 128 * (row[0] + row[1] + row[2] + row[3]);
+-                    }
+-                }
+-            }
+-        }
+-    }
++    repack_w8_tiles(dst, (int32_t *) (dst + ggml_nbytes(tensor)), (const int8_t *) data, tensor->ne[0], tensor->ne[1]);
+ }
+ 
+ static void repack_convrot_weight(ggml_tensor * tensor, const void * data) {
+@@ -5793,7 +5774,8 @@ static bool ggml_hexagon_precompute_conv2d_params(
+         (ow + HTP_CONV2D_TILE_W - 1u) & ~(HTP_CONV2D_TILE_W - 1u);
+ 
+     const bool history = causal3d && op->src[3];
+-    const uint32_t taps = (causal3d && !history && op->src[1]->ne[2] == 1) ? 1 : kd;
++    const bool repeat_ends = causal3d && ggml_get_op_params_i32(op, 11);
++    const uint32_t taps = (causal3d && !history && !repeat_ends && op->src[1]->ne[2] == 1) ? 1 : kd;
+     const uint32_t stride = ggml_get_op_params_i32(op, 0);
+     auto build_layout = [&](struct htp_conv2d_kernel_params * result,
+                             uint32_t n_tiles_per_block,
+@@ -6074,6 +6056,13 @@ static bool ggml_hexagon_supported_qknorm_rope(const struct ggml_tensor * op) {
+     const struct ggml_tensor * src    = op->src[0];
+     const struct ggml_tensor * weight = op->src[1];
+     const struct ggml_tensor * theta  = op->src[2];
++    if (ggml_get_op_params_i32(op, 3)) {
++        // Norm over all heads with a compact table, see op_qknorm_rope_heads.
++        return src && src->type == GGML_TYPE_F32 && (src->ne[0] == 64 || src->ne[0] == 128) && src->ne[3] == 1 &&
++               ggml_is_contiguous(src) && ggml_is_contiguous(op) && ggml_nbytes(op) / op->ne[2] < (1u << 24) &&
++               (op->type == GGML_TYPE_F32 || op->type == GGML_TYPE_F16) &&
++               (!weight || ggml_is_contiguous(weight)) && (!theta || ggml_is_contiguous(theta));
++    }
+     if (!src || !theta || src->type != GGML_TYPE_F32 ||
+         theta->type != GGML_TYPE_F32 || op->type != GGML_TYPE_F32) {
+         return false;
+@@ -7314,6 +7303,7 @@ static bool ggml_backend_hexagon_device_supports_op(ggml_backend_dev_t dev, cons
+             const int group = ggml_get_op_params_i32(op, 0);
+             supp = sess->n_hmx != 0 && ggml_hexagon_is_convrot_weight(op->src[0]) &&
+                    (group == 4 || group == 16 || group == 64 || group == 256) &&
++                   (op->src[1]->type == GGML_TYPE_F32 || group == 256) &&
+                    (!ggml_get_op_params_i32(op, 2) || op->ne[0] % 64 == 0) &&
+                    ggml_is_contiguous(op->src[1]) && ggml_is_contiguous(op->src[2]) &&
+                    (!op->src[3] || ggml_is_contiguous(op->src[3])) &&
+diff --git a/src/ggml-hexagon/htp/conv2d-ops.c b/src/ggml-hexagon/htp/conv2d-ops.c
+index fe88caf..26c6bb8 100644
+--- a/src/ggml-hexagon/htp/conv2d-ops.c
++++ b/src/ggml-hexagon/htp/conv2d-ops.c
+@@ -28,6 +28,7 @@ struct conv2d_prepare_state {
+     const struct htp_tensor * input;
+     const struct htp_tensor * history;
+     int32_t first_frame;
++    bool repeat_ends;
+     uint32_t taps;
+     uint32_t channel_stride;
+     uint32_t stride;
+@@ -481,6 +482,10 @@ static void conv2d_prepare_activation_worker(unsigned int nth, unsigned int ith,
+     const size_t slab = (size_t) slice.x_tiles * slice.halo_h * slice.activation_k_tiles * HTP_MM_HMX_TILE_N_ELMS;
+     for (uint32_t t = 0; t < slice.taps; ++t) {
+         int32_t frame = slice.first_frame + (int32_t) t;
++        if (slice.repeat_ends) {
++            const int32_t last = (int32_t) slice.input->ne[2] - 1;
++            frame = frame > last ? last : frame < 0 && !slice.history ? 0 : frame;
++        }
+         const struct htp_tensor * src = frame < 0 ? slice.history : slice.input;
+         if (frame < 0 && src) {
+             frame += src->ne[2];
+@@ -958,6 +963,7 @@ static void conv2d_init_prepare_state(
+         .history = (kp->flags & HTP_CONV2D_HISTORY) ? octx->src[3] : NULL,
+         .first_frame = (kp->flags & HTP_CONV2D_CAUSAL3D) && kp->taps > 1 ?
+                        octx->op_params[9] * octx->op_params[7] - octx->op_params[8] : octx->op_params[9],
++        .repeat_ends = (kp->flags & HTP_CONV2D_CAUSAL3D) && octx->op_params[11],
+         .taps = kp->taps,
+         .a = a,
+         .iw = iw,
+diff --git a/src/ggml-hexagon/htp/hmx-w4a8-activation.h b/src/ggml-hexagon/htp/hmx-w4a8-activation.h
+index 2a10c0a..dfd1f81 100644
+--- a/src/ggml-hexagon/htp/hmx-w4a8-activation.h
++++ b/src/ggml-hexagon/htp/hmx-w4a8-activation.h
+@@ -10,7 +10,7 @@
+ #include "hvx-reduce.h"
+ 
+ struct w4a8_activations {
+-    const float *src;
++    const void *src;  // F32, or FP16 with half set and no tail
+     const float *tail;
+     uint8_t *dst;
+     float *scales;
+@@ -20,6 +20,7 @@ struct w4a8_activations {
+     uint32_t k0;
+     dma_queue_t *dma;
+     uint32_t group_size;
++    bool half;
+ };
+ 
+ static inline void convrot4_finish(HVX_Vector *v, unsigned stride, HVX_Vector ab, HVX_Vector cd,
+@@ -133,18 +134,35 @@ static inline HVX_Vector quantize_u8_words(HVX_Vector value, HVX_Vector inv_scal
+ static inline void load_activation_rows(dma_queue_t dma, const struct w4a8_activations *p,
+                                         HVX_Vector *dst, uint32_t first, unsigned int rows) {
+     const size_t row_bytes = p->k * sizeof(float);
++    if (p->half) {
++        // Into the upper half of each row, widen_activation_row expands it in place.
++        const size_t half_bytes = row_bytes / 2;
++        dma_queue_push(dma, dma_make_ptr((uint8_t *)dst + half_bytes, (const uint8_t *)p->src + first*half_bytes),
++                       row_bytes, half_bytes, half_bytes, rows);
++        return;
++    }
++    const float *src = p->src;
+     if (!p->tail) {
+-        dma_queue_push_single_1d(dma, dma_make_ptr(dst, p->src + (size_t)first*p->k), rows*row_bytes);
++        dma_queue_push_single_1d(dma, dma_make_ptr(dst, src + (size_t)first*p->k), rows*row_bytes);
+         return;
+     }
+     const size_t head_bytes = p->k0 * sizeof(float);
+     const size_t tail_bytes = row_bytes - head_bytes;
+-    dma_queue_push(dma, dma_make_ptr(dst, p->src + (size_t)first*p->k0),
++    dma_queue_push(dma, dma_make_ptr(dst, src + (size_t)first*p->k0),
+                    row_bytes, head_bytes, head_bytes, rows);
+     dma_queue_push(dma, dma_make_ptr((uint8_t *)dst + head_bytes, p->tail + (size_t)first*(p->k-p->k0)),
+                    row_bytes, tail_bytes, tail_bytes, rows);
+ }
+ 
++static inline void widen_activation_row(HVX_Vector *row, uint32_t vectors) {
++    const HVX_Vector *src = row + vectors/2;
++    for (uint32_t i = 0; i < vectors/2; ++i) {
++        const HVX_VectorPair wide = hvx_vec_f16_to_f32(src[i]);
++        row[2*i]     = Q6_V_lo_W(wide);
++        row[2*i + 1] = Q6_V_hi_W(wide);
++    }
++}
++
+ static inline __attribute__((always_inline)) void prepare_w4a8_activations_impl(
+         unsigned int nth, unsigned int ith, void *arg, uint32_t group_size, bool prefetch) {
+     const struct w4a8_activations *p = arg;
+@@ -187,6 +205,9 @@ static inline __attribute__((always_inline)) void prepare_w4a8_activations_impl(
+                     load_activation_rows(dma, p, row + vectors, group*4 + r + 1, 1);
+                 }
+             }
++            if (p->half) {
++                widen_activation_row(row, vectors);
++            }
+             HVX_Vector max_abs = Q6_V_vzero();
+             for (uint32_t i = 0; i < vectors; i += 8) {
+                 max_abs = convrot_block(row + i, max_abs, group_size);
+diff --git a/src/ggml-hexagon/htp/hmx-w8a8-gemm.c b/src/ggml-hexagon/htp/hmx-w8a8-gemm.c
+index 9a2adb6..7546ac4 100644
+--- a/src/ggml-hexagon/htp/hmx-w8a8-gemm.c
++++ b/src/ggml-hexagon/htp/hmx-w8a8-gemm.c
+@@ -31,6 +31,7 @@ struct w8a8_panel {
+     uint32_t col;
+     bool half;
+     bool swiglu;
++    bool gelu;
+     const float* row_scales;
+     const int32_t* correction;
+     const float* output_bias;
+@@ -93,8 +94,17 @@ static void multiply_panel(void* arg) {
+     (void)*(volatile uint8_t*)(p->digits + last - 1);
+ }
+ 
++// x * sigmoid(2 * sqrt(2/pi) * (x + 0.044715 * x^3)), the tanh form of GELU
++static inline HVX_Vector gelu_tanh_f32(HVX_Vector x) {
++    const HVX_Vector linear = hvx_vec_splat_f32(1.5957691216f);
++    const HVX_Vector cubic  = hvx_vec_splat_f32(0.0713548162f);
++    const HVX_Vector inner  = hvx_vec_mul_f32_f32(x, hvx_vec_add_f32_f32(linear, hvx_vec_mul_f32_f32(cubic, hvx_vec_mul_f32_f32(x, x))));
++    return hvx_vec_mul_f32_f32(x, hvx_vec_fast_sigmoid_f32_guard(
++        inner, hvx_vec_splat_f32(1.f), hvx_vec_splat_f32(87.f), hvx_vec_splat_f32(-87.f)));
++}
++
+ static inline __attribute__((always_inline)) void write_panel_impl(unsigned int nth, unsigned int ith,
+-                                                                  const struct w8a8_panel* p, bool half, bool swiglu) {
++                                                                  const struct w8a8_panel* p, bool half, bool swiglu, bool gelu) {
+     const size_t tile_bytes    = 4 * SLICE_BYTES;
+     const uint32_t rows        = (p->rows + 3) / 4;
+     const uint32_t cols        = p->nt * 2;
+@@ -135,6 +145,7 @@ static inline __attribute__((always_inline)) void write_panel_impl(unsigned int
+                 HVX_Vector x = Q6_Vsf_equals_Vw(Q6_Vw_vadd_VwVw(values[d], correction));
+                 x = hvx_vec_mul_f32_f32(x, hvx_vec_mul_f32_f32(scale, row_scale[d]));
+                 if (bias) x = hvx_vec_add_f32_f32(x, hvx_vmemu(bias));
++                if (gelu) x = gelu_tanh_f32(x);
+ 
+                 if (half) {
+                     if (!(c & 1)) {
+@@ -162,12 +173,16 @@ static inline __attribute__((always_inline)) void write_panel_impl(unsigned int
+ 
+ static void write_panel(unsigned int nth, unsigned int ith, void* arg) {
+     const struct w8a8_panel* p = arg;
+-    if (p->half) {
+-        write_panel_impl(nth, ith, p, true, false);
++    if (p->gelu && p->half) {
++        write_panel_impl(nth, ith, p, true, false, true);
++    } else if (p->gelu) {
++        write_panel_impl(nth, ith, p, false, false, true);
++    } else if (p->half) {
++        write_panel_impl(nth, ith, p, true, false, false);
+     } else if (p->swiglu) {
+-        write_panel_impl(nth, ith, p, false, true);
++        write_panel_impl(nth, ith, p, false, true, false);
+     } else {
+-        write_panel_impl(nth, ith, p, false, false);
++        write_panel_impl(nth, ith, p, false, false, false);
+     }
+ }
+ 
+@@ -219,7 +234,8 @@ int op_matmul_convrot_w8a8(struct htp_ops_context* octx) {
+         return HTP_STATUS_NO_SUPPORT;
+     }
+     uint8_t* dst                 = htp_tensor_data(octx->dst);
+-    const float* activation      = htp_tensor_data(x);
++    const bool half_input        = x->type == HTP_TYPE_F16;
++    const uint8_t* activation    = htp_tensor_data(x);
+     const float* activation_tail = tail ? htp_tensor_data(tail) : NULL;
+     const uint8_t* b             = htp_tensor_data(w);
+     const float* scale           = htp_tensor_data(octx->src[2]);
+@@ -240,7 +256,8 @@ int op_matmul_convrot_w8a8(struct htp_ops_context* octx) {
+     const size_t fixed            = hex_align_up(4 * BIAS_BYTES + matrix_scales + sizeof(int32_t) * n, 2048);
+     const uint32_t mt             = (m + 63) / 64;
+     const uint32_t nt             = n / TILE_COLS;
+-    const bool swiglu             = octx->op_params[2] != 0;
++    const bool swiglu             = octx->op_params[2] == 1;
++    const bool gelu               = octx->op_params[2] == 2;
+ 
+     const struct w8a8_tiling tiling = w8a8_select_tiling(k, n, octx->dst->type, swiglu, ctx->n_threads);
+     uint32_t nb = tiling.nb;
+@@ -298,7 +315,8 @@ int op_matmul_convrot_w8a8(struct htp_ops_context* octx) {
+         const uint32_t rows           = hex_smin(m - i * TILE_ROWS, im * TILE_ROWS);
+         const size_t first_row        = (size_t)i * TILE_ROWS;
+         struct w4a8_activations panel = {
+-            .src        = activation + first_row * k0,
++            .src        = activation + first_row * k0 * (half_input ? sizeof(__fp16) : sizeof(float)),
++            .half       = half_input,
+             .tail       = activation_tail ? activation_tail + first_row * (k - k0) : NULL,
+             .dst        = a_buf,
+             .scales     = row_scales,
+@@ -315,7 +333,7 @@ int op_matmul_convrot_w8a8(struct htp_ops_context* octx) {
+             head.rows                    = hex_smin(rows, head_tiles * TILE_ROWS);
+             head.scratch                 = (HVX_Vector*)((uint8_t*)row_scales - prefetch_scratch_bytes);
+             work_queue_run(ctx->work_queue, prepare_w4a8_activations_h256_prefetch, &head, ctx->n_threads);
+-            panel.src += (size_t)head.rows * k0;
++            panel.src += (size_t)head.rows * k0 * (half_input ? sizeof(__fp16) : sizeof(float));
+             if (panel.tail) {
+                 panel.tail += (size_t)head.rows * (k - k0);
+             }
+@@ -354,6 +372,7 @@ int op_matmul_convrot_w8a8(struct htp_ops_context* octx) {
+                 .col        = col,
+                 .half       = octx->dst->type == HTP_TYPE_F16,
+                 .swiglu     = swiglu,
++                .gelu       = gelu,
+             };
+             for (uint32_t wj = 0, part = 0; wj < width; wj += wb, ++part, weight_slot ^= 1) {
+                 struct w8a8_panel job = output;
+diff --git a/src/ggml-hexagon/htp/modulation-ops.c b/src/ggml-hexagon/htp/modulation-ops.c
+index 85c1e2a..166bb40 100644
+--- a/src/ggml-hexagon/htp/modulation-ops.c
++++ b/src/ggml-hexagon/htp/modulation-ops.c
+@@ -4,11 +4,13 @@
+ #include <stdbool.h>
+ #include <stddef.h>
+ #include <stdint.h>
++#include <string.h>
+ 
+ #include "hex-dma.h"
+ #include "hex-profile.h"
+ #include "htp-ctx.h"
+ #include "htp-tensor.h"
++#include "hvx-norm.h"
+ #include "hvx-utils.h"
+ 
+ struct modulation_context {
+@@ -20,6 +22,8 @@ struct modulation_context {
+     uint32_t block_rows;
+     uint32_t row_bytes;
+     uint32_t spad_size_per_thread;
++    bool rms_norm;
++    float epsilon;
+     const float * params[HTP_OP_MAX_INPUTS - 1];
+     uint8_t * src0_spad;
+     uint8_t * src1_spad;
+@@ -134,6 +138,10 @@ static void modulation_worker(unsigned int nth, unsigned int ith, void * data) {
+                 const float * src1_row = (const float *) (src1_tile + (size_t) r * mctx->row_bytes);
+                 gated_residual_row(dst_row, src0_row, src1_row, mctx->params[set], mctx->features);
+             } else {
++                if (mctx->rms_norm) {
++                    hvx_fast_rms_norm_f32((const uint8_t *) src0_row, (uint8_t *) dst_row, mctx->features, mctx->epsilon);
++                    src0_row = dst_row;
++                }
+                 modulate_row(dst_row, src0_row, mctx->params[2u * set],
+                              mctx->params[2u * set + 1u], mctx->features);
+             }
+@@ -210,7 +218,9 @@ int op_modulation(struct htp_ops_context * octx) {
+         .block_rows = block_rows,
+         .row_bytes = row_bytes,
+         .spad_size_per_thread = 2u * block_rows * row_bytes,
++        .rms_norm = !gated && octx->op_params[HTP_OP_MAX_INPUTS] != 0,
+     };
++    memcpy(&mctx.epsilon, &octx->op_params[HTP_OP_MAX_INPUTS + 1], sizeof(mctx.epsilon));
+ 
+     uint8_t * cursor = octx->ctx->vtcm_base;
+     dma_queue * queue = octx->ctx->dma[0];
+diff --git a/src/ggml-hexagon/htp/qknorm-rope-ops.c b/src/ggml-hexagon/htp/qknorm-rope-ops.c
+index 45f2c9e..8aff003 100644
+--- a/src/ggml-hexagon/htp/qknorm-rope-ops.c
++++ b/src/ggml-hexagon/htp/qknorm-rope-ops.c
+@@ -4,7 +4,10 @@
+ #include <stdint.h>
+ #include <string.h>
+ 
++#include "dma-queue.h"
+ #include "htp-ctx.h"
++#include "htp-tensor.h"
++#include "hvx-copy.h"
+ #include "hvx-norm.h"
+ #include "hvx-rope.h"
+ 
+@@ -99,12 +102,242 @@ static void qknorm_rope_worker(unsigned int n, unsigned int i, void * data) {
+     htp_trace_event_stop(tr, HTP_TRACE_EVT_HVX_COMP, token_first);
+ }
+ 
++// Queries or keys from one projection: [head_dim, heads, tokens] F32 in, [head_dim, tokens, heads] F32 or F16 out.
++// The norm covers all heads of a token. Every head can have its own rotation, as cosines and sines in F16.
++struct qknorm_heads_context {
++    struct htp_ops_context * octx;
++    const float *            weight;
++    uint8_t *                spad;
++    size_t                   spad_per_thread;
++    uint32_t                 head_dim;
++    uint32_t                 n_heads;
++    uint32_t                 n_tokens;
++    uint32_t                 block;
++    uint32_t                 src_row;
++    uint32_t                 theta_row;
++    uint32_t                 theta_step;
++    uint32_t                 dst_cell;
++    float                    epsilon;
++    bool                     half;
++};
++
++static inline __attribute__((always_inline)) void qknorm_heads_token(uint8_t * restrict dst, size_t dst_stride,
++        const HVX_Vector * restrict src, const HVX_Vector * restrict weight, const HVX_Vector * restrict theta,
++        uint32_t theta_step, uint32_t nvec, uint32_t n_heads, HVX_Vector inv_count, HVX_Vector epsilon, bool half) {
++    const uint32_t total = nvec * n_heads;
++    const uint32_t npair = nvec / 2;
++    HVX_Vector sum0 = Q6_V_vzero(), sum1 = Q6_V_vzero();
++    for (uint32_t i = 0; i < total; i += 2) {
++        sum0 = Q6_Vqf32_vadd_Vqf32Vqf32(sum0, Q6_Vqf32_vmpy_VsfVsf(src[i], src[i]));
++        sum1 = Q6_Vqf32_vadd_Vqf32Vqf32(sum1, Q6_Vqf32_vmpy_VsfVsf(src[i + 1], src[i + 1]));
++    }
++    const HVX_Vector sum   = hvx_vec_reduce_sum_f32(Q6_Vsf_equals_Vqf32(Q6_Vqf32_vadd_Vqf32Vqf32(sum0, sum1)));
++    const HVX_Vector mean  = Q6_Vqf32_vadd_Vqf32Vsf(Q6_Vqf32_vmpy_VsfVsf(sum, inv_count), epsilon);
++    const HVX_Vector scale = hvx_vec_rsqrt_f32(Q6_Vsf_equals_Vqf32(mean));
++
++    for (uint32_t head = 0; head < n_heads; ++head) {
++        HVX_Vector x[4], t[4];
++        #pragma unroll
++        for (uint32_t i = 0; i < nvec; ++i) {
++            x[i] = hvx_vec_mul_f32_f32(*src++, scale);
++            if (weight) {
++                x[i] = hvx_vec_mul_f32_f32(x[i], *weight++);
++            }
++        }
++        if (theta) {
++            #pragma unroll
++            for (uint32_t i = 0; i < npair; ++i) {
++                const HVX_VectorPair wide = hvx_vec_f16_to_f32(theta[i]);
++                t[2 * i]     = Q6_V_lo_W(wide);
++                t[2 * i + 1] = Q6_V_hi_W(wide);
++            }
++            theta += theta_step;
++            #pragma unroll
++            for (uint32_t i = 0; i < npair; ++i) {
++                const HVX_VectorPair y = hvx_rope_pair(x[i], x[npair + i], Q6_W_vcombine_VV(t[npair + i], t[i]));
++                x[i]         = Q6_V_lo_W(y);
++                x[npair + i] = Q6_V_hi_W(y);
++            }
++        }
++        HVX_Vector * out = (HVX_Vector *) (dst + head * dst_stride);
++        if (half) {
++            #pragma unroll
++            for (uint32_t i = 0; i < npair; ++i) {
++                out[i] = hvx_vec_f32_to_f16(x[2 * i], x[2 * i + 1]);
++            }
++        } else {
++            #pragma unroll
++            for (uint32_t i = 0; i < nvec; ++i) {
++                out[i] = x[i];
++            }
++        }
++    }
++}
++
++static inline void qknorm_heads_push(dma_queue * queue, void * dst, const void * src, size_t dst_stride,
++                                     size_t src_stride, size_t row_size, size_t rows) {
++    while (!dma_queue_push(queue, dma_make_ptr(dst, src), dst_stride, src_stride, row_size, rows)) {
++        dma_queue_flush(queue);
++    }
++}
++
++static void qknorm_heads_fetch(const struct qknorm_heads_context * c, dma_queue * queue, uint8_t * slot, uint32_t token, uint32_t count) {
++    const struct htp_tensor * theta = c->octx->src[2];
++    qknorm_heads_push(queue, slot, (const uint8_t *) c->octx->src[0]->data + (size_t) token * c->src_row,
++                      c->src_row, c->src_row, c->src_row, count);
++    if (theta) {
++        qknorm_heads_push(queue, slot + (size_t) c->block * c->src_row,
++                          (const uint8_t *) theta->data + (size_t) token * c->theta_row,
++                          c->theta_row, c->theta_row, c->theta_row, count);
++    }
++}
++
++static void qknorm_heads_worker(unsigned int nth, unsigned int ith, void * data) {
++    const struct qknorm_heads_context * c = (const struct qknorm_heads_context *) data;
++    struct htp_ops_context * octx = c->octx;
++    const uint32_t first = (uint32_t) (((uint64_t) c->n_tokens * ith) / nth);
++    const uint32_t last  = (uint32_t) (((uint64_t) c->n_tokens * (ith + 1)) / nth);
++    if (first >= last) {
++        return;
++    }
++
++    dma_queue *  queue     = octx->ctx->dma[ith];
++    const size_t slot_size = c->spad_per_thread / 2;
++    const size_t out_at    = (size_t) c->block * (c->src_row + c->theta_row);
++    const size_t dst_plane = (size_t) c->n_tokens * c->dst_cell;
++    uint8_t *    base      = c->spad + (size_t) ith * c->spad_per_thread;
++    uint32_t     prefetch  = first;
++
++    // The queue always holds, for every block: the last write from its slot, its tokens, its rotations.
++    for (uint32_t slot = 0; slot < 2 && prefetch < last; ++slot) {
++        const uint32_t count = hex_smin(c->block, last - prefetch);
++        uint8_t *      tile  = base + slot * slot_size;
++        qknorm_heads_push(queue, tile + out_at, tile + out_at, 0, 0, 0, 0);
++        qknorm_heads_fetch(c, queue, tile, prefetch, count);
++        prefetch += count;
++    }
++
++    const HVX_Vector   inv_count = hvx_vec_splat_f32(1.0f / (float) (c->head_dim * c->n_heads));
++    const HVX_Vector   epsilon   = hvx_vec_splat_f32(c->epsilon);
++    const HVX_Vector * weight    = (const HVX_Vector *) c->weight;
++
++    struct htp_thread_trace * tr = &octx->ctx->trace[ith];
++    for (uint32_t token = first, slot = 0; token < last; slot ^= 1) {
++        const uint32_t count = hex_smin(c->block, last - token);
++        uint8_t *      tile  = base + slot * slot_size;
++        uint8_t *      out   = tile + out_at;
++        const uint8_t * theta = octx->src[2] ? tile + (size_t) c->block * c->src_row : NULL;
++        const size_t   run   = (size_t) count * c->dst_cell;
++        dma_queue_pop(queue);
++        dma_queue_pop(queue);
++        if (theta) {
++            dma_queue_pop(queue);
++        }
++
++        htp_trace_event_start(tr, HTP_TRACE_EVT_HVX_COMP, token);
++        for (uint32_t r = 0; r < count; ++r) {
++            const HVX_Vector * x = (const HVX_Vector *) (tile + (size_t) r * c->src_row);
++            const HVX_Vector * t = theta ? (const HVX_Vector *) (theta + (size_t) r * c->theta_row) : NULL;
++            uint8_t *          y = out + (size_t) r * c->dst_cell;
++            if (c->head_dim == 128) {
++                qknorm_heads_token(y, run, x, weight, t, c->theta_step, 4, c->n_heads, inv_count, epsilon, c->half);
++            } else {
++                qknorm_heads_token(y, run, x, weight, t, c->theta_step, 2, c->n_heads, inv_count, epsilon, c->half);
++            }
++        }
++        htp_trace_event_stop(tr, HTP_TRACE_EVT_HVX_COMP, token);
++
++        // One strided write: a run of tokens for every head.
++        uint8_t * to = (uint8_t *) octx->dst->data + (size_t) token * c->dst_cell;
++#if __HVX_ARCH__ >= 75
++        qknorm_heads_push(queue, to, out, dst_plane, run, run, c->n_heads);
++#else
++        // 16-bit strides are too short here.
++        for (uint32_t head = 0; head < c->n_heads; ++head) {
++            hvx_copy_f32_uu(to + head * dst_plane, out + head * run, run / sizeof(float));
++        }
++        qknorm_heads_push(queue, to, out, 0, 0, 0, 0);
++#endif
++        if (prefetch < last) {
++            const uint32_t next = hex_smin(c->block, last - prefetch);
++            qknorm_heads_fetch(c, queue, tile, prefetch, next);
++            prefetch += next;
++        }
++        token += count;
++    }
++    dma_queue_flush(queue);
++}
++
++static int op_qknorm_rope_heads(struct htp_ops_context * octx) {
++    const struct htp_tensor * src    = octx->src[0];
++    const struct htp_tensor * weight = octx->src[1];
++    const struct htp_tensor * theta  = octx->src[2];
++    const struct htp_tensor * dst    = octx->dst;
++    const uint32_t dim = src->ne[0], heads = src->ne[1], tokens = src->ne[2];
++    if ((dim != 64 && dim != 128) || !heads || !tokens || src->ne[3] != 1 || src->type != HTP_TYPE_F32 ||
++        (dst->type != HTP_TYPE_F32 && dst->type != HTP_TYPE_F16) ||
++        dst->ne[0] != dim || dst->ne[1] != tokens || dst->ne[2] != heads ||
++        !htp_tensor_is_contiguous(src, sizeof(float)) ||
++        !htp_tensor_is_contiguous(dst, dst->type == HTP_TYPE_F16 ? sizeof(__fp16) : sizeof(float)) ||
++        (weight && (weight->type != HTP_TYPE_F32 || weight->ne[0] * weight->ne[1] != dim * heads)) ||
++        (theta && (theta->type != HTP_TYPE_F16 || theta->ne[0] != dim / 2 || theta->ne[1] != 2 || theta->ne[3] != tokens ||
++                   (theta->ne[2] != 1 && theta->ne[2] != heads) || !htp_tensor_is_contiguous(theta, sizeof(__fp16))))) {
++        return HTP_STATUS_NO_SUPPORT;
++    }
++    if (octx->flags & HTP_OPFLAGS_SKIP_COMPUTE) {
++        return HTP_STATUS_OK;
++    }
++
++    const bool     half      = dst->type == HTP_TYPE_F16;
++    const uint32_t src_row   = dim * heads * sizeof(float);
++    const uint32_t theta_row = theta ? dim * theta->ne[2] * sizeof(__fp16) : 0;
++    const uint32_t dst_cell  = dim * (half ? sizeof(__fp16) : sizeof(float));
++    const uint32_t threads   = hex_smin(octx->n_threads, tokens);
++    const size_t   row       = src_row + theta_row + (size_t) dst_cell * heads;
++    if (octx->ctx->vtcm_size <= src_row) {
++        return HTP_STATUS_VTCM_TOO_SMALL;
++    }
++    const uint32_t block = hex_smin((octx->ctx->vtcm_size - src_row) / (2 * threads * row), 16);
++    if (!block) {
++        return HTP_STATUS_VTCM_TOO_SMALL;
++    }
++
++    uint8_t * cursor = octx->ctx->vtcm_base;
++    if (weight) {
++        dma_queue * queue = octx->ctx->dma[0];
++        qknorm_heads_push(queue, cursor, (const void *) weight->data, src_row, src_row, src_row, 1);
++        dma_queue_flush(queue);
++    }
++    struct qknorm_heads_context c = {
++        .octx            = octx,
++        .weight          = weight ? (const float *) cursor : NULL,
++        .spad            = cursor + src_row,
++        .spad_per_thread = 2 * block * row,
++        .head_dim        = dim,
++        .n_heads         = heads,
++        .n_tokens        = tokens,
++        .block           = block,
++        .src_row         = src_row,
++        .theta_row       = theta_row,
++        .theta_step      = theta && theta->ne[2] > 1 ? dim / 64 : 0,
++        .dst_cell        = dst_cell,
++        .half            = half,
++    };
++    memcpy(&c.epsilon, &octx->op_params[0], sizeof(c.epsilon));
++
++    work_queue_run(octx->ctx->work_queue, qknorm_heads_worker, &c, threads);
++    return HTP_STATUS_OK;
++}
++
+ int op_qknorm_rope(struct htp_ops_context * octx) {
+     const struct htp_tensor * src = octx->src[0];
+     const struct htp_tensor * weight = octx->src[1];
+     const struct htp_tensor * theta = octx->src[2];
+     const struct htp_tensor * dst = octx->dst;
+ 
++    if (src && dst && octx->op_params[3]) {
++        return op_qknorm_rope_heads(octx);
++    }
+     if (!src || !theta || !dst || src->type != HTP_TYPE_F32 || (weight && weight->type != HTP_TYPE_F32) ||
+         theta->type != HTP_TYPE_F32 || dst->type != HTP_TYPE_F32) {
+         return HTP_STATUS_NO_SUPPORT;
+diff --git a/src/ggml-hexagon/repack-w8.h b/src/ggml-hexagon/repack-w8.h
+new file mode 100644
+index 0000000..f0d4242
+--- /dev/null
++++ b/src/ggml-hexagon/repack-w8.h
+@@ -0,0 +1,58 @@
++// Arranges 8-bit weights (n rows of k) the way the matrix unit reads them and sums each row for the correction of the
++// unsigned input. weight.b:deep reads two N32 tiles for each K32 activation tile: 32 rows side by side, 4 bytes of each.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <cstring>
++
++#ifdef __ARM_NEON
++#include <arm_neon.h>
++#endif
++
++static inline void repack_w8_tiles(int8_t * dst, int32_t * correction, const int8_t * src, size_t k, size_t n) {
++    memset(correction, 0, n * sizeof(int32_t));
++    for (size_t col = 0; col < n; col += 64) {
++        for (size_t tile = 0; tile < k; tile += 32) {
++            for (size_t first = col; first < col + 64; first += 32, dst += 1024) {
++#ifdef __ARM_NEON
++                for (size_t lane = 0; lane < 32; lane += 4) {
++                    const int8_t * row = src + (first + lane) * k + tile;
++                    __builtin_prefetch(row + 256);
++                    __builtin_prefetch(row + k + 256);
++                    __builtin_prefetch(row + 2 * k + 256);
++                    __builtin_prefetch(row + 3 * k + 256);
++                    int32x4_t sum = vdupq_n_s32(0);
++                    for (size_t half = 0; half < 2; ++half) {
++                        const int32x4_t a  = vreinterpretq_s32_s8(vld1q_s8(row + 16 * half));
++                        const int32x4_t b  = vreinterpretq_s32_s8(vld1q_s8(row + 16 * half + k));
++                        const int32x4_t c  = vreinterpretq_s32_s8(vld1q_s8(row + 16 * half + 2 * k));
++                        const int32x4_t d  = vreinterpretq_s32_s8(vld1q_s8(row + 16 * half + 3 * k));
++                        const int64x2_t ab = vreinterpretq_s64_s32(vtrn1q_s32(a, b)), ab2 = vreinterpretq_s64_s32(vtrn2q_s32(a, b));
++                        const int64x2_t cd = vreinterpretq_s64_s32(vtrn1q_s32(c, d)), cd2 = vreinterpretq_s64_s32(vtrn2q_s32(c, d));
++                        const int8x16_t out[4] = {
++                            vreinterpretq_s8_s64(vtrn1q_s64(ab, cd)),
++                            vreinterpretq_s8_s64(vtrn1q_s64(ab2, cd2)),
++                            vreinterpretq_s8_s64(vtrn2q_s64(ab, cd)),
++                            vreinterpretq_s8_s64(vtrn2q_s64(ab2, cd2)),
++                        };
++                        for (size_t q = 0; q < 4; ++q) {
++                            vst1q_s8(dst + (4 * half + q) * 128 + lane * 4, out[q]);
++                            sum = vpadalq_s16(sum, vpaddlq_s8(out[q]));
++                        }
++                    }
++                    vst1q_s32(correction + first + lane, vmlsq_n_s32(vld1q_s32(correction + first + lane), sum, 128));
++                }
++#else
++                for (size_t q = 0; q < 8; ++q) {
++                    for (size_t lane = 0; lane < 32; ++lane) {
++                        const int8_t * v = src + (first + lane) * k + tile + 4 * q;
++                        memcpy(dst + q * 128 + lane * 4, v, 4);
++                        correction[first + lane] -= 128 * (v[0] + v[1] + v[2] + v[3]);
++                    }
++                }
++#endif
++            }
++        }
++    }
++}
+diff --git a/src/ggml.c b/src/ggml.c
+index 9943b09..d0df53f 100644
+--- a/src/ggml.c
++++ b/src/ggml.c
+@@ -3323,6 +3323,33 @@ struct ggml_tensor * ggml_qknorm_rope_ext(
+     return result;
+ }
+ 
++struct ggml_tensor * ggml_qknorm_rope_heads(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * a,
++        struct ggml_tensor  * weight,
++        struct ggml_tensor  * theta,
++        float                 eps,
++        enum ggml_type        result_type) {
++    GGML_ASSERT(a->type == GGML_TYPE_F32 && a->ne[3] == 1);
++    GGML_ASSERT(!weight || (weight->type == GGML_TYPE_F32 && ggml_nelements(weight) == a->ne[0] * a->ne[1]));
++    GGML_ASSERT(!theta || (theta->type == GGML_TYPE_F16 && theta->ne[0] * 2 == a->ne[0] && theta->ne[1] == 2 &&
++                           (theta->ne[2] == 1 || theta->ne[2] == a->ne[1]) && theta->ne[3] == a->ne[2]));
++    GGML_ASSERT(result_type == GGML_TYPE_F32 || result_type == GGML_TYPE_F16);
++
++    struct ggml_tensor * result = ggml_new_tensor_3d(ctx, result_type, a->ne[0], a->ne[2], a->ne[1]);
++
++    ggml_set_op_params(result, &eps, sizeof(eps));
++    ggml_set_op_params_i32(result, 1, GGML_ROPE_TYPE_NEOX);
++    ggml_set_op_params_i32(result, 2, 1);
++    ggml_set_op_params_i32(result, 3, 1); // norm over all heads, compact theta
++    result->op     = GGML_OP_QKNORM_ROPE;
++    result->src[0] = a;
++    result->src[1] = weight;
++    result->src[2] = theta;
++
++    return result;
++}
++
+ // ggml_rms_norm_back
+ 
+ struct ggml_tensor * ggml_rms_norm_back(
+@@ -3490,6 +3517,12 @@ struct ggml_tensor * ggml_modulate(
+     return result;
+ }
+ 
++void ggml_modulate_set_rms_norm(struct ggml_tensor * modulate, float eps) {
++    GGML_ASSERT(modulate->op == GGML_OP_MODULATE);
++    ggml_set_op_params_i32(modulate, GGML_MAX_SRC, 1); // the slots before this one hold the token ranges
++    ggml_set_op_params_f32(modulate, GGML_MAX_SRC + 1, eps);
++}
++
+ struct ggml_tensor * ggml_gated_residual(
+         struct ggml_context * ctx,
+         struct ggml_tensor  * base,
+@@ -3651,7 +3684,7 @@ struct ggml_tensor * ggml_mul_mat_convrot(
+         struct ggml_tensor  * weight_scale,
+         int32_t               group_size,
+         struct ggml_tensor  * activation_tail) {
+-    return ggml_mul_mat_convrot_ext(ctx, weight, activation, weight_scale, group_size, activation_tail, GGML_TYPE_F32, false, NULL);
++    return ggml_mul_mat_convrot_ext(ctx, weight, activation, weight_scale, group_size, activation_tail, GGML_TYPE_F32, GGML_CONVROT_ACT_NONE, NULL);
+ }
+ 
+ struct ggml_tensor * ggml_mul_mat_convrot_ext(
+@@ -3662,12 +3695,14 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
+         int32_t               group_size,
+         struct ggml_tensor  * activation_tail,
+         enum ggml_type        result_type,
+-        bool                  swiglu,
++        int                   act,
+         struct ggml_tensor  * bias) {
+-    GGML_ASSERT(activation->type == GGML_TYPE_F32);
+     GGML_ASSERT(weight_scale->type == GGML_TYPE_F32 && ggml_is_vector(weight_scale));
+     GGML_ASSERT(weight_scale->ne[0] == weight->ne[1]);
+     const bool w8 = weight->flags & GGML_TENSOR_FLAG_W8_CONVROT;
++    const bool swiglu = act == GGML_CONVROT_ACT_SWIGLU;
++    GGML_ASSERT(act == GGML_CONVROT_ACT_NONE || w8);
++    GGML_ASSERT(activation->type == GGML_TYPE_F32 || (w8 && activation->type == GGML_TYPE_F16 && !activation_tail));
+     const int64_t k = (w8 ? 1 : 2) * weight->ne[0];
+     GGML_ASSERT(k == activation->ne[0] + (activation_tail ? activation_tail->ne[0] : 0));
+     if (activation_tail) {
+@@ -3679,7 +3714,7 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
+ 
+     GGML_ASSERT(result_type == GGML_TYPE_F32 || (w8 && result_type == GGML_TYPE_F16));
+     GGML_ASSERT(!bias || (w8 && bias->type == GGML_TYPE_F32 && ggml_is_vector(bias) && bias->ne[0] == weight->ne[1]));
+-    GGML_ASSERT(!swiglu || (w8 && result_type == GGML_TYPE_F32 && weight->ne[1] % 2 == 0));
++    GGML_ASSERT(!swiglu || (result_type == GGML_TYPE_F32 && weight->ne[1] % 2 == 0));
+     const int64_t ne[4] = { swiglu ? weight->ne[1] / 2 : weight->ne[1], activation->ne[1], activation->ne[2], activation->ne[3] };
+     struct ggml_tensor * result = ggml_new_tensor(ctx, result_type, 4, ne);
+     result->op = GGML_OP_MUL_MAT_CONVROT;
+@@ -3690,7 +3725,7 @@ struct ggml_tensor * ggml_mul_mat_convrot_ext(
+     result->src[4] = bias;
+     ggml_set_op_params_i32(result, 0, group_size);
+     ggml_set_op_params_i32(result, 1, w8 ? 8 : 4);
+-    ggml_set_op_params_i32(result, 2, swiglu);
++    ggml_set_op_params_i32(result, 2, act);
+     return result;
+ }
+ 
+@@ -5604,6 +5639,25 @@ struct ggml_tensor * ggml_conv_3d_causal_ext(
+     return result;
+ }
+ 
++struct ggml_tensor * ggml_conv_3d_same(
++        struct ggml_context * ctx,
++        struct ggml_tensor  * a,
++        struct ggml_tensor  * b,
++        struct ggml_tensor  * bias,
++        int                   channels,
++        struct ggml_tensor  * history,
++        int                   before,
++        enum ggml_type        result_type) {
++    GGML_ASSERT(before >= 0 && before < a->ne[2]);
++    GGML_ASSERT(!history || (history->ne[0] == b->ne[0] && history->ne[1] == b->ne[1] && history->ne[2] == before && history->ne[3] == channels));
++    const int p0 = (int) a->ne[0] / 2, p1 = (int) a->ne[1] / 2;
++    struct ggml_tensor * result = ggml_conv_3d_causal_ext(ctx, a, b, bias, channels, 1, 1, p0, p1, 1, 1, NULL, 1, (int) a->ne[2] - 1, result_type);
++    ggml_set_op_params_i32(result, 8, before);
++    ggml_set_op_params_i32(result, 11, 1);  // repeat the frames at the ends
++    result->src[3] = history;
++    return result;
++}
++
+ // ggml_conv_transpose_2d_p0
+ 
+ static int64_t ggml_calc_conv_transpose_output_size(int64_t ins, int64_t ks, int s, int p) {

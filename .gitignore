@@ -1,0 +1,10 @@
+/build/
+/out/
+.gradle/
+.ccache/
+.kotlin/
+*/build/
+local.properties
+app/src/*/jniLibs/
+*.apk
+.DS_Store

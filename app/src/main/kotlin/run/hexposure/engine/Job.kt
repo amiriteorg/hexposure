@@ -1,0 +1,85 @@
+package run.hexposure.engine
+
+import kotlinx.serialization.Serializable
+import run.hexposure.core.Wish
+
+/** One task for the engine process. It holds everything, so the engine needs nothing else from the app. */
+@Serializable
+data class Job(
+    val id: String,
+    val title: String,
+    val video: Boolean,
+    /** Folder and name without ending of the result. */
+    val out: String,
+    val open: List<String> = emptyList(),
+    val run: List<String> = emptyList(),
+    val width: Int = 0,
+    val height: Int = 0,
+    val fps: Int = 24,
+    val steps: Int = 0,
+    val secondSteps: Int = 0,
+    /** Start, end and reference pictures, already cut to size. */
+    val pictures: List<JobPicture> = emptyList(),
+    val upscale: Upscale? = null,
+    /** Kept beside the result, so that it can be made again or changed. */
+    val wish: Wish? = null,
+    val model: String = "",
+    val family: String = "",
+    val expected: Double = 0.0,
+)
+
+@Serializable
+data class JobPicture(val role: Int, val path: String)
+
+@Serializable
+data class Upscale(val model: String, val picture: String, val backend: String? = null)
+
+@Serializable
+enum class Stage { WAITING, LOADING, READING, DRAWING, REFINING, DECODING, SAVING, DONE, STOPPED, FAILED }
+
+@Serializable
+data class JobState(
+    val id: String,
+    val title: String,
+    val video: Boolean,
+    val stage: Stage,
+    val step: Int = 0,
+    val steps: Int = 0,
+    /** Seconds since the job began, and the seconds of one step. */
+    val seconds: Double = 0.0,
+    val stepSeconds: Double = 0.0,
+    val error: String? = null,
+    val result: String? = null,
+    val family: String = "",
+    val expected: Double = 0.0,
+) {
+    val over: Boolean get() = stage == Stage.DONE || stage == Stage.STOPPED || stage == Stage.FAILED
+}
+
+@Serializable
+data class EngineState(
+    val now: JobState? = null,
+    val waiting: List<JobState> = emptyList(),
+    val devices: String = "",
+    val version: String = "",
+    val loaded: String? = null,
+)
+
+/** What lies beside each result, as name.json. */
+@Serializable
+data class Made(
+    val id: String,
+    val file: String,
+    val video: Boolean,
+    val width: Int,
+    val height: Int,
+    val frames: Int = 1,
+    val fps: Int = 0,
+    val sound: Boolean = false,
+    val time: Long,
+    val seconds: Double,
+    val model: String,
+    val family: String,
+    val wish: Wish? = null,
+    val seed: Long = -1,
+)

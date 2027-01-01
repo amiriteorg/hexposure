@@ -1,0 +1,66 @@
+{
+ "items": [
+  {
+   "id": 2734359,
+   "name": "Better Human Motion H3/LTX 2.5",
+   "type": "LORA",
+   "nsfw": false,
+   "minor": false,
+   "poi": false,
+   "stats": {
+    "downloadCount": 24758,
+    "thumbsUpCount": 881,
+    "thumbsDownCount": 0,
+    "commentCount": 27,
+    "tippedAmountCount": 103
+   },
+   "creator": {
+    "username": "somebody"
+   },
+   "modelVersions": [
+    {
+     "name": "v1.0-LTX2.5",
+     "baseModel": "LTXV 2.5",
+     "trainedWords": [
+      "moves well,"
+     ],
+     "files": [
+      {
+       "name": "mvmt_ltx_25_500.safetensors",
+       "sizeKB": 418115.8984375,
+       "virusScanResult": "Success",
+       "pickleScanResult": "Success",
+       "metadata": {
+        "format": "SafeTensor",
+        "fp": "bf16",
+        "isRequired": false
+       },
+       "hashes": {
+        "AutoV1": "E130FFDF",
+        "AutoV2": "8E2799E127",
+        "SHA256": "8E2799E1272C18BCA341EE3DA8F2496BDE28E00DFEDC624E1E6E691CF5667537",
+        "CRC32": "BFBEA48E",
+        "BLAKE3": "B335C761B6C4D9A92E8C7E62691DDDAD4B700FE1B9980CDEDDAC56B57ED60177",
+        "AutoV3": "F674CEB9D6A4",
+        "SHA256_12": "8E2799E1272C"
+       },
+       "downloadUrl": "https://civitai.com/api/download/models/3448611"
+      }
+     ],
+     "images": [
+      {
+       "url": "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/a1711568-b635-4972-8674-4c16d5f6d80e/original=true/147799167.mp4",
+       "nsfwLevel": 1,
+       "type": "video",
+       "minor": false
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "metadata": {
+  "nextCursor": "991|67|2553102",
+  "nextPage": "https://civitai.com/api/v1/models?limit=2&cursor=991%7C67"
+ }
+}

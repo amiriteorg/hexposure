@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hexposure</string>
+    <string name="share_picture">Use in Hexposure</string>
+    <string name="share_link">Get model in Hexposure</string>
+    <string name="channel_engine">Pictures and videos</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="download_left">%1$s left · %2$s per second</string>
+    <string name="engine_ready">Ready</string>
+    <string name="stage_loading">Loading the model</string>
+    <string name="stage_reading">Reading your words</string>
+    <string name="stage_drawing">Drawing</string>
+    <string name="stage_drawing_step">Drawing, step %1$d of %2$d</string>
+    <string name="stage_refining">Adding detail</string>
+    <string name="stage_refining_step">Adding detail, step %1$d of %2$d</string>
+    <string name="stage_decoding">Turning it into a picture</string>
+    <string name="stage_saving">Saving</string>
+    <string name="stage_done">Done</string>
+    <string name="stage_stopped">Stopped</string>
+    <string name="stage_failed">It did not work</string>
+</resources>

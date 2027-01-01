@@ -1,0 +1,119 @@
+package run.hexposure.core
+
+import kotlinx.serialization.Serializable
+import java.io.File
+
+/** A file on the phone that the engine can use. */
+@Serializable
+data class Installed(
+    val file: String,
+    val title: String,
+    val kind: Kind,
+    val role: String,
+    /** Catalogue family. Parts belong to several families, so theirs is empty. */
+    val family: String? = null,
+    val size: Long = 0,
+    val sha256: String? = null,
+    val fit: Fit = Fit.FAST,
+    val formats: String = "",
+    val base: String? = null,
+    val page: String? = null,
+    val picture: String? = null,
+    val triggers: List<String> = emptyList(),
+    val adult: Boolean = false,
+    val note: String? = null,
+)
+
+@Serializable
+private data class Shelf(val format: Int = 1, val items: List<Installed> = emptyList())
+
+/** The model folder and its list. Only files that are really there count, whatever the list says. */
+class Library(val folder: File) {
+    private val list = File(folder, "library.json")
+    private var items: List<Installed> = load()
+
+    @Synchronized
+    fun all(): List<Installed> = items
+
+    fun path(item: Installed): File = File(folder, item.file)
+
+    fun of(file: RemoteFile): Installed? =
+        all().firstOrNull { file.sha256 != null && it.sha256 == file.sha256 } ?: all().firstOrNull { it.file == place(file) && it.size == file.size }
+
+    /** All files of a catalogue model: the main one, then its parts. */
+    fun missing(family: Family, variant: Variant?): List<RemoteFile> =
+        (listOfNotNull(variant?.file) + family.parts.map { it.file }).filter { of(it) == null }
+
+    @Synchronized
+    fun add(item: Installed) {
+        items = items.filter { it.file != item.file } + item
+        save()
+    }
+
+    /** Removes the file as well. Returns how many bytes that freed. */
+    @Synchronized
+    fun remove(item: Installed): Long {
+        val path = path(item)
+        val freed = path.length()
+        listOf("", ".part", ".marks").forEach { File(path.path + it).delete() }
+        items = items.filter { it.file != item.file }
+        save()
+        return freed
+    }
+
+    /** Finds files that were copied into the folder with a cable or another app. */
+    @Synchronized
+    fun rescan(look: (File) -> Installed?): Int {
+        val there = items.filter { File(folder, it.file).isFile }
+        val known = there.mapTo(HashSet()) { it.file }
+        val fresh = folder.walkTopDown().maxDepth(4)
+            .filter { it.isFile && (it.extension == "safetensors" || it.extension == "gguf") }
+            .filter { it.relativeTo(folder).invariantSeparatorsPath !in known }
+            .mapNotNull(look).toList()
+        if (fresh.isNotEmpty() || there.size != items.size) {
+            items = there + fresh
+            save()
+        }
+        return fresh.size
+    }
+
+    private fun load(): List<Installed> = try {
+        Catalogue.json.decodeFromString(Shelf.serializer(), list.readText()).items.filter { File(folder, it.file).isFile }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun save() {
+        folder.mkdirs()
+        val next = File(folder, "library.json.new")
+        next.writeText(Catalogue.json.encodeToString(Shelf.serializer(), Shelf(items = items)))
+        next.renameTo(list)
+    }
+
+    companion object {
+        /** Repositories use the same file names for different things, so each one has its own folder. */
+        fun place(file: RemoteFile): String = clean(file.repo.replace('/', '_')) + "/" + clean(file.name)
+
+        fun item(family: Family, variant: Variant) = Installed(
+            place(variant.file), if (family.variants.size == 1) family.title else family.title + ", " + variant.title,
+            Kind.MODEL, variant.role, family.id, variant.file.size, page = "https://huggingface.co/${variant.file.repo}",
+        )
+
+        fun item(family: Family, part: Part) = Installed(
+            place(part.file), part.title + " · " + family.title, Kind.PART, part.role,
+            size = part.file.size, page = "https://huggingface.co/${part.file.repo}",
+        )
+
+        /** What the catalogue says about a file at this place. Null when it isn't from the catalogue, or isn't complete. */
+        fun listed(catalogue: Catalogue, path: String, size: Long): Installed? {
+            fun here(file: RemoteFile) = place(file) == path && file.size == size
+            return catalogue.families.firstNotNullOfOrNull { family ->
+                family.variants.firstOrNull { here(it.file) }?.let { item(family, it) } ?: family.parts.firstOrNull { here(it.file) }?.let { item(family, it) }
+            }
+        }
+
+        /** File names come from other people: no folders, no dots at the start, nothing strange. */
+        fun clean(name: String): String =
+            name.replace(Regex("[^A-Za-z0-9._ ()\\-]"), "_").trimStart('.', ' ').take(120).ifEmpty { "model" }
+    }
+}

@@ -1,0 +1,1361 @@
+diff --git a/include/stable-diffusion.h b/include/stable-diffusion.h
+index e24b84d..8fe2b49 100644
+--- a/include/stable-diffusion.h
++++ b/include/stable-diffusion.h
+@@ -448,6 +448,13 @@ typedef bool (*sd_graph_eval_callback_t)(struct ggml_tensor* t, bool ask, void*
+ 
+ SD_API void sd_set_log_callback(sd_log_cb_t sd_log_cb, void* data);
+ SD_API void sd_set_progress_callback(sd_progress_cb_t cb, void* data);
++// What the running progress callback is about. Only valid inside the callback.
++enum sd_progress_kind_t {
++    SD_PROGRESS_SAMPLING,
++    SD_PROGRESS_LOADING,
++    SD_PROGRESS_TILES,
++};
++SD_API enum sd_progress_kind_t sd_get_progress_kind(void);
+ // In each sampling pass, a positive interval previews every Nth denoiser step, while a
+ // negative interval previews only completed logical step -interval. Zero previews the final
+ // completed step of the first sampling pass (base-resolution or high-noise).
+diff --git a/src/conditioning/conditioner.hpp b/src/conditioning/conditioner.hpp
+index 8f9f226..2d89741 100644
+--- a/src/conditioning/conditioner.hpp
++++ b/src/conditioning/conditioner.hpp
+@@ -2998,7 +2998,6 @@ struct LTXAVTextProjectionRunner : public GGMLRunner {
+ struct LTXAVEmbedder : public Conditioner {
+     static constexpr int64_t kHiddenSize = 3840;
+     static constexpr int64_t kNumStates  = 49;
+-    static constexpr int64_t kMinLength  = 1024;
+ 
+     std::shared_ptr<GemmaTokenizer> tokenizer;
+     std::shared_ptr<LLM::LLMRunner> llm;
+@@ -3116,8 +3115,10 @@ struct LTXAVEmbedder : public Conditioner {
+             weights.insert(weights.end(), curr_tokens.size(), item.second);
+         }
+ 
++        // The reference pads to kMinLength tokens on the left and masks them out. They change nothing, positions are
++        // relative and only the prompt's own states are used, so leave them out: a short prompt costs 2% of the work.
+         std::vector<float> mask;
+-        tokenizer->pad_tokens(tokens, &weights, &mask, kMinLength);
++        tokenizer->pad_tokens(tokens, &weights, &mask, 1);
+         return {tokens, weights, mask};
+     }
+ 
+diff --git a/src/core/util.cpp b/src/core/util.cpp
+index 1a6e37a..3f79922 100644
+--- a/src/core/util.cpp
++++ b/src/core/util.cpp
+@@ -341,6 +341,7 @@ int32_t sd_get_num_physical_cores() {
+ }
+ 
+ static sd_progress_cb_t sd_progress_cb = nullptr;
++static thread_local sd_progress_kind_t sd_progress_kind = SD_PROGRESS_SAMPLING;
+ void* sd_progress_cb_data              = nullptr;
+ 
+ static sd_preview_cb_t sd_preview_cb = nullptr;
+@@ -534,8 +535,9 @@ static void print_progress_line(int step, int steps, const std::string& speed_te
+     fflush(stdout);  // for linux
+ }
+ 
+-void pretty_progress(int step, int steps, float time) {
++void pretty_progress(int step, int steps, float time, sd_progress_kind_t kind) {
+     if (sd_progress_cb) {
++        sd_progress_kind = kind;
+         sd_progress_cb(step, steps, time, sd_progress_cb_data);
+         return;
+     }
+@@ -553,7 +555,8 @@ void pretty_progress(int step, int steps, float time) {
+ 
+ void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds) {
+     if (sd_progress_cb) {
+-        float time = elapsed_seconds / (step + 1e-6f);
++        float time       = elapsed_seconds / (step + 1e-6f);
++        sd_progress_kind = SD_PROGRESS_LOADING;
+         sd_progress_cb(step, steps, time, sd_progress_cb_data);
+         return;
+     }
+@@ -646,6 +649,9 @@ void sd_set_progress_callback(sd_progress_cb_t cb, void* data) {
+     sd_progress_cb      = cb;
+     sd_progress_cb_data = data;
+ }
++sd_progress_kind_t sd_get_progress_kind() {
++    return sd_progress_kind;
++}
+ void sd_set_preview_callback(sd_preview_cb_t cb, preview_t mode, int interval, bool denoised, bool noisy, void* data) {
+     sd_preview_cb       = cb;
+     sd_preview_cb_data  = data;
+diff --git a/src/core/util.h b/src/core/util.h
+index 390d063..fd2c3f3 100644
+--- a/src/core/util.h
++++ b/src/core/util.h
+@@ -83,7 +83,7 @@ bool parse_strict_float(const std::string& text, float& value);
+ bool parse_strict_int(const std::string& text, int& value);
+ bool parse_strict_bool(const std::string& text, bool& value);
+ 
+-void pretty_progress(int step, int steps, float time);
++void pretty_progress(int step, int steps, float time, sd_progress_kind_t kind = SD_PROGRESS_SAMPLING);
+ void pretty_bytes_progress(int step, int steps, uint64_t bytes_processed, float elapsed_seconds);
+ 
+ void log_printf(sd_log_level_t level, const char* file, int line, const char* format, ...);
+diff --git a/src/model/common/block.hpp b/src/model/common/block.hpp
+index 8f585ba..5f17e16 100644
+--- a/src/model/common/block.hpp
++++ b/src/model/common/block.hpp
+@@ -222,6 +222,11 @@ public:
+         blocks["proj"] = std::shared_ptr<GGMLBlock>(new Linear(dim_in, dim_out, bias));
+     }
+ 
++    // Projection and GELU in one step, or nullptr where the backend can't.
++    ggml_tensor* try_forward_f16(GGMLRunnerContext* ctx, ggml_tensor* x) {
++        return std::dynamic_pointer_cast<Linear>(blocks["proj"])->try_forward_w8(ctx, x, GGML_TYPE_F16, GGML_CONVROT_ACT_GELU);
++    }
++
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) override {
+         // x: [ne3, ne2, ne1, dim_in]
+         // return: [ne3, ne2, ne1, dim_out]
+@@ -305,6 +310,14 @@ public:
+             net_2->set_force_prec_f32(true);
+         }
+ 
++        if (auto gelu = std::dynamic_pointer_cast<GELU>(net_0)) {
++            if (auto h = gelu->try_forward_f16(ctx, x)) {
++                if (auto out = net_2->try_forward_w8(ctx, h, GGML_TYPE_F32)) {
++                    return out;
++                }
++            }
++        }
++
+         x = net_0->forward(ctx, x);  // [ne3, ne2, ne1, inner_dim]
+         x = net_2->forward(ctx, x);  // [ne3, ne2, ne1, dim_out]
+         return x;
+diff --git a/src/model/common/ggml_block.hpp b/src/model/common/ggml_block.hpp
+index a4b8f04..5c3a0d9 100644
+--- a/src/model/common/ggml_block.hpp
++++ b/src/model/common/ggml_block.hpp
+@@ -308,14 +308,14 @@ public:
+         return out;
+     }
+ 
+-    ggml_tensor* try_forward_w8(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_type result_type, bool swiglu = false) {
++    ggml_tensor* try_forward_w8(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_type result_type, int act = GGML_CONVROT_ACT_NONE) {
+         auto w = params["weight"];
+-        if (!(w->flags & GGML_TENSOR_FLAG_W8_CONVROT) || ctx->weight_adapter || !ctx->backend) {
++        if (!(w->flags & GGML_TENSOR_FLAG_W8_CONVROT) || ctx->weight_adapter || !ctx->backend || !ggml_is_contiguous(x)) {
+             return nullptr;
+         }
+         // ConvRot uses a dynamic row scale, so no FP16 pre/post scaling is needed.
+         auto out = ggml_mul_mat_convrot_ext(ctx->ggml_ctx, w, x, params["weight_scale"],
+-                                            int8_convrot_group_size, nullptr, result_type, swiglu, bias ? params["bias"] : nullptr);
++                                            int8_convrot_group_size, nullptr, result_type, act, bias ? params["bias"] : nullptr);
+         return ggml_backend_supports_op(ctx->backend, out) ? out : nullptr;
+     }
+ 
+@@ -782,6 +782,19 @@ public:
+                                 std::get<2>(dilation), std::get<1>(dilation), std::get<0>(dilation),
+                                 force_prec_f32);
+     }
++
++    // As many frames out as in, with the frames at the ends repeated, if the backend can do it in one step; else null.
++    ggml_tensor* forward_same(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* history, int before) {
++        const int64_t kw = std::get<2>(kernel_size), kh = std::get<1>(kernel_size);
++        const std::tuple<int, int, int> one{1, 1, 1};
++        if (ctx->backend == nullptr || ctx->weight_adapter || force_prec_f32 || stride != one || dilation != one || x->ne[3] != in_channels ||
++            std::get<2>(padding) != kw / 2 || std::get<1>(padding) != kh / 2 || ctx->circular_x_enabled || ctx->circular_y_enabled ||
++            (history != nullptr && (history->type != x->type || history->ne[2] != before))) {
++            return nullptr;
++        }
++        auto out = ggml_conv_3d_same(ctx->ggml_ctx, params["weight"], x, bias ? params["bias"] : nullptr, (int)in_channels, history, before, GGML_TYPE_F32);
++        return ggml_backend_supports_op(ctx->backend, out) ? out : nullptr;
++    }
+ };
+ 
+ class LayerNorm : public UnaryBlock {
+diff --git a/src/model/diffusion/ltxv.hpp b/src/model/diffusion/ltxv.hpp
+index 118606e..36a8035 100644
+--- a/src/model/diffusion/ltxv.hpp
++++ b/src/model/diffusion/ltxv.hpp
+@@ -53,6 +53,160 @@ namespace LTXV {
+         return ggml_mul(ctx, x, gate);
+     }
+ 
++    // Tokens that share a time step. Given frames (image-to-video) have another one than the rest.
++    struct TokenSpan {
++        int64_t start;
++        int64_t end;
++        int64_t row;
++    };
++    using TokenSpans = std::vector<TokenSpan>;
++
++    // Backends take up to four ranges in one modulation step.
++    constexpr size_t MAX_TOKEN_SPANS = 4;
++
++    // Splits one time step per token into distinct rows and the runs that use them.
++    // Returns no spans when the steps can't be grouped.
++    __STATIC_INLINE__ TokenSpans group_timesteps(const float* timesteps, int64_t count, std::vector<float>* rows) {
++        TokenSpans spans;
++        rows->clear();
++        for (int64_t i = 0; i < count; ++i) {
++            if (i > 0 && timesteps[i] == timesteps[i - 1]) {
++                spans.back().end = i + 1;
++                continue;
++            }
++            if (spans.size() == MAX_TOKEN_SPANS) {
++                return {};
++            }
++            auto row = std::find(rows->begin(), rows->end(), timesteps[i]);
++            spans.push_back({i, i + 1, static_cast<int64_t>(row - rows->begin())});
++            if (row == rows->end()) {
++                rows->push_back(timesteps[i]);
++            }
++        }
++        return spans;
++    }
++
++    // Shift, scale and gate values from a time step: [dim, coeff, rows]
++    struct AdaValues {
++        ggml_tensor* values;
++        const TokenSpans* spans;
++
++        AdaValues(ggml_context* ctx,
++                  ggml_tensor* table,
++                  ggml_tensor* timestep,
++                  int64_t dim,
++                  int64_t coeff,
++                  const TokenSpans* spans = nullptr)
++            : spans(spans) {
++            if (table->type != GGML_TYPE_F32) {
++                table = ggml_cast(ctx, table, GGML_TYPE_F32);
++            }
++            const int64_t rows = timestep->ne[1];
++            if (timestep->ne[0] == dim && coeff > 1) {
++                // one embedding for all values
++                timestep = ggml_repeat_4d(ctx, ggml_reshape_3d(ctx, timestep, dim, 1, rows), dim, coeff, rows, 1);
++            }
++            values = ggml_add(ctx,
++                              ggml_reshape_3d(ctx, timestep, dim, coeff, rows),
++                              ggml_reshape_3d(ctx, table, dim, coeff, 1));
++        }
++
++        // The ranges of x with one row each, or nothing when every token or batch entry has its own row.
++        TokenSpans spans_for(const ggml_tensor* x) const {
++            if (x->ne[2] * x->ne[3] != 1) {
++                return {};
++            }
++            if (values->ne[2] == 1) {
++                return {{0, x->ne[1], 0}};
++            }
++            if (spans != nullptr && !spans->empty() && spans->back().end == x->ne[1]) {
++                return *spans;
++            }
++            return {};
++        }
++
++        ggml_tensor* row(ggml_context* ctx, int index, int64_t row) const {
++            return ggml_view_1d(ctx, values, values->ne[0], row * values->nb[2] + index * values->nb[1]);
++        }
++
++        // One row per token or batch entry, to broadcast over x
++        ggml_tensor* rows_for(ggml_context* ctx, const ggml_tensor* x, int index) const {
++            auto all = ggml_cont(ctx, ggml_view_2d(ctx, values, values->ne[0], values->ne[2], values->nb[2], index * values->nb[1]));
++            if (x->ne[2] == 1 && values->ne[2] == x->ne[1]) {
++                return all;
++            }
++            return ggml_reshape_3d(ctx, all, all->ne[0], 1, all->ne[1]);
++        }
++    };
++
++    // x * (1 + scale) + shift, with an RMS norm of x first if asked for
++    __STATIC_INLINE__ ggml_tensor* modulate(GGMLRunnerContext* ctx,
++                                            ggml_tensor* x,
++                                            const AdaValues& ada,
++                                            int shift,
++                                            int scale,
++                                            bool norm_first = true) {
++        constexpr float eps = 1e-6f;
++        auto g              = ctx->ggml_ctx;
++        const auto spans    = ada.spans_for(x);
++        if (ctx->backend != nullptr && !spans.empty()) {
++            auto fused = ggml_modulate(g, x, ada.row(g, scale, spans[0].row), ada.row(g, shift, spans[0].row), x->ne[1], nullptr, nullptr);
++            for (size_t i = 1; i < spans.size(); ++i) {
++                ggml_modulation_add_segment(fused, spans[i].start, ada.row(g, scale, spans[i].row), ada.row(g, shift, spans[i].row));
++            }
++            if (norm_first) {
++                ggml_modulate_set_rms_norm(fused, eps);
++            }
++            if (ggml_backend_supports_op(ctx->backend, fused)) {
++                return fused;
++            }
++        }
++        if (norm_first) {
++            x = rms_norm(g, x, eps);
++        }
++        if (spans.empty()) {
++            auto scaled = ggml_mul(g, x, ada.rows_for(g, x, scale));
++            return ggml_add(g, ggml_add(g, x, scaled), ada.rows_for(g, x, shift));
++        }
++        ggml_tensor* out = nullptr;
++        for (const auto& span : spans) {
++            auto part = spans.size() == 1 ? x : ggml_ext_slice(g, x, 1, span.start, span.end);
++            part      = ggml_add(g, part, ggml_mul(g, part, ada.row(g, scale, span.row)));
++            part      = ggml_add(g, part, ada.row(g, shift, span.row));
++            out       = out == nullptr ? part : ggml_concat(g, out, part, 1);
++        }
++        return out;
++    }
++
++    // x + update * gate
++    __STATIC_INLINE__ ggml_tensor* add_gated(GGMLRunnerContext* ctx,
++                                             ggml_tensor* x,
++                                             ggml_tensor* update,
++                                             const AdaValues& ada,
++                                             int gate) {
++        auto g           = ctx->ggml_ctx;
++        const auto spans = ada.spans_for(x);
++        if (ctx->backend != nullptr && !spans.empty()) {
++            auto fused = ggml_gated_residual(g, x, update, ada.row(g, gate, spans[0].row), x->ne[1], nullptr);
++            for (size_t i = 1; i < spans.size(); ++i) {
++                ggml_modulation_add_segment(fused, spans[i].start, ada.row(g, gate, spans[i].row), nullptr);
++            }
++            if (ggml_backend_supports_op(ctx->backend, fused)) {
++                return fused;
++            }
++        }
++        if (spans.empty()) {
++            return ggml_add(g, x, ggml_mul(g, update, ada.rows_for(g, x, gate)));
++        }
++        ggml_tensor* out = nullptr;
++        for (const auto& span : spans) {
++            auto part = spans.size() == 1 ? update : ggml_ext_slice(g, update, 1, span.start, span.end);
++            part      = ggml_mul(g, part, ada.row(g, gate, span.row));
++            out       = out == nullptr ? part : ggml_concat(g, out, part, 1);
++        }
++        return ggml_add(g, x, out);
++    }
++
+     __STATIC_INLINE__ int count_prefix_blocks(const String2TensorStorage& tensor_storage_map,
+                                               const std::string& prefix,
+                                               const std::string& marker) {
+@@ -677,6 +831,51 @@ namespace LTXV {
+             blocks["to_out.0"] = std::make_shared<Linear>(inner_dim, query_dim, true);
+         }
+ 
++        // Norm over all heads, rotation, layout for attention and half precision in one step.
++        ggml_tensor* try_norm_rope(GGMLRunnerContext* ctx, ggml_tensor* x, RMSNorm* norm, ggml_tensor* pe) {
++            auto out = ggml_qknorm_rope_heads(ctx->ggml_ctx,
++                                              ggml_reshape_3d(ctx->ggml_ctx, x, dim_head, heads, x->ne[1]),
++                                              norm->weight(ctx),
++                                              pe,
++                                              1e-5f,
++                                              GGML_TYPE_F16);
++            return ggml_backend_supports_op(ctx->backend, out) ? out : nullptr;
++        }
++
++        // Attention from merged steps, [heads * dim_head, tokens], or nullptr where the backend lacks one.
++        ggml_tensor* try_fused_attention(GGMLRunnerContext* ctx,
++                                         ggml_tensor* x,
++                                         ggml_tensor* context,
++                                         ggml_tensor* mask,
++                                         ggml_tensor* pe,
++                                         ggml_tensor* k_pe) {
++            const bool compact = (pe == nullptr || pe->type == GGML_TYPE_F16) && (k_pe == nullptr || k_pe->type == GGML_TYPE_F16);
++            if (ctx->backend == nullptr || !ctx->flash_attn_enabled || mask != nullptr || !compact ||
++                x->ne[2] != 1 || context->ne[2] != 1) {
++                return nullptr;
++            }
++            auto g    = ctx->ggml_ctx;
++            auto to_q = std::dynamic_pointer_cast<Linear>(blocks["to_q"]);
++            auto to_k = std::dynamic_pointer_cast<Linear>(blocks["to_k"]);
++            auto to_v = std::dynamic_pointer_cast<Linear>(blocks["to_v"]);
++            auto q    = try_norm_rope(ctx, to_q->forward(ctx, x), std::dynamic_pointer_cast<RMSNorm>(blocks["q_norm"]).get(), pe);
++            auto k    = try_norm_rope(ctx, to_k->forward(ctx, context), std::dynamic_pointer_cast<RMSNorm>(blocks["k_norm"]).get(), k_pe);
++            if (q == nullptr || k == nullptr) {
++                return nullptr;
++            }
++            auto v = to_v->try_forward_w8(ctx, context, GGML_TYPE_F16);
++            if (v == nullptr) {
++                v = ggml_cast(g, to_v->forward(ctx, context), GGML_TYPE_F16);
++            }
++            v        = ggml_permute(g, ggml_reshape_3d(g, v, dim_head, heads, context->ne[1]), 0, 2, 1, 3);
++            auto out = ggml_flash_attn_ext(g, q, k, v, nullptr, 1.f / std::sqrt(static_cast<float>(dim_head)), 0.f, 0.f);
++            ggml_flash_attn_ext_set_prec(out, GGML_PREC_F32);
++            if (!ggml_backend_supports_op(ctx->backend, out)) {
++                return nullptr;
++            }
++            return ggml_reshape_3d(g, out, heads * dim_head, x->ne[1], 1);
++        }
++
+         ggml_tensor* forward(GGMLRunnerContext* ctx,
+                              ggml_tensor* x,
+                              ggml_tensor* context = nullptr,
+@@ -686,13 +885,19 @@ namespace LTXV {
+             if (context == nullptr) {
+                 context = x;
+             }
++            if (k_pe == nullptr) {
++                k_pe = pe;
++            }
++            if (auto out = try_fused_attention(ctx, x, context, mask, pe, k_pe)) {
++                return output(ctx, x, out);
++            }
++            GGML_ASSERT(pe == nullptr || pe->type == GGML_TYPE_F32);
+ 
+             auto to_q     = std::dynamic_pointer_cast<Linear>(blocks["to_q"]);
+             auto to_k     = std::dynamic_pointer_cast<Linear>(blocks["to_k"]);
+             auto to_v     = std::dynamic_pointer_cast<Linear>(blocks["to_v"]);
+             auto q_norm   = std::dynamic_pointer_cast<RMSNorm>(blocks["q_norm"]);
+             auto k_norm   = std::dynamic_pointer_cast<RMSNorm>(blocks["k_norm"]);
+-            auto to_out_0 = std::dynamic_pointer_cast<Linear>(blocks["to_out.0"]);
+ 
+             auto q = to_q->forward(ctx, x);
+             auto k = to_k->forward(ctx, context);
+@@ -702,9 +907,6 @@ namespace LTXV {
+             k = k_norm->forward(ctx, k);
+ 
+             if (pe != nullptr) {
+-                if (k_pe == nullptr) {
+-                    k_pe = pe;
+-                }
+                 q = apply_hidden_rope(ctx->ggml_ctx, q, pe, heads, dim_head, rope_interleaved);
+                 k = apply_hidden_rope(ctx->ggml_ctx, k, k_pe, heads, dim_head, rope_interleaved);
+             }
+@@ -718,7 +920,10 @@ namespace LTXV {
+                                               mask,
+                                               false,
+                                               ctx->flash_attn_enabled);
++            return output(ctx, x, out);
++        }
+ 
++        ggml_tensor* output(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* out) {
+             if (blocks.count("to_gate_logits") > 0) {
+                 auto to_gate_logits = std::dynamic_pointer_cast<Linear>(blocks["to_gate_logits"]);
+                 auto gate_logits    = to_gate_logits->forward(ctx, x);
+@@ -727,12 +932,11 @@ namespace LTXV {
+                 gates               = ggml_reshape_4d(ctx->ggml_ctx, gates, 1, heads, gate_logits->ne[1], gate_logits->ne[2]);
+ 
+                 auto out4 = ggml_reshape_4d(ctx->ggml_ctx, out, dim_head, heads, out->ne[1], out->ne[2]);
+-                gates     = ggml_repeat(ctx->ggml_ctx, gates, out4);
+                 out4      = ggml_mul(ctx->ggml_ctx, out4, gates);
+                 out       = ggml_reshape_3d(ctx->ggml_ctx, out4, heads * dim_head, out4->ne[2], out4->ne[3]);
+             }
+ 
+-            return to_out_0->forward(ctx, out);
++            return std::dynamic_pointer_cast<Linear>(blocks["to_out.0"])->forward(ctx, out);
+         }
+     };
+ 
+@@ -1165,51 +1369,24 @@ namespace LTXV {
+             blocks["audio_ff"]            = std::make_shared<FeedForward>(a_dim, a_dim, 4, FeedForward::Activation::GELU, false, audio_ff_bias);
+         }
+ 
+-        std::vector<ggml_tensor*> get_ada_values(GGMLRunnerContext* ctx,
+-                                                 ggml_tensor* table,
+-                                                 ggml_tensor* timestep,
+-                                                 int64_t dim,
+-                                                 int64_t coeff,
+-                                                 int64_t start = 0,
+-                                                 int64_t count = -1) {
+-            if (count < 0) {
+-                count = coeff - start;
+-            }
+-            auto t      = ggml_reshape_3d(ctx->ggml_ctx, timestep, dim, coeff, timestep->ne[1]);
+-            auto s      = ggml_reshape_3d(ctx->ggml_ctx, table, dim, coeff, 1);
+-            auto e      = ggml_new_tensor_3d(ctx->ggml_ctx, timestep->type, dim, coeff, timestep->ne[1]);
+-            t           = ggml_repeat(ctx->ggml_ctx, t, e);
+-            s           = ggml_repeat(ctx->ggml_ctx, s, e);
+-            auto out    = ggml_add(ctx->ggml_ctx, s, t);
+-            auto chunks = ggml_ext_chunk(ctx->ggml_ctx, out, static_cast<int>(coeff), 1);
+-            return std::vector<ggml_tensor*>(chunks.begin() + start, chunks.begin() + start + count);
+-        }
+-
+         ggml_tensor* apply_text_cross_attention(GGMLRunnerContext* ctx,
+                                                 ggml_tensor* x,
+                                                 ggml_tensor* context,
+                                                 CrossAttention* attn,
+-                                                ggml_tensor* table,
++                                                const AdaValues& ada,
+                                                 ggml_tensor* prompt_table,
+-                                                ggml_tensor* timestep,
+                                                 ggml_tensor* prompt_timestep,
+                                                 int64_t dim,
+                                                 ggml_tensor* attention_mask) {
+-            if (cross_attention_adaln) {
+-                auto q_mods      = get_ada_values(ctx, table, timestep, dim, 9, 6, 3);
+-                auto q           = rms_norm(ctx->ggml_ctx, x);
+-                q                = LTXV::modulate(ctx->ggml_ctx, q, q_mods[0], q_mods[1]);
+-                auto context_mod = context;
+-                if (prompt_timestep != nullptr && prompt_table != nullptr) {
+-                    auto p_mods = get_ada_values(ctx, prompt_table, prompt_timestep, dim, 2);
+-                    context_mod = LTXV::modulate(ctx->ggml_ctx, context_mod, p_mods[0], p_mods[1]);
+-                }
+-                auto out = attn->forward(ctx, q, context_mod, attention_mask, nullptr, nullptr);
+-                return apply_gate(ctx->ggml_ctx, out, q_mods[2]);
++            if (!cross_attention_adaln) {
++                auto q = rms_norm(ctx->ggml_ctx, x);
++                return ggml_add(ctx->ggml_ctx, x, attn->forward(ctx, q, context, attention_mask));
+             }
+-
+-            auto q = rms_norm(ctx->ggml_ctx, x);
+-            return attn->forward(ctx, q, context, attention_mask, nullptr, nullptr);
++            auto q = LTXV::modulate(ctx, x, ada, 6, 7);
++            if (prompt_timestep != nullptr && prompt_table != nullptr) {
++                context = LTXV::modulate(ctx, context, AdaValues(ctx->ggml_ctx, prompt_table, prompt_timestep, dim, 2), 0, 1, false);
++            }
++            return add_gated(ctx, x, attn->forward(ctx, q, context, attention_mask), ada, 8);
+         }
+ 
+         std::pair<ggml_tensor*, ggml_tensor*> forward(GGMLRunnerContext* ctx,
+@@ -1230,6 +1407,7 @@ namespace LTXV {
+                                                       ggml_tensor* a_cross_gate_timestep,
+                                                       ggml_tensor* v_prompt_timestep,
+                                                       ggml_tensor* a_prompt_timestep,
++                                                      const TokenSpans* v_spans        = nullptr,
+                                                       ggml_tensor* self_attention_mask = nullptr) {
+             auto attn1               = std::dynamic_pointer_cast<CrossAttention>(blocks["attn1"]);
+             auto audio_attn1         = std::dynamic_pointer_cast<CrossAttention>(blocks["audio_attn1"]);
+@@ -1240,89 +1418,42 @@ namespace LTXV {
+             auto ff                  = std::dynamic_pointer_cast<FeedForward>(blocks["ff"]);
+             auto audio_ff            = std::dynamic_pointer_cast<FeedForward>(blocks["audio_ff"]);
+ 
+-            auto v_table = params["scale_shift_table"];
+-            auto a_table = params["audio_scale_shift_table"];
+-
+-            bool run_ax  = ax != nullptr && ggml_nelements(ax) > 0 && ax->ne[1] > 0;
+-            bool run_a2v = run_ax;
+-            bool run_v2a = run_ax;
+-
+-            auto v_mods = get_ada_values(ctx, v_table, v_timestep, v_dim, cross_attention_adaln ? 9 : 6);
+-            auto v_norm = rms_norm(ctx->ggml_ctx, vx);
+-            v_norm      = LTXV::modulate(ctx->ggml_ctx, v_norm, v_mods[0], v_mods[1]);
+-            auto v_sa   = attn1->forward(ctx, v_norm, nullptr, self_attention_mask, v_pe);
+-            vx          = ggml_add(ctx->ggml_ctx, vx, apply_gate(ctx->ggml_ctx, v_sa, v_mods[2]));
+-            auto v_txt  = apply_text_cross_attention(ctx,
+-                                                     vx,
+-                                                     v_context,
+-                                                     attn2.get(),
+-                                                     v_table,
+-                                                    cross_attention_adaln ? params["prompt_scale_shift_table"] : nullptr,
+-                                                     v_timestep,
+-                                                     v_prompt_timestep,
+-                                                     v_dim,
+-                                                     attention_mask);
+-            vx          = ggml_add(ctx->ggml_ctx, vx, v_txt);
+-
+-            if (run_ax) {
+-                auto a_mods = get_ada_values(ctx, a_table, a_timestep, a_dim, cross_attention_adaln ? 9 : 6);
+-                auto a_norm = rms_norm(ctx->ggml_ctx, ax);
+-                a_norm      = LTXV::modulate(ctx->ggml_ctx, a_norm, a_mods[0], a_mods[1]);
+-                auto a_sa   = audio_attn1->forward(ctx, a_norm, nullptr, nullptr, a_pe);
+-                ax          = ggml_add(ctx->ggml_ctx, ax, apply_gate(ctx->ggml_ctx, a_sa, a_mods[2]));
+-                auto a_txt  = apply_text_cross_attention(ctx,
+-                                                         ax,
+-                                                         a_context,
+-                                                         audio_attn2.get(),
+-                                                         a_table,
+-                                                        cross_attention_adaln ? params["audio_prompt_scale_shift_table"] : nullptr,
+-                                                         a_timestep,
+-                                                         a_prompt_timestep,
+-                                                         a_dim,
+-                                                         attention_mask);
+-                ax          = ggml_add(ctx->ggml_ctx, ax, a_txt);
+-
+-                auto vx_norm3 = rms_norm(ctx->ggml_ctx, vx);
+-                auto ax_norm3 = rms_norm(ctx->ggml_ctx, ax);
+-
+-                if (run_a2v) {
+-                    auto a2v_audio_table = ggml_ext_slice(ctx->ggml_ctx, params["scale_shift_table_a2v_ca_audio"], 1, 0, 4);
+-                    auto a2v_video_table = ggml_ext_slice(ctx->ggml_ctx, params["scale_shift_table_a2v_ca_video"], 1, 0, 4);
+-                    auto a2v_audio       = get_ada_values(ctx, a2v_audio_table, a_cross_scale_shift_timestep, a_dim, 4);
+-                    auto a2v_video       = get_ada_values(ctx, a2v_video_table, v_cross_scale_shift_timestep, v_dim, 4);
+-                    auto vx_scaled       = LTXV::modulate(ctx->ggml_ctx, vx_norm3, a2v_video[1], a2v_video[0]);
+-                    auto ax_scaled       = LTXV::modulate(ctx->ggml_ctx, ax_norm3, a2v_audio[1], a2v_audio[0]);
+-                    auto a2v_out         = audio_to_video_attn->forward(ctx, vx_scaled, ax_scaled, nullptr, v_cross_pe, a_cross_pe);
+-                    auto a2v_gate_table  = ggml_ext_slice(ctx->ggml_ctx, params["scale_shift_table_a2v_ca_video"], 1, 4, 5);
+-                    auto a2v_gate        = get_ada_values(ctx, a2v_gate_table, v_cross_gate_timestep, v_dim, 1)[0];
+-                    vx                   = ggml_add(ctx->ggml_ctx, vx, apply_gate(ctx->ggml_ctx, a2v_out, a2v_gate));
+-                }
+-
+-                if (run_v2a) {
+-                    auto v2a_audio_table = ggml_ext_slice(ctx->ggml_ctx, params["scale_shift_table_a2v_ca_audio"], 1, 0, 4);
+-                    auto v2a_video_table = ggml_ext_slice(ctx->ggml_ctx, params["scale_shift_table_a2v_ca_video"], 1, 0, 4);
+-                    auto v2a_audio       = get_ada_values(ctx, v2a_audio_table, a_cross_scale_shift_timestep, a_dim, 4);
+-                    auto v2a_video       = get_ada_values(ctx, v2a_video_table, v_cross_scale_shift_timestep, v_dim, 4);
+-                    auto ax_scaled       = LTXV::modulate(ctx->ggml_ctx, ax_norm3, v2a_audio[3], v2a_audio[2]);
+-                    auto vx_scaled       = LTXV::modulate(ctx->ggml_ctx, vx_norm3, v2a_video[3], v2a_video[2]);
+-                    auto v2a_out         = video_to_audio_attn->forward(ctx, ax_scaled, vx_scaled, nullptr, a_cross_pe, v_cross_pe);
+-                    auto v2a_gate_table  = ggml_ext_slice(ctx->ggml_ctx, params["scale_shift_table_a2v_ca_audio"], 1, 4, 5);
+-                    auto v2a_gate        = get_ada_values(ctx, v2a_gate_table, a_cross_gate_timestep, a_dim, 1)[0];
+-                    ax                   = ggml_add(ctx->ggml_ctx, ax, apply_gate(ctx->ggml_ctx, v2a_out, v2a_gate));
+-                }
+-                auto a_ff_mods = get_ada_values(ctx, a_table, a_timestep, a_dim, cross_attention_adaln ? 9 : 6, 3, 3);
+-                auto ax_scaled = rms_norm(ctx->ggml_ctx, ax);
+-                ax_scaled      = LTXV::modulate(ctx->ggml_ctx, ax_scaled, a_ff_mods[0], a_ff_mods[1]);
+-                auto a_ff_out  = audio_ff->forward(ctx, ax_scaled);
+-                ax             = ggml_add(ctx->ggml_ctx, ax, apply_gate(ctx->ggml_ctx, a_ff_out, a_ff_mods[2]));
+-            }
++            auto g              = ctx->ggml_ctx;
++            const int64_t coeff = cross_attention_adaln ? 9 : 6;
++            auto prompt_table   = [&](const char* name) {
++                return cross_attention_adaln ? params[name] : nullptr;
++            };
+ 
+-            auto v_ff_mods = get_ada_values(ctx, v_table, v_timestep, v_dim, cross_attention_adaln ? 9 : 6, 3, 3);
+-            auto vx_scaled = rms_norm(ctx->ggml_ctx, vx);
+-            vx_scaled      = LTXV::modulate(ctx->ggml_ctx, vx_scaled, v_ff_mods[0], v_ff_mods[1]);
+-            auto v_ff_out  = ff->forward(ctx, vx_scaled);
+-            vx             = ggml_add(ctx->ggml_ctx, vx, apply_gate(ctx->ggml_ctx, v_ff_out, v_ff_mods[2]));
++            const AdaValues v_ada(g, params["scale_shift_table"], v_timestep, v_dim, coeff, v_spans);
++            auto v_sa = attn1->forward(ctx, LTXV::modulate(ctx, vx, v_ada, 0, 1), nullptr, self_attention_mask, v_pe);
++            vx        = add_gated(ctx, vx, v_sa, v_ada, 2);
++            vx        = apply_text_cross_attention(ctx, vx, v_context, attn2.get(), v_ada, prompt_table("prompt_scale_shift_table"), v_prompt_timestep, v_dim, attention_mask);
+ 
++            if (ax != nullptr && ggml_nelements(ax) > 0 && ax->ne[1] > 0) {
++                const AdaValues a_ada(g, params["audio_scale_shift_table"], a_timestep, a_dim, coeff);
++                auto a_sa = audio_attn1->forward(ctx, LTXV::modulate(ctx, ax, a_ada, 0, 1), nullptr, nullptr, a_pe);
++                ax        = add_gated(ctx, ax, a_sa, a_ada, 2);
++                ax        = apply_text_cross_attention(ctx, ax, a_context, audio_attn2.get(), a_ada, prompt_table("audio_prompt_scale_shift_table"), a_prompt_timestep, a_dim, attention_mask);
++
++                // The tables hold scale and shift for both directions, and then the gate.
++                auto cross = [&](const char* name, ggml_tensor* timestep, int64_t dim, int64_t start, int64_t count, const TokenSpans* spans) {
++                    auto table = params[name];
++                    auto part  = ggml_view_2d(g, table, dim, count, table->nb[1], start * table->nb[1]);
++                    return AdaValues(g, part, timestep, dim, count, spans);
++                };
++                const auto video      = cross("scale_shift_table_a2v_ca_video", v_cross_scale_shift_timestep, v_dim, 0, 4, v_spans);
++                const auto video_gate = cross("scale_shift_table_a2v_ca_video", v_cross_gate_timestep, v_dim, 4, 1, v_spans);
++                const auto audio      = cross("scale_shift_table_a2v_ca_audio", a_cross_scale_shift_timestep, a_dim, 0, 4, nullptr);
++                const auto audio_gate = cross("scale_shift_table_a2v_ca_audio", a_cross_gate_timestep, a_dim, 4, 1, nullptr);
++
++                auto a2v = audio_to_video_attn->forward(ctx, LTXV::modulate(ctx, vx, video, 1, 0), LTXV::modulate(ctx, ax, audio, 1, 0), nullptr, v_cross_pe, a_cross_pe);
++                auto v2a = video_to_audio_attn->forward(ctx, LTXV::modulate(ctx, ax, audio, 3, 2), LTXV::modulate(ctx, vx, video, 3, 2), nullptr, a_cross_pe, v_cross_pe);
++                vx       = add_gated(ctx, vx, a2v, video_gate, 0);
++                ax       = add_gated(ctx, ax, v2a, audio_gate, 0);
++                ax       = add_gated(ctx, ax, audio_ff->forward(ctx, LTXV::modulate(ctx, ax, a_ada, 3, 4)), a_ada, 5);
++            }
++
++            vx = add_gated(ctx, vx, ff->forward(ctx, LTXV::modulate(ctx, vx, v_ada, 3, 4)), v_ada, 5);
+             return {vx, ax};
+         }
+     };
+@@ -1447,15 +1578,6 @@ namespace LTXV {
+             return ax;
+         }
+ 
+-        ggml_tensor* repeat_scalar_timestep_like(GGMLRunnerContext* ctx, ggml_tensor* timestep, ggml_tensor* like) {
+-            GGML_ASSERT(timestep != nullptr && like != nullptr);
+-            if (timestep->ne[0] == like->ne[0]) {
+-                return timestep;
+-            }
+-            GGML_ASSERT(timestep->ne[0] == 1);
+-            return ggml_repeat(ctx->ggml_ctx, timestep, ggml_new_tensor_1d(ctx->ggml_ctx, timestep->type, like->ne[0]));
+-        }
+-
+         ggml_tensor* unpatchify_audio(GGMLRunnerContext* ctx, ggml_tensor* ax, int64_t audio_length) {
+             if (ax == nullptr) {
+                 return nullptr;
+@@ -1595,17 +1717,6 @@ namespace LTXV {
+             return ggml_concat(ctx->ggml_ctx, first, rest, 1);
+         }
+ 
+-        std::vector<ggml_tensor*> get_output_scale_shift(GGMLRunnerContext* ctx,
+-                                                         ggml_tensor* table,
+-                                                         ggml_tensor* embedded_timestep,
+-                                                         int64_t dim) {
+-            auto temp = ggml_new_tensor_3d(ctx->ggml_ctx, embedded_timestep->type, dim, 2, embedded_timestep->ne[1]);
+-            auto t    = ggml_repeat(ctx->ggml_ctx, ggml_reshape_3d(ctx->ggml_ctx, embedded_timestep, dim, 1, embedded_timestep->ne[1]), temp);
+-            auto s    = ggml_repeat(ctx->ggml_ctx, ggml_reshape_3d(ctx->ggml_ctx, table, dim, 2, 1), temp);
+-            auto out  = ggml_add(ctx->ggml_ctx, s, t);
+-            return ggml_ext_chunk(ctx->ggml_ctx, out, 2, 1);
+-        }
+-
+         std::pair<ggml_tensor*, ggml_tensor*> forward(GGMLRunnerContext* ctx,
+                                                       ggml_tensor* vx,
+                                                       ggml_tensor* ax,
+@@ -1617,7 +1728,8 @@ namespace LTXV {
+                                                       ggml_tensor* v_cross_pe,
+                                                       ggml_tensor* a_cross_pe,
+                                                       ggml_tensor* video_connector_pe,
+-                                                      ggml_tensor* audio_connector_pe) {
++                                                      ggml_tensor* audio_connector_pe,
++                                                      const TokenSpans* video_spans = nullptr) {
+             auto patchify_proj       = std::dynamic_pointer_cast<Linear>(blocks["patchify_proj"]);
+             auto audio_patchify_proj = std::dynamic_pointer_cast<Linear>(blocks["audio_patchify_proj"]);
+             auto adaln_single        = std::dynamic_pointer_cast<AdaLayerNormSingle>(blocks["adaln_single"]);
+@@ -1672,7 +1784,9 @@ namespace LTXV {
+                 a_prompt_timestep_mod          = audio_prompt_adaln_single->forward(ctx, a_timestep_scaled).first;
+             }
+ 
+-            auto av_ca_video_timestep = repeat_scalar_timestep_like(ctx, effective_audio_timestep, timestep);
++            // One audio step broadcasts over the video tokens.
++            auto av_ca_video_timestep = effective_audio_timestep;
++            GGML_ASSERT(av_ca_video_timestep->ne[0] == 1 || av_ca_video_timestep->ne[0] == timestep->ne[0]);
+             auto av_ca_audio_timestep = effective_audio_timestep;
+             auto av_ca_factor         = config.av_ca_timestep_scale_multiplier / config.timestep_scale_multiplier;
+             auto av_ca_video_scale_shift_timestep =
+@@ -1688,8 +1802,29 @@ namespace LTXV {
+                     ->forward(ctx, ggml_ext_scale(ctx->ggml_ctx, av_ca_audio_timestep, av_ca_factor))
+                     .first;
+ 
+-            sd::ggml_graph_cut::mark_graph_cut(vx, "ltxav.prelude", "vx");
+-            sd::ggml_graph_cut::mark_graph_cut(ax, "ltxav.prelude", "ax");
++            // Everything the blocks share has to be a cut output. Otherwise each segment would compute it again,
++            // including the connectors and their weights.
++            const std::pair<ggml_tensor*, const char*> shared[] = {
++                {vx, "vx"},
++                {ax, "ax"},
++                {v_context, "v_context"},
++                {a_context == v_context ? nullptr : a_context, "a_context"},
++                {v_timestep_mod, "v_timestep"},
++                {a_timestep_mod, "a_timestep"},
++                {v_embedded_time, "v_embedded_time"},
++                {a_embedded_time, "a_embedded_time"},
++                {v_prompt_timestep_mod, "v_prompt_timestep"},
++                {a_prompt_timestep_mod, "a_prompt_timestep"},
++                {av_ca_video_scale_shift_timestep, "v_cross_scale_shift"},
++                {av_ca_audio_scale_shift_timestep, "a_cross_scale_shift"},
++                {av_ca_a2v_gate_noise_timestep, "v_cross_gate"},
++                {av_ca_v2a_gate_noise_timestep, "a_cross_gate"},
++            };
++            for (const auto& [tensor, name] : shared) {
++                if (tensor != nullptr && tensor->op != GGML_OP_NONE) {
++                    sd::ggml_graph_cut::mark_graph_cut(tensor, "ltxav.prelude", name);
++                }
++            }
+ 
+             for (int i = 0; i < config.num_layers; i++) {
+                 auto block = std::dynamic_pointer_cast<BasicAVTransformerBlock>(blocks["transformer_blocks." + std::to_string(i)]);
+@@ -1710,25 +1845,24 @@ namespace LTXV {
+                                             av_ca_a2v_gate_noise_timestep,
+                                             av_ca_v2a_gate_noise_timestep,
+                                             v_prompt_timestep_mod,
+-                                            a_prompt_timestep_mod);
++                                            a_prompt_timestep_mod,
++                                            video_spans);
+                 vx         = out.first;
+                 ax         = out.second;
+                 sd::ggml_graph_cut::mark_graph_cut(vx, "ltxav.transformer_blocks." + std::to_string(i), "vx");
+                 sd::ggml_graph_cut::mark_graph_cut(ax, "ltxav.transformer_blocks." + std::to_string(i), "ax");
+             }
+ 
+-            auto v_shift_scale = get_output_scale_shift(ctx, params["scale_shift_table"], v_embedded_time, config.hidden_size);
+-            vx                 = norm_out->forward(ctx, vx);
+-            vx                 = LTXV::modulate(ctx->ggml_ctx, vx, v_shift_scale[0], v_shift_scale[1]);
+-            vx                 = proj_out->forward(ctx, vx);
+-            vx                 = unpatchify_video(ctx, vx, width, height, frames);
++            const AdaValues v_ada(ctx->ggml_ctx, params["scale_shift_table"], v_embedded_time, config.hidden_size, 2, video_spans);
++            vx = LTXV::modulate(ctx, norm_out->forward(ctx, vx), v_ada, 0, 1, false);
++            vx = proj_out->forward(ctx, vx);
++            vx = unpatchify_video(ctx, vx, width, height, frames);
+ 
+             if (ax != nullptr && audio_time > 0) {
+-                auto a_shift_scale = get_output_scale_shift(ctx, params["audio_scale_shift_table"], a_embedded_time, config.audio_hidden_size);
+-                ax                 = audio_norm_out->forward(ctx, ax);
+-                ax                 = LTXV::modulate(ctx->ggml_ctx, ax, a_shift_scale[0], a_shift_scale[1]);
+-                ax                 = audio_proj_out->forward(ctx, ax);
+-                ax                 = unpatchify_audio(ctx, ax, audio_time);
++                const AdaValues a_ada(ctx->ggml_ctx, params["audio_scale_shift_table"], a_embedded_time, config.audio_hidden_size, 2);
++                ax = LTXV::modulate(ctx, audio_norm_out->forward(ctx, ax), a_ada, 0, 1, false);
++                ax = audio_proj_out->forward(ctx, ax);
++                ax = unpatchify_audio(ctx, ax, audio_time);
+             }
+ 
+             return {vx, ax};
+@@ -1746,6 +1880,11 @@ namespace LTXV {
+         std::vector<float> audio_connector_pe_vec;
+         sd::Tensor<float> vx_input_cache;
+         sd::Tensor<float> ax_input_cache;
++        sd::Tensor<float> timestep_rows_;
++        TokenSpans video_spans_;
++        std::map<std::string, std::vector<ggml_fp16_t>> compact_pe_;
++        // Connector output for the prompts in use, the same for every step
++        std::vector<std::pair<sd::Tensor<float>, sd::Tensor<float>>> context_cache_;
+ 
+         LTXAVRunner(ggml_backend_t backend,
+                     const String2TensorStorage& tensor_storage_map      = {},
+@@ -1801,6 +1940,37 @@ namespace LTXV {
+             return {vx, ax};
+         }
+ 
++        // Rotations as an input tensor. Backends with merged norm and rotation get cosines and sines in half precision:
++        // [head_dim/2, 2, heads, tokens], a quarter of the matrices [2, 2, head_dim/2, heads * tokens].
++        ggml_tensor* make_rope_input(const char* name, const std::vector<float>& matrices, int64_t head_dim, int64_t heads) {
++            const int64_t pairs = head_dim / 2;
++            const int64_t cells = static_cast<int64_t>(matrices.size()) / (4 * pairs);
++            GGML_ASSERT(cells % heads == 0);
++            if (flash_attn_enabled && runtime_backend != nullptr) {
++                auto x     = ggml_new_tensor_3d(compute_ctx, GGML_TYPE_F32, head_dim, heads, cells / heads);
++                auto pe    = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F16, pairs, 2, heads, cells / heads);
++                auto probe = ggml_qknorm_rope_heads(compute_ctx, x, nullptr, pe, 1e-5f, GGML_TYPE_F16);
++                if (ggml_backend_supports_op(runtime_backend, probe)) {
++                    auto& values = compact_pe_[name];
++                    values.resize(static_cast<size_t>(2 * pairs * cells));
++                    for (int64_t cell = 0; cell < cells; ++cell) {
++                        for (int64_t i = 0; i < pairs; ++i) {
++                            const float* matrix                  = matrices.data() + (cell * pairs + i) * 4;
++                            values[2 * pairs * cell + i]         = ggml_fp32_to_fp16(matrix[0]);
++                            values[2 * pairs * cell + pairs + i] = ggml_fp32_to_fp16(matrix[2]);
++                        }
++                    }
++                    ggml_set_name(pe, name);
++                    set_backend_tensor_data(pe, values.data());
++                    return pe;
++                }
++            }
++            auto pe = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F32, 2, 2, pairs, cells);
++            ggml_set_name(pe, name);
++            set_backend_tensor_data(pe, matrices.data());
++            return pe;
++        }
++
+         ggml_tensor* merge_av_latents(ggml_context* ctx,
+                                       ggml_tensor* vx,
+                                       ggml_tensor* ax) const {
+@@ -1826,6 +1996,82 @@ namespace LTXV {
+             return ggml_concat(ctx, vx, ax, 3);
+         }
+ 
++        // Image-to-video has one time step per token, but only a few different ones.
++        ggml_tensor* make_timesteps_input(const sd::Tensor<float>& timesteps, int64_t tokens) {
++            video_spans_.clear();
++            if (tokens > 1 && timesteps.numel() == tokens) {
++                std::vector<float> rows;
++                video_spans_ = group_timesteps(timesteps.data(), tokens, &rows);
++                if (!video_spans_.empty()) {
++                    timestep_rows_ = sd::Tensor<float>::from_vector(rows);
++                    return make_input(timestep_rows_);
++                }
++            }
++            return make_input(timesteps);
++        }
++
++        bool context_needs_connectors(const sd::Tensor<float>& context) const {
++            return config.use_connector && config.use_audio_connector && !context.empty() &&
++                   context.shape()[0] == config.cross_attention_dim + config.audio_cross_attention_dim &&
++                   config.connector_hidden_size == config.cross_attention_dim &&
++                   config.audio_connector_hidden_size == config.audio_cross_attention_dim &&
++                   context.shape()[1] < 1024 && context.numel() == context.shape()[0] * context.shape()[1];
++        }
++
++        struct ConnectorRope {
++            ggml_tensor* video = nullptr;
++            ggml_tensor* audio = nullptr;
++        };
++
++        ConnectorRope make_connector_rope(int64_t context_tokens, bool video, bool audio) {
++            auto length = [&](int64_t registers) {
++                return (std::max<int64_t>(1024, context_tokens) + registers - 1) / registers * registers;
++            };
++            ConnectorRope rope;
++            if (video) {
++                connector_pe_vec = build_1d_rope_matrix(length(config.connector_num_registers), static_cast<int>(config.connector_hidden_size), static_cast<int>(config.connector_num_heads), 10000.f, 4096.f, true);
++                rope.video       = make_rope_input("ltxav_video_connector_pe", connector_pe_vec, config.connector_head_dim, config.connector_num_heads);
++            }
++            if (audio) {
++                audio_connector_pe_vec = build_1d_rope_matrix(length(config.audio_connector_num_registers), static_cast<int>(config.audio_connector_hidden_size), static_cast<int>(config.audio_connector_num_heads), 10000.f, 4096.f, true);
++                rope.audio             = make_rope_input("ltxav_audio_connector_pe", audio_connector_pe_vec, config.audio_connector_head_dim, config.audio_connector_num_heads);
++            }
++            return rope;
++        }
++
++        ggml_cgraph* build_context_graph(const sd::Tensor<float>& context_tensor) {
++            ggml_cgraph* gf      = new_graph_custom(LTXAV_GRAPH_SIZE / 8);
++            ggml_tensor* context = make_input(context_tensor);
++            auto rope            = make_connector_rope(context->ne[1], true, true);
++            auto runner_ctx      = get_context();
++            auto contexts        = model.preprocess_contexts(&runner_ctx, context, rope.video, rope.audio, true);
++            ggml_build_forward_expand(gf, ggml_concat(compute_ctx, contexts.first, contexts.second, 0));
++            return gf;
++        }
++
++        // The connectors depend on the prompt alone, so they run once and not in every step.
++        const sd::Tensor<float>& prepare_context(int n_threads, const sd::Tensor<float>& context) {
++            if (!context_needs_connectors(context)) {
++                return context;
++            }
++            for (const auto& entry : context_cache_) {
++                if (entry.first.shape() == context.shape() &&
++                    std::equal(context.data(), context.data() + context.numel(), entry.first.data())) {
++                    return entry.second;
++                }
++            }
++            auto get_graph = [&]() -> ggml_cgraph* { return build_context_graph(context); };
++            auto processed = GGMLRunner::compute(get_graph, n_threads, false);
++            if (!processed.has_value() || processed->empty()) {
++                return context;
++            }
++            if (context_cache_.size() == 4) {
++                context_cache_.erase(context_cache_.begin());
++            }
++            context_cache_.emplace_back(context, std::move(*processed));
++            return context_cache_.back().second;
++        }
++
+         ggml_cgraph* build_graph(const sd::Tensor<float>& x_tensor,
+                                  const sd::Tensor<float>& timesteps_tensor,
+                                  const sd::Tensor<float>& context_tensor         = {},
+@@ -1844,7 +2090,7 @@ namespace LTXV {
+ 
+             ggml_tensor* vx         = make_input(vx_input_cache);
+             ggml_tensor* ax         = make_optional_input(ax_input_cache);
+-            ggml_tensor* timesteps  = make_input(timesteps_tensor);
++            ggml_tensor* timesteps  = make_timesteps_input(timesteps_tensor, vx->ne[0] * vx->ne[1] * vx->ne[2]);
+             ggml_tensor* a_timestep = make_optional_input(audio_timesteps_tensor);
+             ggml_tensor* context    = make_optional_input(context_tensor);
+ 
+@@ -1874,9 +2120,7 @@ namespace LTXV {
+                                                        config.causal_temporal_positioning,
+                                                        config.use_middle_indices_grid);
+             }
+-            auto video_pe = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F32, 2, 2, config.attention_head_dim / 2, video_token_count * config.num_attention_heads);
+-            ggml_set_name(video_pe, "ltxav_video_pe");
+-            set_backend_tensor_data(video_pe, video_pe_vec.data());
++            auto video_pe = make_rope_input("ltxav_video_pe", video_pe_vec, config.attention_head_dim, config.num_attention_heads);
+ 
+             ggml_tensor* audio_pe       = nullptr;
+             ggml_tensor* video_cross_pe = nullptr;
+@@ -1888,9 +2132,7 @@ namespace LTXV {
+                                                        config.positional_embedding_theta,
+                                                        config.audio_positional_embedding_max_pos[0],
+                                                        config.use_middle_indices_grid);
+-                audio_pe     = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F32, 2, 2, config.audio_attention_head_dim / 2, ax->ne[1] * config.audio_num_attention_heads);
+-                ggml_set_name(audio_pe, "ltxav_audio_pe");
+-                set_backend_tensor_data(audio_pe, audio_pe_vec.data());
++                audio_pe     = make_rope_input("ltxav_audio_pe", audio_pe_vec, config.audio_attention_head_dim, config.audio_num_attention_heads);
+ 
+                 int temporal_max_pos = std::max(config.positional_embedding_max_pos[0], config.audio_positional_embedding_max_pos[0]);
+                 if (has_video_positions) {
+@@ -1913,9 +2155,7 @@ namespace LTXV {
+                                                                           config.causal_temporal_positioning,
+                                                                           true);
+                 }
+-                video_cross_pe = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F32, 2, 2, config.audio_attention_head_dim / 2, video_token_count * config.audio_num_attention_heads);
+-                ggml_set_name(video_cross_pe, "ltxav_video_cross_pe");
+-                set_backend_tensor_data(video_cross_pe, video_cross_pe_vec.data());
++                video_cross_pe = make_rope_input("ltxav_video_cross_pe", video_cross_pe_vec, config.audio_attention_head_dim, config.audio_num_attention_heads);
+ 
+                 audio_cross_pe_vec = build_audio_rope_matrix(ax->ne[1],
+                                                              static_cast<int>(config.audio_cross_attention_dim),
+@@ -1923,9 +2163,7 @@ namespace LTXV {
+                                                              config.positional_embedding_theta,
+                                                              temporal_max_pos,
+                                                              true);
+-                audio_cross_pe     = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F32, 2, 2, config.audio_attention_head_dim / 2, ax->ne[1] * config.audio_num_attention_heads);
+-                ggml_set_name(audio_cross_pe, "ltxav_audio_cross_pe");
+-                set_backend_tensor_data(audio_cross_pe, audio_cross_pe_vec.data());
++                audio_cross_pe     = make_rope_input("ltxav_audio_cross_pe", audio_cross_pe_vec, config.audio_attention_head_dim, config.audio_num_attention_heads);
+             }
+ 
+             bool needs_video_connector_pe =
+@@ -1935,18 +2173,6 @@ namespace LTXV {
+                  ((context->ne[0] == config.cross_attention_dim + config.audio_cross_attention_dim ||
+                    context->ne[0] == config.caption_channels * 2) &&
+                   context->ne[1] < 1024));
+-            ggml_tensor* video_connector_pe = nullptr;
+-            if (needs_video_connector_pe) {
+-                int64_t seq_len      = context->ne[1];
+-                int64_t target_len   = std::max<int64_t>(1024, seq_len);
+-                int64_t duplications = (target_len + config.connector_num_registers - 1) / config.connector_num_registers;
+-                int64_t full_len     = seq_len + duplications * config.connector_num_registers - seq_len;
+-                connector_pe_vec     = build_1d_rope_matrix(full_len, static_cast<int>(config.connector_hidden_size), static_cast<int>(config.connector_num_heads), 10000.f, 4096.f, true);
+-                video_connector_pe   = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F32, 2, 2, config.connector_head_dim / 2, full_len * config.connector_num_heads);
+-                ggml_set_name(video_connector_pe, "ltxav_video_connector_pe");
+-                set_backend_tensor_data(video_connector_pe, connector_pe_vec.data());
+-            }
+-
+             bool run_audio_context =
+                 ax != nullptr &&
+                 ggml_nelements(ax) > 0 &&
+@@ -1959,17 +2185,7 @@ namespace LTXV {
+                  ((context->ne[0] == config.cross_attention_dim + config.audio_cross_attention_dim ||
+                    context->ne[0] == config.caption_channels * 2) &&
+                   context->ne[1] < 1024));
+-            ggml_tensor* audio_connector_pe = nullptr;
+-            if (needs_audio_connector_pe) {
+-                int64_t seq_len        = context->ne[1];
+-                int64_t target_len     = std::max<int64_t>(1024, seq_len);
+-                int64_t duplications   = (target_len + config.audio_connector_num_registers - 1) / config.audio_connector_num_registers;
+-                int64_t full_len       = seq_len + duplications * config.audio_connector_num_registers - seq_len;
+-                audio_connector_pe_vec = build_1d_rope_matrix(full_len, static_cast<int>(config.audio_connector_hidden_size), static_cast<int>(config.audio_connector_num_heads), 10000.f, 4096.f, true);
+-                audio_connector_pe     = ggml_new_tensor_4d(compute_ctx, GGML_TYPE_F32, 2, 2, config.audio_connector_head_dim / 2, full_len * config.audio_connector_num_heads);
+-                ggml_set_name(audio_connector_pe, "ltxav_audio_connector_pe");
+-                set_backend_tensor_data(audio_connector_pe, audio_connector_pe_vec.data());
+-            }
++            const auto connector_rope = make_connector_rope(context != nullptr ? context->ne[1] : 0, needs_video_connector_pe, needs_audio_connector_pe);
+ 
+             auto runner_ctx = get_context();
+             auto out_pair   = model.forward(&runner_ctx,
+@@ -1982,8 +2198,9 @@ namespace LTXV {
+                                             audio_pe,
+                                             video_cross_pe,
+                                             audio_cross_pe,
+-                                            video_connector_pe,
+-                                            audio_connector_pe);
++                                            connector_rope.video,
++                                            connector_rope.audio,
++                                            &video_spans_);
+             auto out        = merge_av_latents(compute_ctx, out_pair.first, out_pair.second);
+             ggml_build_forward_expand(gf, out);
+             return gf;
+@@ -1998,8 +2215,9 @@ namespace LTXV {
+                                   int audio_length                         = 0,
+                                   float frame_rate                         = 24.f,
+                                   const sd::Tensor<float>& video_positions = {}) {
+-            auto get_graph = [&]() -> ggml_cgraph* {
+-                return build_graph(x, timesteps, context, audio_x, audio_timesteps, audio_length, frame_rate, video_positions);
++            const auto& prepared = prepare_context(n_threads, context);
++            auto get_graph       = [&]() -> ggml_cgraph* {
++                return build_graph(x, timesteps, prepared, audio_x, audio_timesteps, audio_length, frame_rate, video_positions);
+             };
+             auto out = restore_trailing_singleton_dims(GGMLRunner::compute(get_graph, n_threads, false), x.dim());
+             return out;
+diff --git a/src/model/diffusion/minimax_h3.hpp b/src/model/diffusion/minimax_h3.hpp
+index 1ec067e..b28546c 100644
+--- a/src/model/diffusion/minimax_h3.hpp
++++ b/src/model/diffusion/minimax_h3.hpp
+@@ -150,7 +150,7 @@ namespace MiniMaxH3 {
+         ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) override {
+             auto fc1 = std::dynamic_pointer_cast<Linear>(blocks["fc1"]);
+             auto fc2 = std::dynamic_pointer_cast<Linear>(blocks["fc2"]);
+-            if (auto h = fc1->try_forward_w8(ctx, x, GGML_TYPE_F32, true)) {
++            if (auto h = fc1->try_forward_w8(ctx, x, GGML_TYPE_F32, GGML_CONVROT_ACT_SWIGLU)) {
+                 auto out = fc2->try_forward_w8(ctx, h, GGML_TYPE_F32);
+                 return out ? out : fc2->forward(ctx, h);
+             }
+diff --git a/src/model/vae/ltx_vae.hpp b/src/model/vae/ltx_vae.hpp
+index ac22c09..68065cf 100644
+--- a/src/model/vae/ltx_vae.hpp
++++ b/src/model/vae/ltx_vae.hpp
+@@ -112,6 +112,13 @@ namespace LTXVAE {
+             // x: [B*C, T, H, W], B == 1
+             auto conv = std::dynamic_pointer_cast<Conv3d>(blocks["conv"]);
+ 
++            // One step instead of padding the frames, which copies x twice, and a convolution the NPU can't do.
++            if (auto out = conv->forward_same(ctx, x, nullptr, causal ? time_kernel_size - 1 : time_kernel_size / 2)) {
++                return out;
++            }
++            if (x->type != GGML_TYPE_F32) {
++                x = ggml_cast(ctx->ggml_ctx, x, GGML_TYPE_F32);
++            }
+             if (causal) {
+                 auto first_frame     = ggml_ext_slice(ctx->ggml_ctx, x, 2, 0, 1);
+                 auto first_frame_pad = first_frame;
+@@ -170,6 +177,16 @@ namespace LTXVAE {
+             }
+             feat_idx++;
+ 
++            if (auto out = conv->forward_same(ctx, x, prev, pad)) {
++                return out;
++            }
++            if (x->type != GGML_TYPE_F32) {
++                x = ggml_cast(ctx->ggml_ctx, x, GGML_TYPE_F32);
++            }
++            if (prev != nullptr && prev->type != GGML_TYPE_F32) {
++                prev = ggml_cast(ctx->ggml_ctx, prev, GGML_TYPE_F32);
++            }
++
+             if (pad > 0) {
+                 ggml_tensor* left_pad;
+                 if (prev != nullptr) {
+@@ -209,6 +226,18 @@ namespace LTXVAE {
+             h      = ggml_ext_cont(ctx->ggml_ctx, ggml_ext_torch_permute(ctx->ggml_ctx, h, 1, 2, 3, 0));
+             return h;
+         }
++
++        // Normalise and activate in one step, in the half precision that the convolution after it reads.
++        ggml_tensor* forward_silu(GGMLRunnerContext* ctx, ggml_tensor* x) {
++            if (ctx->backend != nullptr) {
++                auto ones = ggml_ext_ones(ctx->ggml_ctx, x->ne[3], 1, 1, 1);
++                auto out  = ggml_rms_norm_mul_silu_ext(ctx->ggml_ctx, x, ones, 3, eps, GGML_TYPE_F16);
++                if (ggml_backend_supports_op(ctx->backend, out)) {
++                    return out;
++                }
++            }
++            return ggml_silu_inplace(ctx->ggml_ctx, forward(ctx, x));
++        }
+     };
+ 
+     struct PixArtAlphaCombinedTimestepSizeEmbeddings : public GGMLBlock {
+@@ -274,18 +303,21 @@ namespace LTXVAE {
+                 scale2      = reshape_channel_broadcast(ctx->ggml_ctx, ggml_cont(ctx->ggml_ctx, chunks[3]));
+             }
+ 
+-            auto h = norm1->forward(ctx, x);
++            ggml_tensor* h = nullptr;
+             if (timestep_conditioning) {
+-                h = apply_scale_shift(ctx->ggml_ctx, h, scale1, shift1);
++                h = apply_scale_shift(ctx->ggml_ctx, norm1->forward(ctx, x), scale1, shift1);
++                h = ggml_silu_inplace(ctx->ggml_ctx, h);
++            } else {
++                h = norm1->forward_silu(ctx, x);
+             }
+-            h = ggml_silu_inplace(ctx->ggml_ctx, h);
+             h = conv1->forward(ctx, h, causal);
+ 
+-            h = norm2->forward(ctx, h);
+             if (timestep_conditioning) {
+-                h = apply_scale_shift(ctx->ggml_ctx, h, scale2, shift2);
++                h = apply_scale_shift(ctx->ggml_ctx, norm2->forward(ctx, h), scale2, shift2);
++                h = ggml_silu_inplace(ctx->ggml_ctx, h);
++            } else {
++                h = norm2->forward_silu(ctx, h);
+             }
+-            h = ggml_silu_inplace(ctx->ggml_ctx, h);
+             h = conv2->forward(ctx, h, causal);
+ 
+             return ggml_add(ctx->ggml_ctx, h, x);
+@@ -320,18 +352,21 @@ namespace LTXVAE {
+                 scale2      = reshape_channel_broadcast(ctx->ggml_ctx, ggml_cont(ctx->ggml_ctx, chunks[3]));
+             }
+ 
+-            auto h = norm1->forward(ctx, x);
++            ggml_tensor* h = nullptr;
+             if (timestep_conditioning) {
+-                h = apply_scale_shift(ctx->ggml_ctx, h, scale1, shift1);
++                h = apply_scale_shift(ctx->ggml_ctx, norm1->forward(ctx, x), scale1, shift1);
++                h = ggml_silu_inplace(ctx->ggml_ctx, h);
++            } else {
++                h = norm1->forward_silu(ctx, x);
+             }
+-            h = ggml_silu_inplace(ctx->ggml_ctx, h);
+             h = conv1->forward(ctx, h, feat_map, feat_idx, chunk_idx, causal, temporal_pad);
+ 
+-            h = norm2->forward(ctx, h);
+             if (timestep_conditioning) {
+-                h = apply_scale_shift(ctx->ggml_ctx, h, scale2, shift2);
++                h = apply_scale_shift(ctx->ggml_ctx, norm2->forward(ctx, h), scale2, shift2);
++                h = ggml_silu_inplace(ctx->ggml_ctx, h);
++            } else {
++                h = norm2->forward_silu(ctx, h);
+             }
+-            h = ggml_silu_inplace(ctx->ggml_ctx, h);
+             h = conv2->forward(ctx, h, feat_map, feat_idx, chunk_idx, causal, temporal_pad);
+ 
+             return ggml_add(ctx->ggml_ctx, h, x);
+@@ -856,8 +891,7 @@ namespace LTXVAE {
+                 block_idx++;
+             }
+ 
+-            x = conv_norm_out->forward(ctx, x);
+-            x = ggml_silu_inplace(ctx->ggml_ctx, x);
++            x = conv_norm_out->forward_silu(ctx, x);
+             x = conv_out->forward(ctx, x, true);
+ 
+             auto last_channel = ggml_ext_slice(ctx->ggml_ctx, x, 3, x->ne[3] - 1, x->ne[3]);
+@@ -977,8 +1011,10 @@ namespace LTXVAE {
+                 block_idx++;
+             }
+ 
+-            x = conv_norm_out->forward(ctx, x);
+-            if (timestep_conditioning) {
++            if (!timestep_conditioning) {
++                x = conv_norm_out->forward_silu(ctx, x);
++            } else {
++                x                       = conv_norm_out->forward(ctx, x);
+                 auto last_time_embedder = std::dynamic_pointer_cast<PixArtAlphaCombinedTimestepSizeEmbeddings>(blocks["last_time_embedder"]);
+                 auto timestep_embed     = last_time_embedder->forward(ctx, scaled_timestep);
+                 auto [shift, scale]     = get_shift_scale(ctx->ggml_ctx,
+@@ -987,8 +1023,8 @@ namespace LTXVAE {
+                                                           hidden_channels,
+                                                           2);
+                 x                       = apply_scale_shift(ctx->ggml_ctx, x, scale, shift);
++                x                       = ggml_silu_inplace(ctx->ggml_ctx, x);
+             }
+-            x = ggml_silu_inplace(ctx->ggml_ctx, x);
+             x = conv_out->forward(ctx, x, causal_decoder);
+             return x;
+         }
+@@ -1034,8 +1070,10 @@ namespace LTXVAE {
+                 block_idx++;
+             }
+ 
+-            x = conv_norm_out->forward(ctx, x);
+-            if (timestep_conditioning) {
++            if (!timestep_conditioning) {
++                x = conv_norm_out->forward_silu(ctx, x);
++            } else {
++                x                       = conv_norm_out->forward(ctx, x);
+                 auto last_time_embedder = std::dynamic_pointer_cast<PixArtAlphaCombinedTimestepSizeEmbeddings>(blocks["last_time_embedder"]);
+                 auto timestep_embed     = last_time_embedder->forward(ctx, scaled_timestep);
+                 auto [shift, scale]     = get_shift_scale(ctx->ggml_ctx,
+@@ -1044,8 +1082,8 @@ namespace LTXVAE {
+                                                           hidden_channels,
+                                                           2);
+                 x                       = apply_scale_shift(ctx->ggml_ctx, x, scale, shift);
++                x                       = ggml_silu_inplace(ctx->ggml_ctx, x);
+             }
+-            x = ggml_silu_inplace(ctx->ggml_ctx, x);
+             x = conv_out->forward(ctx, x, feat_map, feat_idx, chunk_idx, causal_decoder, temporal_pad);
+             return x;
+         }
+diff --git a/src/model/vae/minimax_h3_vae.hpp b/src/model/vae/minimax_h3_vae.hpp
+index 21373bd..642a7ed 100644
+--- a/src/model/vae/minimax_h3_vae.hpp
++++ b/src/model/vae/minimax_h3_vae.hpp
+@@ -304,7 +304,7 @@ namespace MiniMaxH3VAE {
+         ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
+             auto w1   = std::dynamic_pointer_cast<Linear>(blocks["w1"]);
+             auto w2   = std::dynamic_pointer_cast<Linear>(blocks["w2"]);
+-            if (auto h = w1->try_forward_w8(ctx, x, GGML_TYPE_F32, true)) {
++            if (auto h = w1->try_forward_w8(ctx, x, GGML_TYPE_F32, GGML_CONVROT_ACT_SWIGLU)) {
+                 return w2->forward(ctx, h);
+             }
+             auto gate = ggml_ext_chunk(ctx->ggml_ctx, w1->forward(ctx, x), 2, 0);
+diff --git a/src/model/vae/vae_tiling.hpp b/src/model/vae/vae_tiling.hpp
+index 62f1ff7..7967f02 100644
+--- a/src/model/vae/vae_tiling.hpp
++++ b/src/model/vae/vae_tiling.hpp
+@@ -46,7 +46,7 @@ inline sd::Tensor<float> process_h3_spatial_tiles(const sd::Tensor<float>& input
+     const int count     = static_cast<int>(xs.size() * ys.size());
+     if (!silent) {
+         LOG_VERBOSE("num tiles : %d, %d ", (int)xs.size(), (int)ys.size());
+-        pretty_progress(0, count, 0.f);
++        pretty_progress(0, count, 0.f, SD_PROGRESS_TILES);
+     }
+ 
+     sd::Tensor<float> output;
+@@ -101,7 +101,7 @@ inline sd::Tensor<float> process_h3_spatial_tiles(const sd::Tensor<float>& input
+             }
+             left = std::move(tile);
+             if (!silent) {
+-                pretty_progress(i * xs.size() + j + 1, count, (ggml_time_ms() - t0) / 1000.f);
++                pretty_progress(i * xs.size() + j + 1, count, (ggml_time_ms() - t0) / 1000.f, SD_PROGRESS_TILES);
+             }
+         }
+     }
+diff --git a/src/model_loader.cpp b/src/model_loader.cpp
+index d2fa328..71574fe 100644
+--- a/src/model_loader.cpp
++++ b/src/model_loader.cpp
+@@ -791,13 +791,12 @@ void ModelLoader::set_wtype_override(ggml_type wtype, std::string tensor_type_ru
+                 break;
+             }
+         }
+-        if (dst_type == GGML_TYPE_COUNT) {
+-            continue;
+-        }
+-        if (!tensor_should_be_converted(tensor_storage, dst_type)) {
+-            continue;
++        if (dst_type != GGML_TYPE_COUNT && tensor_should_be_converted(tensor_storage, dst_type)) {
++            tensor_storage.expected_type = dst_type;
++        } else if (replace_bf16_ && tensor_storage.type == GGML_TYPE_BF16) {
++            const bool matrix            = ends_with(name, ".weight") && tensor_storage.n_dims > 1 && tensor_storage.ne[1] > 1;
++            tensor_storage.expected_type = matrix ? GGML_TYPE_F16 : GGML_TYPE_F32;
+         }
+-        tensor_storage.expected_type = dst_type;
+     }
+     invalidate_file_data();
+     ++revision_;
+@@ -1232,7 +1231,12 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+                     if (dst_tensor->buffer != nullptr && !ggml_backend_buffer_is_host(dst_tensor->buffer)) {
+                         t0 = ggml_time_ms();
+ 
+-                        std::lock_guard<std::mutex> lock(backend_tensor_set_mutex);
++                        // The NPU's weights are converted on this thread, each tensor on its own. That is most of the
++                        // work of a model that is streamed from storage, so let all threads do it at once.
++                        std::unique_lock<std::mutex> lock(backend_tensor_set_mutex, std::defer_lock);
++                        if (strncmp(ggml_backend_buffer_name(dst_tensor->buffer), "HTP", 3) != 0) {
++                            lock.lock();
++                        }
+                         ggml_backend_tensor_set(dst_tensor, convert_buf, 0, ggml_nbytes(dst_tensor));
+ 
+                         t1 = ggml_time_ms();
+@@ -1247,11 +1251,15 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+             });
+         }
+ 
+-        while (true) {
++        for (int waited_ms = 0;; ++waited_ms) {
+             size_t current_idx = tensor_idx.load();
+             if (current_idx >= tensors_to_process.size() || failed) {
+                 break;
+             }
++            std::this_thread::sleep_for(std::chrono::milliseconds(1));
++            if (waited_ms % (total_tensors_to_process <= 4 ? 10 : 200) != 0) {
++                continue;
++            }
+             size_t curr_num       = total_tensors_processed + current_idx;
+             float elapsed_seconds = (ggml_time_ms() - t_start) / 1000.0f;
+             if (log_progress && total_tensors_to_process > 0) {
+@@ -1260,7 +1268,6 @@ bool ModelLoader::load_tensors(on_new_tensor_cb_t on_new_tensor_cb,
+                                       bytes_processed.load(),
+                                       elapsed_seconds);
+             }
+-            std::this_thread::sleep_for(std::chrono::milliseconds(total_tensors_to_process <= 4 ? 10 : 200));
+         }
+ 
+         for (auto& w : workers) {
+@@ -1500,6 +1507,8 @@ bool ModelLoader::tensor_should_be_converted(const TensorStorage& tensor_storage
+     if (type != GGML_TYPE_COUNT) {
+         if (ggml_is_quantized(type) && tensor_storage.ne[0] % ggml_blck_size(type) != 0) {
+             // Pass, do not convert
++        } else if (ggml_is_quantized(type) && (tensor_storage.n_dims < 2 || tensor_storage.ne[1] == 1)) {
++            // Pass, do not convert: norm weights in blocks of four bits ruin a model
+         } else if (ends_with(name, ".bias")) {
+             // Pass, do not convert
+         } else if (ends_with(name, ".scale")) {
+diff --git a/src/model_loader.h b/src/model_loader.h
+index c5866b2..d28acc9 100644
+--- a/src/model_loader.h
++++ b/src/model_loader.h
+@@ -60,6 +60,7 @@ private:
+     bool names_converted_     = false;
+     ggml_type wtype_override_ = GGML_TYPE_COUNT;
+     std::string tensor_type_rules_;
++    bool replace_bf16_ = false;
+     std::vector<FileStamp> parsed_dependencies_;
+     std::map<std::string, std::set<std::string>> parsed_tensor_names_;
+ 
+@@ -119,6 +120,8 @@ public:
+     const std::map<std::string, std::string>& get_metadata() const { return metadata_; }
+     void set_n_threads(int n_threads);
+     void set_wtype_override(ggml_type wtype, std::string tensor_type_rules = "");
++    // For backends without BF16: load matrices as F16 and everything else as F32.
++    void set_replace_bf16(bool replace) { replace_bf16_ = replace; }
+     void process_model_files(bool enable_mmap = false, bool writable_mmap = true);
+     std::vector<MmapTensorStore> mmap_tensors(std::map<std::string, ggml_tensor*>& tensors,
+                                               std::set<std::string> ignore_tensors = {},
+diff --git a/src/pipeline/diffusion_engine.cpp b/src/pipeline/diffusion_engine.cpp
+index 971a9de..44bd956 100644
+--- a/src/pipeline/diffusion_engine.cpp
++++ b/src/pipeline/diffusion_engine.cpp
+@@ -840,9 +840,9 @@ bool StableDiffusionGGML::init_model_loader(ModelLoader& model_loader, ModelConf
+ 
+     ggml_type wtype               = sd_type_to_ggml_type(sd_ctx_params->wtype);
+     std::string tensor_type_rules = SAFE_STR(sd_ctx_params->tensor_type_rules);
+-    if (wtype != GGML_TYPE_COUNT || tensor_type_rules.size() > 0) {
+-        model_loader.set_wtype_override(wtype, tensor_type_rules);
+-    }
++    // Neither the NPU nor the CPU can add or multiply by BF16 tensors.
++    model_loader.set_replace_bf16(true);
++    model_loader.set_wtype_override(wtype, tensor_type_rules);
+ 
+     return true;
+ }
+diff --git a/src/runtime/tiling.cpp b/src/runtime/tiling.cpp
+index 9a87c59..5b8cff6 100644
+--- a/src/runtime/tiling.cpp
++++ b/src/runtime/tiling.cpp
+@@ -210,7 +210,7 @@ sd::Tensor<float> process_tiles_2d(const sd::Tensor<float>& input,
+         LOG_VERBOSE("num tiles : %d, %d ", num_tiles_x, num_tiles_y);
+         LOG_VERBOSE("optimal overlap : %f, %f (targeting %f)", tile_overlap_factor_x, tile_overlap_factor_y, tile_overlap_factor);
+         LOG_VERBOSE("processing %i tiles", num_tiles);
+-        pretty_progress(0, num_tiles, 0.0f);
++        pretty_progress(0, num_tiles, 0.0f, SD_PROGRESS_TILES);
+     }
+     for (int y = 0; y < small_height && !last_y; y += non_tile_overlap_y) {
+         int dy = 0;
+@@ -261,14 +261,14 @@ sd::Tensor<float> process_tiles_2d(const sd::Tensor<float>& input,
+             if (!silent) {
+                 int64_t t2 = ggml_time_ms();
+                 last_time  = (t2 - t1) / 1000.0f;
+-                pretty_progress(tile_count, num_tiles, last_time);
++                pretty_progress(tile_count, num_tiles, last_time, SD_PROGRESS_TILES);
+             }
+             tile_count++;
+         }
+         last_x = false;
+     }
+     if (!silent && tile_count < num_tiles) {
+-        pretty_progress(num_tiles, num_tiles, last_time);
++        pretty_progress(num_tiles, num_tiles, last_time, SD_PROGRESS_TILES);
+     }
+     if (output.empty()) {
+         return {};

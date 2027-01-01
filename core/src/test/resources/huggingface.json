@@ -1,0 +1,26 @@
+[
+ {
+  "id": "somebody/Z-Image-Turbo-DeJPEG-Lora",
+  "cardData": {
+   "license": "apache-2.0",
+   "base_model": "Tongyi-MAI/Z-Image-Turbo"
+  },
+  "gated": false,
+  "likes": 54,
+  "sha": "a963b554171a35895660af26fe9e931994fb9587",
+  "downloads": 53373,
+  "tags": [
+   "lora",
+   "base_model:Tongyi-MAI/Z-Image-Turbo",
+   "base_model:adapter:Tongyi-MAI/Z-Image-Turbo"
+  ],
+  "widgetData": [
+   {
+    "output": {
+     "url": "images/02.png"
+    },
+    "text": "-"
+   }
+  ]
+ }
+]

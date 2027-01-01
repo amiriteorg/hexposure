@@ -1,0 +1,227 @@
+package run.hexposure.core
+
+import kotlinx.serialization.Serializable
+import java.io.File
+import kotlin.math.max
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/** What the phone can do. `npu` is Qualcomm's number of the AI processor, 81 in the Snapdragon 8 Elite Gen 5. */
+@Serializable
+data class Phone(val ram: Long, val free: Long, val npu: Int?) {
+    val gigabytes: Double get() = ram / 1e9
+}
+
+@Serializable
+enum class Shape(val title: String, val ratio: Double) {
+    TALL("9:16", 9.0 / 16), PORTRAIT("3:4", 3.0 / 4), SQUARE("1:1", 1.0), LANDSCAPE("4:3", 4.0 / 3), WIDE("16:9", 16.0 / 9);
+
+    companion object {
+        fun near(width: Int, height: Int): Shape = entries.minBy { kotlin.math.abs(kotlin.math.ln(it.ratio) - kotlin.math.ln(width.toDouble() / height)) }
+    }
+}
+
+@Serializable
+data class LoraUse(val file: String, val title: String, val weight: Double = 1.0)
+
+/** A picture the user gives. Roles: start, end, reference, mask. */
+@Serializable
+data class Given(val role: String, val path: String)
+
+@Serializable
+data class Wish(
+    val family: String,
+    /** File of the main model in the library. */
+    val model: String,
+    val prompt: String,
+    val negative: String = "",
+    val shape: Shape = Shape.SQUARE,
+    val quality: String = "good",
+    val seconds: Int = 5,
+    val seed: Long = -1,
+    val steps: Int? = null,
+    val cfg: Double? = null,
+    val strength: Double = 0.6,
+    val loras: List<LoraUse> = emptyList(),
+    val pictures: List<Given> = emptyList(),
+)
+
+/** The engine's settings for one job, ready to send. */
+@Serializable
+data class Plan(
+    val open: List<String>,
+    val run: List<String>,
+    val width: Int,
+    val height: Int,
+    val frames: Int,
+    val fps: Int,
+    val steps: Int,
+    val secondSteps: Int,
+    val seconds: Double,
+    /** "guess" until this phone has made something with the same model. */
+    val from: String,
+)
+
+class CantPlan(message: String) : Exception(message)
+
+class Planner(private val catalogue: Catalogue, private val library: Library) {
+    data class Size(val width: Int, val height: Int)
+
+    fun size(family: Family, quality: Quality, shape: Shape): Size {
+        val step = family.recipe.sizeStep * if (quality.secondPass) (family.recipe.secondPass?.scale ?: 1) else 1
+        fun round(value: Double) = max(step, (value / step).roundToInt() * step)
+        return Size(round(sqrt(quality.pixels * shape.ratio)), round(sqrt(quality.pixels / shape.ratio)))
+    }
+
+    fun frames(family: Family, seconds: Int): Int {
+        if (!family.video) return 1
+        val step = family.recipe.frameStep
+        return (seconds * family.recipe.fps / step.toDouble()).roundToInt() * step + 1
+    }
+
+    fun quality(family: Family, id: String): Quality =
+        family.qualities.firstOrNull { it.id == id } ?: family.qualities.getOrNull(1) ?: family.qualities.first()
+
+    /** `learned` is how much longer or shorter than expected this phone took before with this family. */
+    fun plan(wish: Wish, phone: Phone, learned: Double? = null): Plan {
+        val family = catalogue.family(wish.family) ?: throw CantPlan("This model's family is unknown.")
+        val main = library.all().firstOrNull { it.file == wish.model } ?: throw CantPlan("The model is no longer on the phone.")
+        if (main.fit == Fit.NO) throw CantPlan(main.note ?: "The phone can't read this model.")
+        val recipe = family.recipe
+        family.recipe.needs?.let { need ->
+            if (wish.pictures.none { it.role == need }) throw CantPlan("${family.title} needs a start picture.")
+        }
+
+        val files = ArrayList<Pair<String, Installed>>()
+        files += (if (main.role == "model") "model" else "diffusion") to main
+        val quality = quality(family, wish.quality)
+        for (part in family.parts) {
+            if (part.role == "hires_model") {
+                if (!quality.secondPass) continue
+            }
+            val have = library.of(part.file) ?: throw CantPlan("${part.title} is missing. Open Models and finish the download.")
+            files += part.role to have
+        }
+
+        val open = ArrayList<String>()
+        files.filter { it.first != "hires_model" }.forEach { (role, item) -> open += "$role=${library.path(item).path}" }
+        open += placement(files.map { it.first to it.second.size }, phone)
+        open += "threads=4"
+        open += "flash_attn=1"
+        open += "vae_conv_direct=1"
+        if (main.fit == Fit.CONVERTED || main.role == "model") recipe.weightType?.let { open += "weight_type=$it" }
+
+        val fast = family.faster.firstOrNull { f -> f.match.any { m -> main.base.equals(m, true) || main.file.contains(m, true) } }
+        val steps = wish.steps ?: fast?.steps ?: recipe.steps
+        val cfg = wish.cfg ?: fast?.cfg ?: recipe.cfg
+        val own = wish.steps != null && wish.steps != recipe.steps
+        val target = size(family, quality, wish.shape)
+        val second = recipe.secondPass?.takeIf { quality.secondPass }
+        val frames = frames(family, wish.seconds)
+
+        val run = ArrayList<String>()
+        if (family.video) {
+            run += "video=1"
+            run += "frames=$frames"
+            run += "fps=${recipe.fps}"
+        }
+        run += "prompt=${prompt(wish)}"
+        if (family.can("negative") && cfg > 1.0 && wish.negative.isNotBlank()) run += "negative=${wish.negative.trim()}"
+        run += "width=${target.width / (second?.scale ?: 1)}"
+        run += "height=${target.height / (second?.scale ?: 1)}"
+        run += "seed=${wish.seed}"
+        run += "cfg=$cfg"
+        (fast?.sampler ?: recipe.sampler)?.let { run += "sampler=$it" }
+        (fast?.scheduler ?: recipe.scheduler)?.let { run += "scheduler=$it" }
+        recipe.shift?.let { run += "shift=$it" }
+        if (recipe.sigmas != null && !own) run += "sigmas=${recipe.sigmas}" else run += "steps=$steps"
+        if (files.any { it.first == "high_noise" }) run += "high_noise_steps=${steps / 2}"
+        if (second != null) {
+            val model = files.first { it.first == "hires_model" }.second
+            run += "hires=1"
+            run += "hires_model=${library.path(model).path}"
+            run += "hires_scale=${second.scale}"
+            run += "hires_sigmas=${second.sigmas}"
+        }
+        if (!family.video && wish.pictures.any { it.role == "start" }) run += "strength=${wish.strength}"
+        val twoParts = files.any { it.first == "high_noise" }
+        for (lora in wish.loras) for (stage in stages(lora.file, twoParts)) run += "lora=${lora.weight}|$stage|${File(library.folder, lora.file).path}"
+        run += "preview_every=1"
+
+        val pixels = target.width.toLong() * target.height
+        // Large pictures are decoded in tiles, or the decoder alone would need several gigabytes.
+        if (!family.video && pixels > 1_200_000) run += "vae_tiling=1"
+        val (seconds, from) = estimate(family, pixels, frames, steps, second, learned, files.sumOf { it.second.size }, wish)
+        return Plan(open, run, target.width, target.height, frames, recipe.fps, if (own) steps else recipe.sigmas?.count { it == ',' } ?: steps, second?.steps ?: 0, seconds, from)
+    }
+
+    /** Models in two parts have a LoRA for each, and their file names say which one they are. */
+    private fun stages(file: String, twoParts: Boolean): List<Int> {
+        val name = file.substringAfterLast('/').lowercase()
+        return when {
+            !twoParts -> listOf(0)
+            "high" in name -> listOf(1)
+            "low" in name -> listOf(0)
+            else -> listOf(1, 0)
+        }
+    }
+
+    private fun prompt(wish: Wish): String = wish.prompt.trim()
+
+    /** Where each part works and where it waits. Parts that don't fit together are read from storage when it's their turn. */
+    fun placement(files: List<Pair<String, Long>>, phone: Phone): List<String> {
+        if (phone.npu == null) return emptyList()
+        val out = mutableListOf("backend=diffusion=HTP0,te=HTP0,vae=HTP0")
+        val budget = budget(phone)
+        val text = files.filter { it.first in textRoles }.sumOf { it.second }
+        val rest = files.filter { it.first !in textRoles && it.first != "hires_model" }.sumOf { it.second }
+        val work = 1_200_000_000L
+        when {
+            text + rest + work <= budget -> Unit
+            max(text, rest) + work <= budget -> out += "params_backend=te=disk"
+            else -> {
+                out += "params_backend=te=disk,diffusion=disk,vae=disk"
+                out += "max_vram=HTP0=" + String.format(java.util.Locale.ROOT, "%.1f", budget / 1073741824.0)
+            }
+        }
+        return out
+    }
+
+    /** Memory for the engine: what is free now, minus a reserve that keeps Android from closing the app. */
+    fun budget(phone: Phone): Long =
+        (phone.free - 2_500_000_000L).coerceIn(3_000_000_000L, max(3_000_000_000L, phone.ram - 7_000_000_000L))
+
+    private fun estimate(
+        family: Family, pixels: Long, frames: Int, steps: Int, second: SecondPass?, learned: Double?, bytes: Long, wish: Wish,
+    ): Pair<Double, String> {
+        val speed = family.speed ?: return 0.0 to "guess"
+        fun cost(p: Double, f: Int, s: Int): Double {
+            val size = p * f / (speed.pixels.toDouble() * speed.frames)
+            // Attention compares every part of the picture with every other, so time grows a bit faster than the size.
+            return speed.seconds / speed.steps * s * size * (0.75 + 0.25 * size)
+        }
+        var total = if (second == null) cost(pixels.toDouble(), frames, steps) else
+            cost(pixels.toDouble() / (second.scale * second.scale), frames, steps) + cost(pixels.toDouble(), frames, second.steps)
+        if (wish.loras.isNotEmpty()) total *= 1.3
+        val start = bytes / 2.0e9
+        return if (learned != null) (total + start) * learned to "this phone" else total + start to speed.from
+    }
+
+    companion object {
+        val textRoles = setOf("llm", "llm_vision", "t5xxl", "clip_l", "clip_g")
+    }
+}
+
+/** Times from this phone. They replace the guesses after the first picture. */
+@Serializable
+data class Times(val factors: Map<String, Double> = emptyMap()) {
+    fun factor(family: String): Double? = factors[family]
+
+    fun learn(family: String, expected: Double, real: Double, known: Double?): Times {
+        if (expected <= 0 || real <= 0) return this
+        val plain = expected / (known ?: 1.0)
+        val now = real / plain
+        val next = if (known == null) now else known * 0.5 + now * 0.5
+        return Times(factors + (family to next))
+    }
+}
