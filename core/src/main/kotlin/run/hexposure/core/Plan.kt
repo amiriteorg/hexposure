@@ -2,6 +2,7 @@ package run.hexposure.core
 
 import kotlinx.serialization.Serializable
 import java.io.File
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -105,7 +106,16 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
 
         val open = ArrayList<String>()
         files.filter { it.first != "hires_model" }.forEach { (role, item) -> open += "$role=${library.path(item).path}" }
-        open += placement(files.map { it.first to it.second.size }, phone)
+        val target = size(family, quality, wish.shape)
+        val frames = frames(family, wish.seconds)
+        val pixels = target.width.toLong() * target.height
+        // The finished pictures wait in memory twice, as the decoder's numbers and as plain colours.
+        val finished = pixels * frames * 15
+        val decode = pixels * recipe.decode
+        val sizes = files.map { it.first to it.second.size }
+        val decoder = sizes.filter { it.first in decoderRoles }.sumOf { it.second }
+        val inParts = family.video && phone.npu != null && decoder + decode + finished > budget(phone)
+        open += placement(sizes, phone, if (inParts) finished + (decode * PART * PART).toLong() else finished + decode)
         open += "threads=4"
         open += "flash_attn=1"
         open += "vae_conv_direct=1"
@@ -115,9 +125,7 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         val steps = wish.steps ?: fast?.steps ?: recipe.steps
         val cfg = wish.cfg ?: fast?.cfg ?: recipe.cfg
         val own = wish.steps != null && wish.steps != recipe.steps
-        val target = size(family, quality, wish.shape)
         val second = recipe.secondPass?.takeIf { quality.secondPass }
-        val frames = frames(family, wish.seconds)
 
         val run = ArrayList<String>()
         if (family.video) {
@@ -134,8 +142,13 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
         (fast?.sampler ?: recipe.sampler)?.let { run += "sampler=$it" }
         (fast?.scheduler ?: recipe.scheduler)?.let { run += "scheduler=$it" }
         recipe.shift?.let { run += "shift=$it" }
-        if (recipe.sigmas != null && !own) run += "sigmas=${recipe.sigmas}" else run += "steps=$steps"
-        if (files.any { it.first == "high_noise" }) run += "high_noise_steps=${steps / 2}"
+        // The engine adds the steps of both halves together.
+        val twoParts = files.any { it.first == "high_noise" }
+        val early = if (twoParts) steps / 2 else 0
+        run += "steps=${steps - early}"
+        val sigmas = if (own) null else recipe.sigmas
+        (sigmas ?: recipe.shift?.let { spaced(steps, it) })?.let { run += "sigmas=$it" }
+        if (twoParts) run += "high_noise_steps=$early"
         if (second != null) {
             val model = files.first { it.first == "hires_model" }.second
             run += "hires=1"
@@ -144,16 +157,27 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
             run += "hires_sigmas=${second.sigmas}"
         }
         if (!family.video && wish.pictures.any { it.role == "start" }) run += "strength=${wish.strength}"
-        val twoParts = files.any { it.first == "high_noise" }
         for (lora in wish.loras) for (stage in stages(lora.file, twoParts)) run += "lora=${lora.weight}|$stage|${File(library.folder, lora.file).path}"
         run += "preview_every=1"
 
-        val pixels = target.width.toLong() * target.height
         // Large pictures are decoded in tiles, or the decoder alone would need several gigabytes.
         if (!family.video && pixels > 1_200_000) run += "vae_tiling=1"
+        if (family.video) {
+            // A few pictures at a time: without this, five seconds need four times the memory.
+            run += "vae_temporal_tiling=1"
+            recipe.decodeStep?.let { run += "vae_tiling_args=temporal_tile_frames=$it" }
+            if (inParts) { run += "vae_tiling=1"; run += "vae_part=${PART}x$PART" }
+        }
         val (seconds, from) = estimate(family, pixels, frames, steps, second, learned, files.sumOf { it.second.size }, wish)
-        return Plan(open, run, target.width, target.height, frames, recipe.fps, if (own) steps else recipe.sigmas?.count { it == ',' } ?: steps, second?.steps ?: 0, seconds, from)
+        return Plan(open, run, target.width, target.height, frames, recipe.fps, steps, second?.steps ?: 0, seconds, from)
     }
+
+    /**
+     * Even steps from noise to picture, moved towards the noise as the model was trained. The engine's own list for these models ends with
+     * a step from 0.001 to 0, which takes as long as the others and changes nothing.
+     */
+    private fun spaced(steps: Int, shift: Double): String =
+        (0..steps).joinToString(",") { i -> (1 - i.toDouble() / steps).let { t -> String.format(Locale.ROOT, "%.5f", shift * t / (1 + (shift - 1) * t)) } }
 
     /** Models in two parts have a LoRA for each, and their file names say which one they are. */
     private fun stages(file: String, twoParts: Boolean): List<Int> {
@@ -169,16 +193,19 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
     private fun prompt(wish: Wish): String = wish.prompt.trim()
 
     /** Where each part works and where it waits. Parts that don't fit together are read from storage when it's their turn. */
-    fun placement(files: List<Pair<String, Long>>, phone: Phone): List<String> {
+    fun placement(files: List<Pair<String, Long>>, phone: Phone, decoding: Long = 0): List<String> {
         if (phone.npu == null) return emptyList()
         val out = mutableListOf("backend=diffusion=HTP0,te=HTP0,vae=HTP0")
         val budget = budget(phone)
         val text = files.filter { it.first in textRoles }.sumOf { it.second }
         val rest = files.filter { it.first !in textRoles && it.first != "hires_model" }.sumOf { it.second }
+        val drawing = files.filter { it.first !in textRoles && it.first !in decoderRoles && it.first != "hires_model" }.sumOf { it.second }
         val work = 1_200_000_000L
         when {
-            text + rest + work <= budget -> Unit
-            max(text, rest) + work <= budget -> out += "params_backend=te=disk"
+            text + rest + max(work, decoding) <= budget -> Unit
+            max(text, rest) + work <= budget && rest + decoding <= budget -> out += "params_backend=te=disk"
+            // Each part gives its memory back before the next one begins. Reading it again takes a few seconds.
+            max(text, drawing) + work <= budget -> out += "params_backend=te=disk,diffusion=disk,vae=disk"
             else -> {
                 out += "params_backend=te=disk,diffusion=disk,vae=disk"
                 out += "max_vram=HTP0=" + String.format(java.util.Locale.ROOT, "%.1f", budget / 1073741824.0)
@@ -209,6 +236,9 @@ class Planner(private val catalogue: Catalogue, private val library: Library) {
 
     companion object {
         val textRoles = setOf("llm", "llm_vision", "t5xxl", "clip_l", "clip_g")
+        private val decoderRoles = setOf("vae", "audio_vae")
+        /** Width and height of the pieces when a video is too large to decode whole. They overlap, so no line shows. */
+        private const val PART = 0.625
     }
 }
 

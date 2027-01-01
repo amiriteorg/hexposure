@@ -49,7 +49,7 @@ class PlanTest {
         assertEquals(121, plan.frames)
         assertEquals(8, plan.steps); assertEquals(3, plan.secondSteps)
         assertEquals("0.85,0.725,0.421875,0.0", plan.run("hires_sigmas").single())
-        assertTrue(plan.run("steps").isEmpty())
+        assertEquals(listOf("8"), plan.run("steps")); assertEquals(8, plan.run("sigmas").single().count { it == ',' })
         // 38 GB of files on a phone with 16 GB: read from storage in parts.
         assertEquals("te=disk,diffusion=disk,vae=disk", plan.open("params_backend"))
         assertEquals("HTP0=7.0", plan.open("max_vram"))
@@ -76,6 +76,49 @@ class PlanTest {
         }
     }
 
+    /** The engine rounds other sizes up, and then the result isn't what the app promised. */
+    @Test fun usesTheSizesTheEngineUses() {
+        val steps = mapOf("ltx25" to 32, "wan5b" to 32, "wan14b" to 16, "qwen21" to 32, "klein4" to 16, "zimage" to 16)
+        for ((id, step) in steps) assertEquals(id, 0, catalogue.family(id)!!.recipe.sizeStep % step)
+    }
+
+    /** A clip of 544 x 736 came out of a real phone with a line down the middle, because the decoder ran out of memory. */
+    @Test fun leavesMemoryForTheDecoder() {
+        val wan = planner.plan(wish("wan5b").copy(shape = Shape.PORTRAIT), onePlus15)
+        assertEquals(544 to 736, wan.width to wan.height)
+        assertEquals(listOf("1"), wan.run("vae_temporal_tiling"))
+        assertEquals(listOf("temporal_tile_frames=1"), wan.run("vae_tiling_args"))
+        assertTrue(wan.run("vae_tiling").isEmpty())
+        // The drawing model makes room before the decoder begins.
+        assertEquals("te=disk,diffusion=disk,vae=disk", wan.open("params_backend"))
+        assertEquals(null, wan.open("max_vram"))
+        val best = planner.plan(wish("wan5b", "best"), onePlus15)
+        assertEquals(listOf("1"), best.run("vae_tiling"))
+        assertEquals(listOf("0.625x0.625"), best.run("vae_part"))
+        assertEquals(listOf("1"), planner.plan(wish("ltx25", "best").copy(seconds = 10), onePlus15).run("vae_temporal_tiling"))
+        assertTrue(planner.plan(wish("klein4"), onePlus15).run("vae_temporal_tiling").isEmpty())
+    }
+
+    @Test fun samplesTheFastVideoModelTheWayItWasTrained() {
+        val plan = planner.plan(wish("wan5b"), onePlus15)
+        assertEquals(listOf("lcm"), plan.run("sampler"))
+        assertEquals(listOf("1.0,0.757,0.522,0.0"), plan.run("sigmas"))
+        assertEquals(3, plan.steps)
+    }
+
+    /** The engine's own list ends with a step from 0.001 to 0. It takes as long as the others and changes nothing. */
+    @Test fun wastesNoStep() {
+        val picture = arrayOf(Given("start", "/a.jpg"))
+        fun sigmas(id: String, steps: Int? = null) = planner.plan(wish(id, "good", *picture).copy(steps = steps), onePlus15).run("sigmas").single().split(',').map { it.toDouble() }
+        // The lists of the makers: lightx2v's four places with a shift of 5, and Krea's mu of 1.15.
+        assertEquals(listOf(1.0, 0.9375, 0.83333, 0.625, 0.0), sigmas("wan14b"))
+        for ((mine, theirs) in sigmas("krea2").zip(listOf(1.0, 0.95672, 0.90453, 0.84035, 0.75951, 0.65457, 0.51284, 0.3109, 0.0))) assertEquals(theirs, mine, 1e-4)
+        for (steps in listOf(4, 8, 20)) sigmas("zimage", steps).run {
+            assertEquals(steps + 1, size)
+            assertTrue("$this", zipWithNext().all { (a, b) -> a - b > 0.01 })
+        }
+    }
+
     @Test fun countsFramesTheWayTheModelsNeed() {
         assertEquals(listOf(49, 73, 121, 241), catalogue.family("ltx25")!!.seconds.map { planner.frames(catalogue.family("ltx25")!!, it) })
         assertEquals(81, planner.frames(catalogue.family("wan14b")!!, 5))
@@ -94,7 +137,10 @@ class PlanTest {
         val loras = listOf("style_high_noise.safetensors", "style_low_noise.safetensors", "plain.safetensors").map { LoraUse(it, it, 0.8) }
         val plan = planner.plan(wish("wan14b", "quick", start).copy(loras = loras), onePlus15)
         assertEquals(listOf("0.8|1", "0.8|0", "0.8|1", "0.8|0"), plan.run("lora").map { it.substringBeforeLast('|') })
+        // The engine adds the two together, and the model was made for four.
         assertEquals(listOf("2"), plan.run("high_noise_steps"))
+        assertEquals(listOf("2"), plan.run("steps"))
+        assertEquals(4, plan.steps)
         assertEquals(listOf("0.8|0"), planner.plan(wish("zimage").copy(loras = loras.take(1)), onePlus15).run("lora").map { it.substringBeforeLast('|') })
     }
 
@@ -140,6 +186,16 @@ class PlanTest {
         assertEquals(Kind.PART, Library.listed(catalogue, Library.place(part.file), part.file.size)!!.kind)
         assertEquals(null, Library.listed(catalogue, Library.place(variant.file), 12))
         assertEquals(null, Library.listed(catalogue, "somebody_else/" + variant.file.name, variant.file.size))
+    }
+
+    @Test fun filesWithTheSameNameGetTheirOwnPlace() {
+        val find = Find(Site.CIVITAI, "77", "A style", kind = Kind.LORA, page = "https://civitai.com/models/77")
+        val one = Library.place(find, FindFile("style.safetensors", "https://civitai.com/api/download/models/1", sha256 = "a".repeat(64), version = "v1"))
+        val two = Library.place(find, FindFile("style.safetensors", "https://civitai.com/api/download/models/2", sha256 = "b".repeat(64), version = "v2"))
+        assertTrue("$one $two", one != two && one.startsWith("civitai_77/") && one.endsWith(".safetensors"))
+        assertEquals(one, Library.place(find, FindFile("style.safetensors", "https://civitai.com/api/download/models/1?x=y", sha256 = "a".repeat(64))))
+        val plain = find.copy(site = Site.HUGGING_FACE)
+        assertTrue(Library.place(plain, FindFile("x.gguf", "https://huggingface.co/a/b/resolve/r/low/x.gguf")) != Library.place(plain, FindFile("x.gguf", "https://huggingface.co/a/b/resolve/r/high/x.gguf")))
     }
 
     @Test fun cleansNamesFromOtherPeople() {

@@ -85,7 +85,7 @@
     "sampler": "euler",
     "sigmas": "1.0,0.99375,0.9875,0.98125,0.975,0.909375,0.725,0.421875,0.0",
     "secondPass": {"scale": 2, "sigmas": "0.85,0.725,0.421875,0.0"},
-    "sizeStep": 32,
+    "sizeStep": 32, "decode": 3400,
     "frameStep": 8,
     "fps": 24
    },
@@ -241,7 +241,7 @@
      }
     }
    ],
-   "recipe": {"steps": 8, "cfg": 1, "sampler": "euler", "sizeStep": 16},
+   "recipe": {"steps": 8, "cfg": 1, "sampler": "euler", "shift": 3, "sizeStep": 16},
    "qualities": [
     {"id": "quick", "title": "Quick", "pixels": 262144},
     {"id": "good", "title": "Good", "pixels": 589824},
@@ -383,7 +383,7 @@
     }
    ],
    "recipe": {"steps": 8, "cfg": 1, "sampler": "euler",
-    "sigmas": "1.0,0.978453,0.95418,0.926626,0.89508,0.845148,0.704534,0.414568,0.0", "sizeStep": 16},
+    "sigmas": "1.0,0.978453,0.95418,0.926626,0.89508,0.845148,0.704534,0.414568,0.0", "sizeStep": 32},
    "qualities": [
     {"id": "quick", "title": "Quick", "pixels": 262144},
     {"id": "good", "title": "Good", "pixels": 589824},
@@ -448,7 +448,7 @@
      }
     }
    ],
-   "recipe": {"steps": 8, "cfg": 1, "sampler": "euler", "sizeStep": 16},
+   "recipe": {"steps": 8, "cfg": 1, "sampler": "euler", "shift": 3.158, "sizeStep": 16},
    "qualities": [
     {"id": "quick", "title": "Quick", "pixels": 262144},
     {"id": "good", "title": "Good", "pixels": 589824},
@@ -509,7 +509,7 @@
      }
     }
    ],
-   "recipe": {"steps": 3, "cfg": 1, "sampler": "euler", "shift": 5, "sizeStep": 32, "frameStep": 4, "fps": 24},
+   "recipe": {"steps": 3, "cfg": 1, "sampler": "lcm", "shift": 5, "sigmas": "1.0,0.757,0.522,0.0", "decode": 8000, "decodeStep": 1, "sizeStep": 32, "frameStep": 4, "fps": 24},
    "qualities": [
     {"id": "quick", "title": "Quick", "pixels": 262144},
     {"id": "good", "title": "Good", "pixels": 399360},
@@ -583,7 +583,7 @@
      }
     }
    ],
-   "recipe": {"steps": 4, "cfg": 1, "sampler": "euler", "shift": 5, "sizeStep": 16, "frameStep": 4, "fps": 16, "needs": "start"},
+   "recipe": {"steps": 4, "cfg": 1, "sampler": "euler", "shift": 5, "decode": 4000, "decodeStep": 1, "sizeStep": 16, "frameStep": 4, "fps": 16, "needs": "start"},
    "qualities": [{"id": "quick", "title": "Quick", "pixels": 147456}, {"id": "good", "title": "Good", "pixels": 399360}],
    "seconds": [2, 3, 5],
    "abilities": ["start", "lora"],

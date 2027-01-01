@@ -102,7 +102,9 @@ data class Recipe(
     val cfg: Double = 1.0,
     val sampler: String? = null,
     val scheduler: String? = null,
+    /** The maker's own noise levels, for models that learned only these. */
     val sigmas: String? = null,
+    /** For models with even steps: how far these are moved towards the noise. */
     val shift: Double? = null,
     val secondPass: SecondPass? = null,
     val sizeStep: Int = 16,
@@ -110,6 +112,10 @@ data class Recipe(
     val fps: Int = 24,
     val weightType: String? = null,
     val needs: String? = null,
+    /** What the picture decoder needs beside its own file, in bytes for each dot of one picture. Measured with a stand-in for the phone's driver. */
+    val decode: Int = 0,
+    /** How many of the model's own pictures the decoder takes at once, where its usual number needs too much memory. */
+    val decodeStep: Int? = null,
 )
 
 @Serializable
