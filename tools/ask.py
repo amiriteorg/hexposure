@@ -3,6 +3,7 @@
 
     tools/ask.py https://name.something.ts.net:4390 hello | library | log | update | rest
     tools/ask.py ADDRESS get FAMILY [VARIANT] [--extra ROLE]      download a model of the station's list
+    tools/ask.py ADDRESS lora FAMILY maker/name/file.safetensors  download a LoRA from Hugging Face
     tools/ask.py ADDRESS make FAMILY "words" [--quality good] [--seconds 5] [--shape 16:9] [--start a.png] [--out folder] [...]
 """
 
@@ -61,6 +62,21 @@ def get(station, family, args):
     want += [part(family, p["file"], f"{p['title']} · {family['title']}", "PART", p["role"]) for p in family["parts"] if "extra" not in p or p["role"] in args.extra]
     want = [w for w in want if w["sha256"] not in here]
     print(f"{len(want)} files, {sum(w['size'] for w in want) / 1e9:.1f} GB")
+    fetch(station, want)
+
+
+def lora(station, family, args):
+    maker, name, path = args.address_of_file.split("/", 2)
+    repo = f"{maker}/{name}"
+    with urllib.request.urlopen(urllib.request.Request(f"{SITE}/api/models/{repo}?blobs=true", headers={"User-Agent": "hexposure"})) as reply:
+        about = json.load(reply)
+    file = next((f for f in about["siblings"] if f["rfilename"] == path), None) or sys.exit("no such file there")
+    want = part(family, {"repo": repo, "rev": about["sha"], "path": path, "size": file["size"], "sha256": file["lfs"]["sha256"]}, name, "LORA", "lora")
+    want["item"]["family"] = family["id"]
+    fetch(station, [want])
+
+
+def fetch(station, want):
     if want:
         station.ask("POST", "/v1/downloads", {"items": want, "keys": {}}).close()
     last = 0
@@ -140,6 +156,9 @@ def main():
     one.add_argument("family")
     one.add_argument("variant", nargs="?")
     one.add_argument("--extra", action="append", default=[])
+    one = what.add_parser("lora")
+    one.add_argument("family")
+    one.add_argument("address_of_file")
     one = what.add_parser("make")
     one.add_argument("family")
     one.add_argument("words")
@@ -161,7 +180,7 @@ def main():
         print(station.ask("POST", "/v1/" + args.what, {}).status)
     else:
         family = next((f for f in station.json("/v1/catalogue")["families"] if f["id"] == args.family), None) or sys.exit("the station doesn't know this family")
-        (get if args.what == "get" else make)(station, family, args)
+        {"get": get, "lora": lora, "make": make}[args.what](station, family, args)
 
 
 if __name__ == "__main__":
