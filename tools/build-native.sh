@@ -30,6 +30,8 @@ android)
   cp "$B/bin/libhexposure.so" "$OUT/arm64-v8a/" 2>/dev/null || cp "$(find "$B" -name libhexposure.so | head -1)" "$OUT/arm64-v8a/"
   strip "$OUT/arm64-v8a/libhexposure.so"
   find "$B" -name 'libggml-htp-v*.so' -path '*ggml-hexagon/*' -maxdepth 8 -exec cp {} "$OUT/arm64-v8a/" \;
+  DUMP=$(ls -d /opt/hexagon/*/tools/HEXAGON_Tools/*/Tools/bin/hexagon-llvm-objdump | head -1)
+  for lib in "$OUT"/arm64-v8a/libggml-htp-v*.so; do "$DUMP" -d --no-show-raw-insn "$lib" > "$B/program.txt"; python3 "$ROOT/tools/check-formats.py" < "$B/program.txt"; done
   ls -l "$OUT/arm64-v8a" ;;
 emulator)
   B=$ROOT/build/emulator

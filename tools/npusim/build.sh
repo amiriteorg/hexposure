@@ -9,8 +9,7 @@ GGML=$ROOT/native/sdcpp/ggml; HTP=$GGML/src/ggml-hexagon/htp
 B=$ROOT/build/npusim/v$V; mkdir -p "$B/obj"; cd "$B"
 Q=$SDK/rtos/qurt/computev$V; L=$T/target/hexagon/lib/v$V/G0
 case $V in 81) CORE=v81qa_1 ;; *) CORE=v${V}na_1 ;; esac
-[ "$V" -ge 79 ] && XQF="-mllvm -enable-xqf-gen=true"
-CC="$T/bin/hexagon-clang -mv$V -G0 -O2 -mhvx -mhvx-length=128B -mhmx $XQF -fdata-sections -DNDEBUG=1 -w"
+CC="$T/bin/hexagon-clang -mv$V -G0 -O2 -mhvx -mhvx-length=128B -mhmx -fdata-sections -DNDEBUG=1 -w"
 INC="-I$B -I$SDK/incs -I$SDK/incs/stddef -I$SDK/ipc/fastrpc/incs -I$SDK/ipc/fastrpc/rtld/ship/inc -I$Q/include -I$Q/include/qurt -I$Q/include/posix \
  -I$GGML/include -I$GGML/src -I$GGML/src/ggml-hexagon -I$HTP -I$SDK/utils/sim_utils/src -I$SDK/libs/atomic/inc"
 "$SDK/ipc/fastrpc/qaic/bin/qaic" -mdll -o "$B" -I"$SDK/incs" -I"$SDK/incs/stddef" "$HTP/htp_iface.idl"
@@ -20,6 +19,12 @@ for s in "$ROOT"/tools/npusim/*.c "$HTP"/*.c "$SDK"/utils/sim_utils/src/*.c; do
   o=obj/$(basename "$s" .c).o; OBJ="$OBJ $o"
   case $s in */audio-ops.c) PLAIN=$ROOT/tools/npusim/plain-f16.h; [ "$PLAIN" -nt "$o" ] && rm -f "$o"; PLAIN="-include $PLAIN" ;; *) PLAIN= ;; esac
   [ "$o" -nt "$s" ] && [ -z "$ALL" ] && continue
+  case $s in */conv2d-ops.c)
+    { echo 'static void plain_conv2d_worker(void * data);'; sed 's/make_desc(conv2d_hmx_worker/make_desc(plain_conv2d_worker/' "$s"; cat "$ROOT/tools/npusim/plain-conv.h"; } > conv2d-ops.c
+    s=$B/conv2d-ops.c ;; esac
+  # For v81 the compiler turns numbers into another form twice in this file, unless it works on the whole program at the end, as it does for the
+  # phone. tools/check-formats.py looks for that in the phone's programs.
+  case $s in */cpy-ops.c) PLAIN=-flto ;; esac
   $CC $INC $PLAIN -c "$s" -o "$o" & n=$((${n:-0} + 1)); [ $((n % 16)) = 0 ] && wait
 done; wait
 "$T/bin/hexagon-clang" -mv$V -G0 -nodefaultlibs -nostdlib -Wl,-L"$L" -Wl,-L"$T/target/hexagon/lib" -Wl,--section-start -Wl,.interp=0x23000000 \

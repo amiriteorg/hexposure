@@ -229,6 +229,27 @@ int main(int argc, char** argv) {
     sn("short", 100, 8);
     sn("longer than a block", 9001, 5);
 
+    // Pictures. The first step of a network has few channels, and the NPU takes them 32 at a time. Halving needs the border as a step of its own.
+    for (const int64_t in : {3, 4, 16, 32, 45})
+        steps.emplace_back("picture conv, " + std::to_string(in) + " channels", [=](Graph& g) {
+            auto* w = g.floats(GGML_TYPE_F16, 3, 3, in, 32, 1.f / std::sqrt(9.f * float(in)));
+            auto* x = g.floats(GGML_TYPE_F32, 34, 6, in, 2);
+            auto* b = g.floats(GGML_TYPE_F32, 32, 1, 1, 1, 0.3f);
+            if (g.npu) return ggml_conv_2d_direct_bias(g.ctx, w, x, b, 1, 1, 1, 1, 1, 1);
+            return ggml_add(g.ctx, ggml_conv_2d_direct(g.ctx, w, x, 1, 1, 1, 1, 1, 1), ggml_reshape_4d(g.ctx, b, 1, 1, 32, 1));
+        });
+    for (const int64_t width : {3, 40, 64, 100}) {
+        steps.emplace_back("to 32 bits, width " + std::to_string(width), [=](Graph& g) { return ggml_cast(g.ctx, g.floats(GGML_TYPE_F16, width, 3, 12, 32), GGML_TYPE_F32); });
+        steps.emplace_back("to 16 bits, width " + std::to_string(width), [=](Graph& g) { return ggml_cast(g.ctx, g.floats(GGML_TYPE_F32, width, 3, 12, 32), GGML_TYPE_F16); });
+    }
+    for (const int64_t width : {34, 33})
+        steps.emplace_back("picture halved, width " + std::to_string(width), [=](Graph& g) {
+            auto* w = g.floats(GGML_TYPE_F16, 3, 3, 32, 32, 0.07f);
+            auto* x = g.floats(GGML_TYPE_F32, width, 10, 32, 2);
+            if (!g.npu) return ggml_conv_2d_direct(g.ctx, w, x, 2, 2, 1, 1, 1, 1);
+            return ggml_conv_2d_direct(g.ctx, w, ggml_pad_ext(g.ctx, x, 1, int(width % 2), 1, 0, 0, 0, 0, 0), 2, 2, 0, 0, 1, 1);
+        });
+
     int bad = 0;
     for (auto& [name, build] : steps) {
         if (argc > 1 && name.find(argv[1]) == std::string::npos) continue;
