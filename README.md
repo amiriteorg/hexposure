@@ -3,7 +3,8 @@
 Makes pictures and videos on an Android phone, on the AI processor of its Snapdragon chip. Nothing you write or make
 leaves the phone.
 
-- **Video with sound** from words or from a photo, with LTX-2.5. Smaller and slower choices: Wan 2.2 5B and 14B.
+- **Video with sound** from words or from a photo, with LTX-2.5 and Kandinsky 6 Lite, which also speaks. Without sound: Wan 2.2
+  5B and 14B.
 - **Pictures** with FLUX.2 Klein, Z-Image, FLUX.3 Image Klein, Qwen Image 2.1 and Krea 2, and with SDXL and Stable
   Diffusion 1.5 models from Civitai.
 - **Editing**: change a photo by describing it. Animate any picture, and go on from the end of a video.
@@ -13,8 +14,8 @@ leaves the phone.
 **Status, 1 January 2027: early, but it runs on a phone.** The first video on a phone's AI processor was made that day, on a
 OnePlus 15: five seconds at 544 × 736 with Wan 2.2 5B, in less than three and a half minutes. It had lines through the middle,
 which version 0.1.1 repairs. Two such videos in a row made the phone very hot, because the AI processor stayed at its highest clock.
-Version 0.1.2 slows down, waits or stops before that. LTX-2.5 hasn't been tried on a phone yet. There is a
-[test build](https://github.com/amiriteorg/hexposure/releases) for people who don't mind problems.
+Version 0.1.2 slows down, waits or stops before that. LTX-2.5 and Kandinsky 6
+Lite haven't been tried on a phone yet. There is a [test build](https://github.com/amiriteorg/hexposure/releases) for people who don't mind problems.
 
 It is made for the Snapdragon 8 Elite Gen 5 with 16 GB memory (OnePlus 15). Phones with the 8 Elite, 8 Gen 3 and 8 Gen 2
 have the needed processor too, but less memory and speed.

@@ -72,7 +72,7 @@ joined the parts. Now it holds them once.
 | **LTX-2.5 distilled** (22B) | Our main model. Picture and sound together, from words or a start picture. Nearest to MiniMax H3 among the models that the EU may use | LTX-2.x Community: free for companies under $10 million a year |
 | **Wan 2.2 5B** (FastWan, 3 steps) | The light choice. No sound | Apache 2.0 |
 | **Wan 2.2 14B, picture to video** (4 steps) | Strong movement, but two files of 8.6 GB and no sound | Apache 2.0 |
-| **Kandinsky 6.0 Lite, distilled** (3B) | Small in memory: a file of 3.25 GB, with sound and lip movement, 864 × 480. Not small in work: see the next table. The engine doesn't know it yet, and we haven't seen its videos ourselves | MIT |
+| **Kandinsky 6.0 Lite, distilled** (3B) | Small in memory: a file of 3.25 GB, with sound and lip movement, from words or a start picture. Not small in work: see the next table. In the app since version 0.1.3 | MIT |
 | **Wan 2.2 Animate 2** (14B) | Later: a character that moves like somebody in another video. The engine doesn't know it yet | Apache 2.0 |
 | **MiniMax H3** | Not used. Its licence leaves out the EU, the UK, South Korea and the US, also for the finished videos | MiniMax |
 | **MAGI-2** | 965 GB | |
@@ -89,6 +89,9 @@ measured. Our clip from a phone with Wan 2.2 5B is 1.
 | LTX-2.5, Fast (two steps) | 768 × 448 | 1 |
 | LTX-2.5, Good (two passes) | 768 × 448 | 2.4 |
 | LTX-2.5, Best (two passes) | 1280 × 704 | 7 |
+| Kandinsky 6.0 Lite, Quick (6 steps), 3 seconds | 512 × 320 | 1 |
+| Kandinsky 6.0 Lite, Quick (6 steps) | 512 × 320 | 2.2 |
+| Kandinsky 6.0 Lite, Good (10 steps), 3 seconds | 640 × 384 | 3.2 |
 | Kandinsky 6.0 Lite, 10 steps | 864 × 480 | 17 |
 
 LTX-2.5 looks at blocks of 32 × 32 dots and 8 frames, Kandinsky at blocks of 16 × 16 dots and 4 frames. That's eight times as
@@ -114,6 +117,7 @@ The exact files, with version, size and SHA-256, are in `core/src/main/resources
 | Wan 2.2 5B (FastWan) | **LCM** sampler, 3 steps at `1.0, 0.757, 0.522, 0.0`, no guidance. Not Euler: this model guesses the finished video at each step and adds new noise | Read on its page; the comparison is running |
 | Wan 2.2 14B (lightx2v, 4 steps) | Euler at `1.0, 0.9375, 0.8333, 0.625, 0.0`, two steps with each half | Read in the makers' code |
 | Z-Image Turbo, Krea 2 Turbo | 8 even steps with a shift of 3, and of 3.158 (Krea's "mu 1.15"). The engine's own list ends with a step from 0.001 to 0, which takes as long as the others and changes nothing | Read; the comparison is running |
+| Kandinsky 6.0 Lite, distilled | Euler without guidance, with the maker's own list of steps (`1 - i / (steps - 0.5)`, then a shift of 5) and the maker's own way to take each step | Measured at 512 × 320, 3 seconds: 10 steps are very good, 6 nearly the same and a little softer |
 | FLUX.2 Klein 4B, Z-Image Turbo, FLUX.3 Image Klein | 4, 8 and 4 steps | Measured at 4 bits and 512 × 512: very good, very good, and good with a slight texture |
 | FLUX.2 Klein 4B, editing | Same model, with a photo and "make it winter" | Measured: very good |
 
@@ -130,6 +134,19 @@ The changes are in `native/patches`. What they do for LTX-2.5:
   all of it ran on the ordinary processor: 19.6 s of work in a dry run, now 1.0 s.
 - **The text model** can be read from storage in 50 parts, so its 15 GB never have to be in memory together.
 - **Progress** has a kind now (loading, drawing, tiles), so the app can say what is going on.
+
+For Kandinsky 6.0 Lite, which the engine didn't know before (`kandinsky6.hpp`, written from diffusers' Apache-2.0 code):
+
+- **Everything in the video model runs on the AI processor**, and one step at 512 × 320 and 3 seconds is 38 million million
+  multiplications: 17 in 16 bits for the attention, 21 in 8 bits for the rest. Runs of such steps are joined into one.
+- **The maker's list of steps** is used. The engine's default list looked similar and wasted the last step.
+- **The small video decoder** (TAEHV, 22 MB) makes two frames at a time and remembers the last one between the pieces. The
+  result has exactly the same dots as all frames at once. Before, 44 of 73 frames were visibly different. It enlarges
+  after its narrow convolution, which is a third less work, and doesn't fall back to the ordinary processor.
+- **Memory** besides the model, in a dry run of 5 seconds: 4.0 GB at 544 × 304, 4.4 GB at 608 × 400, 5.2 GB at 768 × 512.
+
+**Where the time goes** is in the log now, for every model: the AI processor counts the time of each kind and size of step. "Copy
+the report" has the 40 largest. That's how we find what to make faster on a real phone.
 
 Checked without a phone: real pictures on a server, a dry run of the whole job with a stand-in for the phone's driver,
 and the changed steps in Qualcomm's simulator for the newest processor (v81) against plain C. The largest difference so
@@ -153,5 +170,5 @@ Not reported yet.
 ## What is not known yet
 
 - The real speed on a Snapdragon 8 Elite Gen 5. The times in the app are guesses until the phone has made something.
-- How warm the phone gets with version 0.1.2, and how much time the slower levels cost.
+- How warm the phone gets since version 0.1.2, and how much time the slower levels cost.
 - If a phone with 16 GB keeps the app alive while LTX-2.5 (21.5 GB) is read from storage again and again.
