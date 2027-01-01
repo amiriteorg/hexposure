@@ -12,7 +12,7 @@ import folder_paths
 import torch
 from comfy.patcher_extension import PatcherInjection
 
-PIECE = 1024  # So many of the picture's parts at a time. All at once would need up to 1 GB more for a long video.
+PIECE = 1024  # So many of the picture's parts at a time. LTX's widest layer has 1.1 GB of results in Full HD, and all at once would need that again.
 
 
 class Loras:
@@ -21,8 +21,7 @@ class Loras:
     Usually a LoRA is added to the model's numbers. A 4-bit model has to be unpacked for that and packed again, each time a part of it goes to
     the graphics card, and on a card with 12 GB that is in every step. Here the LoRA calculates next to the model, and the results are added.
 
-    ComfyUI has this too (LoraLoaderBypass). That node keeps only the last of several LoRAs. It also holds the widest results three times at
-    once, and when the card's memory runs out by that, a step takes three times as long.
+    ComfyUI has this too (LoraLoaderBypass), and there it is as fast. But that node keeps only the last of several LoRAs, and this one keeps all.
     """
 
     @classmethod

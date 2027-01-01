@@ -135,15 +135,21 @@ The runs for Quick, Good and Best had a description that was read already, so 7 
 
 - **LoRAs belong beside a 4-bit model, not in it.** ComfyUI usually adds a LoRA to the model's numbers. A 4-bit model has to be unpacked and packed
   again for that, each time a part of it goes to the card, and with 12 GB that is in every step. ComfyUI also has a node that lets the LoRA calculate
-  beside the model, `LoraLoaderBypass`, but of several LoRAs it keeps only the last. Ours in `station/nodes` keeps all. Seconds for each step at 1024 × 576:
+  beside the model, `LoraLoaderBypass`, but of several LoRAs it keeps only the last. Ours in `station/nodes` keeps all. Seconds for each step, for
+  eight seconds of 1024 × 576:
 
   | | First pass | Second pass |
   | --- | --- | --- |
-  | No LoRA | 5.7 to 6.1 | 15.2 to 16.1 |
-  | One LoRA in the model | 9.5 | 25 |
-  | One LoRA beside it | 5.9 | 15.6 |
-  | Two LoRAs beside it | 6.5 | 17.8 |
+  | No LoRA | 8.6 | 25 |
+  | One LoRA in the model | 16 | 39 |
+  | One LoRA beside it, with ComfyUI's node | 7.9 | 26 |
+  | One LoRA beside it, with our node | 8.7 | 26 |
+  | Two LoRAs beside it, with our node | 9.0 | 28 |
 
+- **Leave 1 GB of the card free.** ComfyUI fills the card with parts of the model up to the edge. On Windows, a little too much doesn't fail. It moves
+  something to ordinary memory, and every step takes three to four times as long: 78 s instead of 26 s with one LoRA, and 100 s instead of 28 s with two.
+  It happened only with LoRAs and eight seconds, and not when ComfyUI had just started, so it is easy to miss. With `--vram-headroom 1` it didn't
+  happen again in seven runs, and the runs that were fast before stayed as fast.
 - **Full HD needs a cut.** The model draws in steps of 32, so 1088 lines, and the first two are often wrong: a thin line along the top. We cut it to 1080.
 - **Quick means smaller, not fewer passes.** One pass at the full size took as long as two passes at half and full size.
 - **The swap file grows by 10 GB** while the model works. With less free space on the disk than that, the job fails.

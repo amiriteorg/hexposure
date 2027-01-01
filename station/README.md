@@ -81,3 +81,4 @@ In the app, *Settings, Your computers, Copy its report* has what a bug report ne
 same things as the app, and measures.
 
 Tests: `python -m unittest discover -s tests` in this folder, with the Python in `%LOCALAPPDATA%\Hexposure\python`.
+Our own node has its own test, because it needs ComfyUI: `COMFY=path/to/ComfyUI python nodes/test_nodes.py`. It needs no graphics card.
