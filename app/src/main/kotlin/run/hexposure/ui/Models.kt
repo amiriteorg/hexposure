@@ -167,6 +167,15 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
     }
 }
 
+/** How far a download is. */
+internal val Download.words: String get() = when (progress) {
+    Progress.WAITING -> "Waiting, ${Downloader.bytes(size)}"
+    Progress.FETCHING -> "${Downloader.bytes(bytes)} of ${Downloader.bytes(size)}"
+    Progress.CHECKING -> "Checking that nothing is damaged"
+    Progress.PAUSED -> "Paused"
+    Progress.FAILED -> error ?: "It stopped."
+}
+
 /** What is being downloaded, as one line. A tap shows every file. */
 @Composable
 private fun Running(studio: Studio, downloads: List<Download>) {
@@ -198,15 +207,7 @@ private fun Running(studio: Studio, downloads: List<Download>) {
             for (item in downloads) Row(Modifier.padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(item.item.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2)
-                    Soft(
-                        when (item.progress) {
-                            Progress.WAITING -> "Waiting, ${Downloader.bytes(item.size)}"
-                            Progress.FETCHING -> "${Downloader.bytes(item.bytes)} of ${Downloader.bytes(item.size)}"
-                            Progress.CHECKING -> "Checking that nothing is damaged"
-                            Progress.PAUSED -> "Paused"
-                            Progress.FAILED -> item.error ?: "It stopped."
-                        },
-                    )
+                    Soft(item.words)
                 }
                 if (item.progress == Progress.FAILED) QuietButton("Again") { work.resume(item.item.file) }
                 IconButton(Icons.close, "Don't download ${item.item.title}", tint = Ink.soft) { work.drop(item.item.file) }

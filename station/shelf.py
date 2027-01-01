@@ -25,6 +25,7 @@ SITES = {"huggingface.co": "huggingface", "civitai.com": "civitai", "civitai.red
 SPARE = 12_000_000_000  # On a computer with 32 GB of memory, Windows' swap file grew by 10 GB while LTX-2.5 worked.
 PIECE = 64 * 1024 * 1024
 LINES = 8
+SPARE_AT_WORK = 2_500_000_000  # Meanwhile the swap file has grown already. This is for small files only.
 SMALL = 1_500_000_000  # A file up to this size, such as a LoRA, doesn't wait for a large one.
 
 
@@ -124,6 +125,7 @@ class Downloads:
         # Keys are never written down. After a restart the app sends them again with the next tap.
         self.keys = {}
         self.items = [{**d, "progress": "WAITING", "speed": 0} if self.waits(d) else d for d in kept(self.list, [])]
+        self.busy = lambda: False
         self.tasks, self.wakes = {}, [asyncio.Event(), asyncio.Event()]
 
     @staticmethod
@@ -268,8 +270,9 @@ class Downloads:
         if not done:
             part.write_bytes(b"")
         # The file grows with what arrives. Giving it its full size first made Windows write all of it in zeros, and nothing else moved for a minute and a half.
-        if self.shelf.free() - max(0, size - part.stat().st_size) < SPARE:
-            raise Trouble(f"The computer's disk is too full. This needs {(size + SPARE) / 1e9:.0f} GB of free space.")
+        need, free = max(0, size - part.stat().st_size) + (SPARE_AT_WORK if size <= SMALL and self.busy() else SPARE), self.shelf.free()
+        if free < need:
+            raise Trouble(f"The computer's disk is too full. It has {free / 1e9:.1f} GB, and this needs {need / 1e9:.1f} GB.")
         todo = [i for i in range((size + PIECE - 1) // PIECE) if i not in done]
         got, mark = sum(min(PIECE, size - i * PIECE) for i in done), [time.monotonic(), None]
         mark[1] = d["bytes"] = got

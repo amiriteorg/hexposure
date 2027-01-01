@@ -331,6 +331,25 @@ class Loads(Base):
         await self.until(lambda s: not s["downloads"])
         self.assertIsNotNone(self.station.shelf.get(d["item"]["file"]))
 
+    async def test_a_full_disk(self):
+        """Work fills most of what has to stay free, so a LoRA may come meanwhile. A model may not."""
+        small, free, shelf.SMALL, shelf.SPARE = shelf.SMALL, self.station.shelf.free, 3000, 12_000_000_000
+        self.station.shelf.free = lambda: 10_000_000_000
+        try:
+            model = self.family("zimage")
+            lora, large = self.download("style.safetensors"), self.download("large.safetensors", safetensors(20_000))
+            await self.fetch(lora)
+            seen = await self.until(lambda s: s["downloads"] and s["downloads"][0]["progress"] == "FAILED")
+            self.assertEqual(seen[-1]["downloads"][0]["error"], "The computer's disk is too full. It has 10.0 GB, and this needs 12.0 GB.")
+            await self.send(self.ask("s", "zimage", model, prompt="slow"))
+            await self.until(over("s", "DRAWING"))
+            await self.client.post("/v1/downloads/resume", json={"file": lora["item"]["file"]})
+            await self.until(lambda s: not s["downloads"])
+            await self.fetch(large)
+            await self.until(lambda s: s["downloads"] and s["downloads"][0]["progress"] == "FAILED")
+        finally:
+            shelf.SMALL, self.station.shelf.free = small, free
+
     async def test_a_small_file_does_not_wait_for_a_large_one(self):
         small, shelf.SMALL = shelf.SMALL, 3000
         try:

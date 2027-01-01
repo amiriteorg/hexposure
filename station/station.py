@@ -22,7 +22,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, Downloads, Shelf, Trouble, header, kept
 from work import Work
 
-VERSION = "0.2.7"
+VERSION = "0.2.8"
 PORT = 4390
 HERE = Path(__file__).resolve().parent
 log = logging.getLogger("hexposure")
@@ -37,6 +37,7 @@ class Station:
         self.downloads = Downloads(home, self.shelf, self.changed)
         self.comfy = Comfy(home, config["python"], config["comfy"], config.get("comfyPort", PORT + 1), config.get("more", []))
         self.work = Work(home, self.catalogue, self.shelf, self.comfy, self.changed)
+        self.downloads.busy = lambda: self.work.task is not None
 
     def changed(self):
         # Everybody who follows waits for this one; the next change gets a new one.

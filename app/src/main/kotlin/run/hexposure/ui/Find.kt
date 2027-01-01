@@ -147,24 +147,30 @@ private fun FoundSheet(studio: Studio, first: Find, close: () -> Unit) {
 @Composable
 private fun Line(studio: Studio, find: Find, file: FindFile, finding: Finding?, checking: Boolean, get: () -> Unit) {
     val all by studio.place.models.collectAsStateWithLifecycle()
+    val downloads by studio.place.downloads.collectAsStateWithLifecycle()
     val here = all.any { it.sha256 != null && it.sha256 == file.sha256 }
+    val coming = downloads.firstOrNull { it.url == file.url || (it.sha256 != null && it.sha256 == file.sha256) }
+    val stopped = coming != null && !coming.waits
     val line = listOfNotNull(Downloader.bytes(maxOf(1000, file.size)), file.version, file.base?.takeIf { it != find.base }, file.format).joinToString(" · ")
     Choice(
         file.name, here,
         when {
             checking -> "Checking what it is"
             finding?.fit == Fit.NO -> finding.problem ?: "${studio.place.name} can't use it."
+            here -> line
+            coming != null -> coming.words
             else -> line
         },
-        enabled = !here && !checking, trailing = {
+        enabled = !here && !checking && (coming == null || stopped), trailing = {
             if (!here) Box(Modifier.padding(start = 12.dp)) {
                 when {
                     checking || finding?.fit == Fit.NO -> Unit
-                    finding != null -> Soft("Added")
+                    stopped -> Text("Go on", color = Ink.light, style = MaterialTheme.typography.labelLarge)
+                    coming != null -> Unit
                     else -> Text("Get", color = Ink.light, style = MaterialTheme.typography.labelLarge)
                 }
             }
         },
-        onClick = get,
+        onClick = { if (coming != null) studio.place.resume(coming.item.file) else get() },
     )
 }
