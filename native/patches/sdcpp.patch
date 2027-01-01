@@ -1020,7 +1020,7 @@ index 1ec067e..b28546c 100644
                  return out ? out : fc2->forward(ctx, h);
              }
 diff --git a/src/model/vae/ltx_vae.hpp b/src/model/vae/ltx_vae.hpp
-index ac22c09..68065cf 100644
+index ac22c09..3bf87d5 100644
 --- a/src/model/vae/ltx_vae.hpp
 +++ b/src/model/vae/ltx_vae.hpp
 @@ -112,6 +112,13 @@ namespace LTXVAE {
@@ -1185,6 +1185,16 @@ index ac22c09..68065cf 100644
              x = conv_out->forward(ctx, x, feat_map, feat_idx, chunk_idx, causal_decoder, temporal_pad);
              return x;
          }
+@@ -1337,7 +1375,8 @@ struct LTXVideoVAE : public VAE {
+ 
+         free_cache_ctx_and_buffer();
+ 
+-        auto output = process_vae_temporal_tiles(input, plan, [&](const sd::Tensor<float>& z_chunk, const VAETemporalTile& tile) {
++        const int64_t output_frames = (total_frames - 1) * 8 + 1;
++        auto output                 = process_vae_temporal_tiles_reserved(input, plan, output_frames, [&](const sd::Tensor<float>& z_chunk, const VAETemporalTile& tile) {
+             LOG_VERBOSE("LTX VAE temporal tile %lld/%d: latent frames [%lld, %lld), overlap=%d",
+                         (long long)tile.index + 1,
+                         (int)plan.tiles.size(),
 diff --git a/src/model/vae/minimax_h3_vae.hpp b/src/model/vae/minimax_h3_vae.hpp
 index 21373bd..642a7ed 100644
 --- a/src/model/vae/minimax_h3_vae.hpp
@@ -1199,7 +1209,7 @@ index 21373bd..642a7ed 100644
              }
              auto gate = ggml_ext_chunk(ctx->ggml_ctx, w1->forward(ctx, x), 2, 0);
 diff --git a/src/model/vae/vae_tiling.hpp b/src/model/vae/vae_tiling.hpp
-index 62f1ff7..7967f02 100644
+index 62f1ff7..6043c9e 100644
 --- a/src/model/vae/vae_tiling.hpp
 +++ b/src/model/vae/vae_tiling.hpp
 @@ -46,7 +46,7 @@ inline sd::Tensor<float> process_h3_spatial_tiles(const sd::Tensor<float>& input
@@ -1220,6 +1230,50 @@ index 62f1ff7..7967f02 100644
              }
          }
      }
+@@ -211,6 +211,43 @@ inline sd::Tensor<float> process_vae_temporal_tiles(const sd::Tensor<float>& inp
+     return output;
+ }
+ 
++template <typename Fn>
++inline sd::Tensor<float> process_vae_temporal_tiles_reserved(const sd::Tensor<float>& input,
++                                                             const VAETemporalTilePlan& plan,
++                                                             int64_t output_frames,
++                                                             Fn&& on_processing) {
++    // The whole video is reserved once. Joining it to each new piece would need it twice, and that is gigabytes.
++    sd::Tensor<float> output;
++    int64_t cursor = 0;
++    for (const auto& tile : plan.tiles) {
++        auto input_tile  = sd::ops::slice(input, 2, tile.start, tile.end);
++        auto output_tile = on_processing(input_tile, tile);
++        if (output_tile.empty()) {
++            return {};
++        }
++        if (output.empty()) {
++            auto shape = output_tile.shape();
++            shape[2]   = output_frames;
++            output     = sd::Tensor<float>(std::move(shape));
++        }
++        const int64_t plane = output_tile.shape()[0] * output_tile.shape()[1];
++        const int64_t count = output_tile.shape()[2] * plane;
++        if (cursor + output_tile.shape()[2] > output_frames || output_tile.numel() / count != output.numel() / (plane * output_frames)) {
++            LOG_ERROR("temporal tile %d does not fit into %lld frames", tile.index, (long long)output_frames);
++            return {};
++        }
++        for (int64_t outer = 0; outer < output_tile.numel() / count; ++outer) {
++            std::copy_n(output_tile.data() + outer * count, count, output.data() + (outer * output_frames + cursor) * plane);
++        }
++        cursor += output_tile.shape()[2];
++    }
++    if (cursor != output_frames) {
++        LOG_ERROR("temporal tiles gave %lld frames instead of %lld", (long long)cursor, (long long)output_frames);
++        return {};
++    }
++    return output;
++}
++
+ template <typename Fn>
+ inline sd::Tensor<float> process_vae_temporal_tiles_blended(const sd::Tensor<float>& input,
+                                                             const VAETemporalTilePlan& plan,
 diff --git a/src/model_loader.cpp b/src/model_loader.cpp
 index d2fa328..71574fe 100644
 --- a/src/model_loader.cpp
@@ -1330,10 +1384,23 @@ index 971a9de..44bd956 100644
      return true;
  }
 diff --git a/src/runtime/tiling.cpp b/src/runtime/tiling.cpp
-index 9a87c59..5b8cff6 100644
+index 9a87c59..9a51b31 100644
 --- a/src/runtime/tiling.cpp
 +++ b/src/runtime/tiling.cpp
-@@ -210,7 +210,7 @@ sd::Tensor<float> process_tiles_2d(const sd::Tensor<float>& input,
+@@ -56,6 +56,12 @@ static void sd_tiling_calc_tiles(int& num_tiles_dim,
+             tile_overlap_factor_dim = (2 * tile_size - small_dim) / (float)tile_size;
+         }
+     }
++
++    // Two tiles of exactly half the size would meet without any overlap, which shows as a line through the picture.
++    while (num_tiles_dim > 1 && tile_overlap_factor_dim < tile_overlap_factor * 0.5f) {
++        num_tiles_dim++;
++        tile_overlap_factor_dim = (float)(tile_size * num_tiles_dim - small_dim) / (float)(tile_size * (num_tiles_dim - 1));
++    }
+ }
+ 
+ static int64_t sd_tensor_plane_size(const sd::Tensor<float>& tensor) {
+@@ -210,7 +216,7 @@ sd::Tensor<float> process_tiles_2d(const sd::Tensor<float>& input,
          LOG_VERBOSE("num tiles : %d, %d ", num_tiles_x, num_tiles_y);
          LOG_VERBOSE("optimal overlap : %f, %f (targeting %f)", tile_overlap_factor_x, tile_overlap_factor_y, tile_overlap_factor);
          LOG_VERBOSE("processing %i tiles", num_tiles);
@@ -1342,7 +1409,7 @@ index 9a87c59..5b8cff6 100644
      }
      for (int y = 0; y < small_height && !last_y; y += non_tile_overlap_y) {
          int dy = 0;
-@@ -261,14 +261,14 @@ sd::Tensor<float> process_tiles_2d(const sd::Tensor<float>& input,
+@@ -261,14 +267,14 @@ sd::Tensor<float> process_tiles_2d(const sd::Tensor<float>& input,
              if (!silent) {
                  int64_t t2 = ggml_time_ms();
                  last_time  = (t2 - t1) / 1000.0f;

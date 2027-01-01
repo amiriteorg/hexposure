@@ -43,6 +43,21 @@ void on_log(sd_log_level_t level, const char* text, void*) {
     log_line(level == SD_LOG_ERROR ? ANDROID_LOG_ERROR : level == SD_LOG_WARN ? ANDROID_LOG_WARN : ANDROID_LOG_INFO, text);
 }
 
+// C++ errors must not travel into Java: that would end the whole process without a word.
+template <typename R, typename F>
+R safely(const char* what, R fallback, F&& work) {
+    try {
+        return work();
+    } catch (const std::bad_alloc&) {
+        log_line(ANDROID_LOG_ERROR, (std::string("ERROR ") + what + " - there is not enough memory").c_str());
+    } catch (const std::exception& e) {
+        log_line(ANDROID_LOG_ERROR, (std::string("ERROR ") + what + " - " + e.what()).c_str());
+    } catch (...) {
+        log_line(ANDROID_LOG_ERROR, (std::string("ERROR ") + what + " - unknown").c_str());
+    }
+    return fallback;
+}
+
 // --- settings ---
 class Settings {
 public:
@@ -139,11 +154,13 @@ jbyteArray write_picture(JNIEnv* env, const sd_image_t& image) {
 // --- callbacks to Kotlin, only used on the thread that called run() ---
 struct Listener {
     JNIEnv* env = nullptr;
+    JavaVM* vm = nullptr;
     jobject target = nullptr;
     jmethodID progress = nullptr, preview = nullptr, frame = nullptr, sound = nullptr;
     sd_ctx_t* ctx = nullptr;
 
     Listener(JNIEnv* e, jobject t) : env(e), target(t) {
+        env->GetJavaVM(&vm);
         jclass c = env->GetObjectClass(t);
         progress = env->GetMethodID(c, "onProgress", "(IIIF)V");
         preview  = env->GetMethodID(c, "onPreview", "(III[B)V");
@@ -159,10 +176,9 @@ struct Listener {
             if (ctx) sd_cancel_generation(ctx, SD_CANCEL_ALL);
         }
     }
+    // The engine also reports progress from threads of its own, and those may not touch `env` at all.
     bool here() const {
         JNIEnv* current = nullptr;
-        JavaVM* vm      = nullptr;
-        env->GetJavaVM(&vm);
         return vm->GetEnv(reinterpret_cast<void**>(&current), JNI_VERSION_1_6) == JNI_OK && current == env;
     }
 };
@@ -226,6 +242,7 @@ void fill_sampling(const Settings& s, const sd_ctx_t* ctx, sd_sample_params_t& p
 void fill_tiling(const Settings& s, sd_tiling_params_t& t) {
     t.enabled = s.yes("vae_tiling", false);
     if (const char* v = s.text("vae_tile")) sscanf(v, "%dx%d", &t.tile_size_x, &t.tile_size_y);
+    if (const char* v = s.text("vae_part")) sscanf(v, "%fx%f", &t.rel_size_x, &t.rel_size_y);
     t.target_overlap    = s.real("vae_overlap", t.target_overlap);
     t.temporal_tiling   = s.yes("vae_temporal_tiling", false);
     t.extra_tiling_args = s.text("vae_tiling_args");
@@ -283,9 +300,12 @@ JNIEXPORT void JNICALL Java_run_hexposure_engine_Native_start(JNIEnv* env, jclas
 }
 
 JNIEXPORT jstring JNICALL Java_run_hexposure_engine_Native_devices(JNIEnv* env, jclass) {
-    std::string buffer(sd_list_devices(nullptr, 0) + 1, '\0');
-    sd_list_devices(buffer.data(), buffer.size());
-    return to_java(env, buffer.c_str());
+    const std::string found = safely("devices", std::string(), [] {
+        std::string buffer(sd_list_devices(nullptr, 0) + 1, '\0');
+        sd_list_devices(buffer.data(), buffer.size());
+        return std::string(buffer.c_str());
+    });
+    return to_java(env, found);
 }
 
 JNIEXPORT jstring JNICALL Java_run_hexposure_engine_Native_version(JNIEnv* env, jclass) {
@@ -339,7 +359,7 @@ JNIEXPORT jlong JNICALL Java_run_hexposure_engine_Native_open(JNIEnv* env, jclas
     if (const char* v = s.text("lora_mode")) p.lora_apply_mode = str_to_lora_apply_mode(v);
     if (const char* v = s.text("prediction")) p.prediction = str_to_prediction(v);
     sd_set_progress_callback(on_progress, &listener);
-    sd_ctx_t* ctx = new_sd_ctx(&p);
+    sd_ctx_t* ctx = safely("open", static_cast<sd_ctx_t*>(nullptr), [&] { return new_sd_ctx(&p); });
     sd_set_progress_callback(nullptr, nullptr);
     return reinterpret_cast<jlong>(ctx);
 }
@@ -348,6 +368,8 @@ JNIEXPORT void JNICALL Java_run_hexposure_engine_Native_close(JNIEnv*, jclass, j
     if (handle) free_sd_ctx(reinterpret_cast<sd_ctx_t*>(handle));
 }
 
+// The caller makes sure that the handle isn't closed meanwhile, and asks again until the job has ended: the engine
+// forgets every earlier signal when it begins a picture.
 JNIEXPORT void JNICALL Java_run_hexposure_engine_Native_cancel(JNIEnv*, jclass, jlong handle) {
     if (handle) sd_cancel_generation(reinterpret_cast<sd_ctx_t*>(handle), SD_CANCEL_ALL);
 }
@@ -400,7 +422,6 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_run(JNIEnv* env, jclass,
 
     Loras loras(s);
     Sigmas sigmas(s);
-    sd_cancel_generation(ctx, SD_CANCEL_RESET);
     Callbacks callbacks(s, listener);
 
     sd_image_t* out = nullptr;
@@ -431,7 +452,7 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_run(JNIEnv* env, jclass,
         fill_tiling(s, p.vae_tiling_params);
         fill_hires(s, p.hires, sigmas.hires);
         sd_audio_t* audio = nullptr;
-        ok                = generate_video(ctx, &p, &out, &count, &audio);
+        ok                = safely("video", false, [&] { return generate_video(ctx, &p, &out, &count, &audio); });
         if (ok && audio && audio->data && audio->sample_count) {
             const auto total = static_cast<jsize>(audio->sample_count * audio->channels);
             jfloatArray pcm  = env->NewFloatArray(total);
@@ -466,7 +487,7 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_run(JNIEnv* env, jclass,
         fill_sampling(s, ctx, p.sample_params, sigmas.main);
         fill_tiling(s, p.vae_tiling_params);
         fill_hires(s, p.hires, sigmas.hires);
-        ok = generate_image(ctx, &p, &out, &count);
+        ok = safely("picture", false, [&] { return generate_image(ctx, &p, &out, &count); });
     }
 
     for (int i = 0; ok && i < count; ++i) {
@@ -494,14 +515,14 @@ JNIEXPORT jint JNICALL Java_run_hexposure_engine_Native_upscale(JNIEnv* env, jcl
     Listener listener(env, target);
     const char* path = env->GetStringUTFChars(model, nullptr);
     const char* where = backend ? env->GetStringUTFChars(backend, nullptr) : nullptr;
-    upscaler_ctx_t* up = new_upscaler_ctx(path, true, threads, tile, where, nullptr);
+    upscaler_ctx_t* up = safely("upscaler", static_cast<upscaler_ctx_t*>(nullptr), [&] { return new_upscaler_ctx(path, true, threads, tile, where, nullptr); });
     env->ReleaseStringUTFChars(model, path);
     if (where) env->ReleaseStringUTFChars(backend, where);
     if (!up) return -1;
     sd_image_t* out = nullptr;
     int count       = 0;
     sd_set_progress_callback(on_progress, &listener);
-    const bool ok = upscale(up, in.image, static_cast<uint32_t>(get_upscale_factor(up)), &out, &count);
+    const bool ok = safely("upscale", false, [&] { return upscale(up, in.image, static_cast<uint32_t>(get_upscale_factor(up)), &out, &count); });
     sd_set_progress_callback(nullptr, nullptr);
     if (ok && count > 0) {
         jbyteArray big = write_picture(env, out[0]);

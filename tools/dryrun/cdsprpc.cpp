@@ -175,10 +175,26 @@ struct AtExit {
 
 }  // namespace
 
+// Counts the memory that the phone would give to the NPU. HEXDRY_LIMIT is a limit in MB, to see what happens without enough.
+static size_t g_used = 0, g_peak = 0, g_told = 0;
+static std::map<void*, size_t> g_sizes;
+
 API void* rpcmem_alloc2(int, uint32_t, size_t size) {
+    static const size_t limit = getenv("HEXDRY_LIMIT") ? strtoull(getenv("HEXDRY_LIMIT"), nullptr, 10) << 20 : SIZE_MAX;
     void* p = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        if (g_used + size > limit) {
+            fprintf(stderr, "hexdry: no memory, %zu MB in use and %zu MB wanted\n", g_used >> 20, size >> 20);
+            return nullptr;
+        }
+    }
     if (posix_memalign(&p, 4096, (size + 4095) & ~size_t(4095))) return nullptr;
     std::lock_guard<std::mutex> lock(g_mutex);
+    g_sizes[p] = size;
+    g_used += size;
+    g_peak = std::max(g_peak, g_used);
+    if (g_peak > g_told + (64 << 20)) fprintf(stderr, "hexdry: NPU memory %zu MB\n", (g_told = g_peak) >> 20);
     g_fds[p] = g_next_fd;
     g_mem[g_next_fd++] = static_cast<uint8_t*>(p);
     return p;
@@ -188,6 +204,7 @@ API void rpcmem_free(void* p) {
     std::lock_guard<std::mutex> lock(g_mutex);
     auto it = g_fds.find(p);
     if (it != g_fds.end()) { g_mem.erase(it->second); g_fds.erase(it); }
+    if (auto s = g_sizes.find(p); s != g_sizes.end()) { g_used -= s->second; g_sizes.erase(s); }
     free(p);
 }
 API int rpcmem_to_fd(void* p) {
