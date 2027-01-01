@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import run.hexposure.App
+import run.hexposure.core.Civitai
 import run.hexposure.core.Detect
 import run.hexposure.core.Find
 import run.hexposure.core.FindFile
@@ -18,7 +19,9 @@ import run.hexposure.core.Finding
 import run.hexposure.core.Fit
 import run.hexposure.core.Half
 import run.hexposure.core.Header
+import run.hexposure.core.HuggingFace
 import run.hexposure.core.Kind
+import run.hexposure.core.Link
 import run.hexposure.core.Search
 import run.hexposure.core.Site
 import run.hexposure.place.Place
@@ -46,6 +49,12 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
         private set
     private var job: Job? = null
 
+    /** The find that is being looked at. */
+    var open by mutableStateOf<Find?>(null)
+    var following by mutableStateOf(false)
+        private set
+    private var trip: Job? = null
+
     /** What the files say about themselves, by address. Null while that is being read. */
     val seen = mutableStateMapOf<String, Finding?>()
     val problems = mutableStateMapOf<String, String>()
@@ -61,6 +70,33 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
         next = null
         seen.clear()
         problems.clear()
+        trip?.cancel()
+        following = false
+        open = null
+    }
+
+    /** Opens a link that somebody pasted here or shared from a browser. */
+    fun follow(text: String) {
+        trip?.cancel()
+        following = true
+        trip = scope.launch {
+            try {
+                open = withContext(Dispatchers.IO) { read(text) }
+                if (this@Hunt.text == text) this@Hunt.text = ""
+                following = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                following = false
+                say(if (e is java.net.UnknownHostException) "There is no connection." else e.message ?: "This link could not be opened.")
+            }
+        }
+    }
+
+    private fun read(text: String): Find = when (val link = Link.read(text)) {
+        is Link.HubRepo -> HuggingFace(app.http, place().catalogue).byName(link.repo).let { find -> link.path?.let { path -> find.copy(files = find.files.filter { it.url.endsWith(path) }.ifEmpty { find.files }) } ?: find }
+        is Link.CivitaiModel -> Civitai(app.http, place().catalogue, link.site).byId(link.id).also { if (it.adult && !app.settings.adult) throw Exception("This is for adults. You can allow that in Settings.") }
+        null -> throw Exception("Hexposure opens links from Hugging Face and Civitai.")
     }
 
     fun look(site: Site = this.site, kind: Kind = this.kind, familyId: String? = this.familyId, asked: String = this.asked) {
