@@ -10,6 +10,9 @@ leaves the phone.
 - **Models and LoRAs** straight from Hugging Face, Civitai and Civitai Red. The app reads the start of each file before
   it downloads it, and says if the phone can use it.
 
+**Status, 1 January 2027: early.** The app works from start to finish in an emulator, on its ordinary processor. Nobody has
+run it on a phone's AI processor yet, so the speed is unknown and there is no download yet.
+
 It is made for the Snapdragon 8 Elite Gen 5 with 16 GB memory (OnePlus 15). Phones with the 8 Elite, 8 Gen 3 and 8 Gen 2
 have the needed processor too, but less memory and speed.
 
