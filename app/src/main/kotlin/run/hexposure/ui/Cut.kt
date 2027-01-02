@@ -73,9 +73,11 @@ fun Cut(clip: Clip, longest: Double, at: () -> Float, modifier: Modifier = Modif
             try {
                 reader.setDataSource(clip.path)
                 val (w, h) = if (clip.film.width > clip.film.height) 240 to 240 * clip.film.height / clip.film.width else 135 to 135 * clip.film.height / clip.film.width
-                for (i in 0 until TILES) {
+                // Whole pictures are quick to get, but some videos have only one of them in ten seconds. The exact ones take the place of these, one after the other.
+                for (how in listOf(MediaMetadataRetriever.OPTION_CLOSEST_SYNC, MediaMetadataRetriever.OPTION_CLOSEST)) for (i in 0 until TILES) {
                     ensureActive()
-                    reader.getScaledFrameAtTime(((i + 0.5) / TILES * all * 1e6).toLong(), MediaMetadataRetriever.OPTION_CLOSEST_SYNC, w, maxOf(2, h))?.let { tiles += it }
+                    val tile = reader.getScaledFrameAtTime(((i + 0.5) / TILES * all * 1e6).toLong(), how, w, maxOf(2, h)) ?: continue
+                    if (i < tiles.size) tiles[i] = tile else tiles += tile
                 }
             } catch (_: RuntimeException) {
                 // The strip stays plain. The piece can be chosen without the pictures.

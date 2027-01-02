@@ -451,6 +451,14 @@ class Studio(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    /** What the model read for the picture on the screen, while the wish is still the same one. Nobody has to wait for another text then. */
+    fun read(model: Installed?, family: Family): String? {
+        val made = shown?.takeIf { it.words != null && it.family == family.id } ?: return null
+        val (old, now) = (made.wish ?: return null) to wish(model ?: return null, family)
+        fun Wish.about() = listOf(prompt, this.model, loras, improve, begin, pictures.filter { it.role != "first" })
+        return made.words.takeIf { old.about() == now.about() }
+    }
+
     /** How long it will take. A guess is called one, and without an NPU there is nothing to base it on. */
     fun expect(plan: Plan): String? = when {
         plan.seconds <= 0 -> null

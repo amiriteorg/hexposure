@@ -7,6 +7,8 @@ stable-diffusion.cpp for Qualcomm devices, by happyyzy and contributors, MIT lic
 ggml, Copyright (c) 2023-2026 The ggml authors, MIT licence, with its Hexagon backend by Qualcomm and contributors
   https://github.com/ggml-org/ggml
 AndroidX and Jetpack Compose, Copyright The Android Open Source Project, Apache licence 2.0
+Mona Sans, Copyright 2022 The Mona Sans Project Authors, SIL Open Font License 1.1, unchanged, in app/src/main/res/font
+  https://github.com/github/mona-sans, licence in app/src/main/assets/licences/MonaSans-OFL.txt
 Kotlin, kotlinx.coroutines and kotlinx.serialization, Copyright JetBrains s.r.o. and contributors, Apache licence 2.0
 
 The app opens the library libcdsprpc.so, which is part of the phone's own system. It contains no program of Qualcomm's

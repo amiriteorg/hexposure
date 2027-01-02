@@ -227,6 +227,49 @@ The very first Z-Image after the update took 45 s, because nothing was in memory
   even surfaces when the picture is fully zoomed in. 4K from the same picture is the safer choice.
 - HDR videos aren't possible yet. The app says so before it sends one.
 
+### Changing a video on the same laptop
+
+**Measured** on 2 January 2027. The app uses Bernini-R (ByteDance, Apache 2.0): Wan 2.2 14B that learned to look at a video while it draws the changed
+one. There was no 4-bit version for ComfyUI, so we made one with `tools/w4a8.py`:
+[Apostate-Research/Bernini-R-w4a8-ComfyUI](https://huggingface.co/Apostate-Research/Bernini-R-w4a8-ComfyUI).
+
+| What | Length | Time |
+| --- | --- | --- |
+| One picture, to see if it is meant like this | | 20 s, and 38 to 65 s when the model isn't loaded yet |
+| Quick, 640 × 368 | 5 s, 12 pictures a second | 139 to 143 s |
+| Good, 848 × 480 | 5 s, 12 pictures a second | 331 s with everything |
+| Quick, in a video of 848 × 480 with sound | 5.3 s, 30 pictures a second | 220 s, and 15 s for the words |
+| Quick, in four pieces | 20 s, 30 pictures a second, with sound | 13.5 minutes |
+
+- **What works**, each judged by eye in one or two made-up scenes: taking somebody or something away, swapping one thing for another (a white dog became
+  a red panda on the same lead), other clothes, an added person who walks in, and putting on a hat that a second picture shows.
+- **Only the change goes into the video.** The model draws everything again, a little softer and in its own size. Our node `HexposurePutBack` looks for where
+  the new video really differs from the old one, and puts only that into the original pictures. The rest stays as sharp as it was, and the sound too.
+- **One picture first.** The app can change a single picture of the video, and the whole video then follows it. That takes seconds instead of minutes,
+  and the result looks like what was agreed to.
+- **Longer than five seconds** goes in pieces. Each one follows the last changed picture of the one before. In the 20 seconds above, a bouquet stayed the same one
+  from beginning to end. The step between two pictures at the joins was 1.5 to 2.5 grey levels, where ordinary movement makes up to 4.2.
+- **Four steps instead of forty** come from a LoRA that lightx2v made for Wan 2.1. Bernini's first half needs it at 3.0 and the second at 1.5.
+- The model learned at 16 pictures a second. Of a video with 30 it sees every second one, and RIFE draws those between.
+- **What doesn't go well:** the light of the whole scene can change a little (more sun on a wall), small writing that the change touches gets worse (a number plate),
+  and the model remembers only about five seconds. HDR videos are refused.
+- The small Bernini-R (1.3B) took a thing away cleanly with 20 steps, but not faster than the large one with 4. On a graphics card there is no reason for it. It may be the
+  one that fits a phone.
+
+### A text that fits each model
+
+Models learned from long, precise descriptions, and each from another kind. People write "a boat at sunrise". So the computer writes every wish out before it draws,
+with a language model (Qwen3.5 9B in 4 bits, 7.3 GB, Apache 2.0) and one guide for each kind of model in `station/guides`: sentences for Z-Image, LTX-2.5, Wan and Krea 2, tags for the
+SDXL family and its own order for Pony, a plain instruction for the two models that change something.
+
+- It knows the chosen LoRAs, and puts in the words that wake them up.
+- Words in quotation marks stay as they are. If the language model loses them, the program puts them back.
+- It takes 4 seconds, and 15 to 39 when the language model isn't loaded yet.
+- The app shows the text under your own words. You can ask for another one, change it, or switch it off.
+- A wish in Danish came out as an English text, and the picture was right.
+
+The next step is a much smaller model for this that runs on the phone itself. Two of our computers are writing the examples that it learns from.
+
 ## Files that the AI processor can read
 
 The Hexagon part of ggml reads `Q4_0`, `Q8_0` and `MXFP4` in GGUF files, and `F8_E4M3`, `ConvRot W8A8` and

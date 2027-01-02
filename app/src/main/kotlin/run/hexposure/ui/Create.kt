@@ -393,10 +393,10 @@ private fun Words(studio: Studio, form: Form, family: Family, close: () -> Unit)
     val downloads by place.downloads.collectAsStateWithLifecycle()
     val job = studio.watch(place).job?.takeIf { !it.over && !studio.composing }
     val scope = rememberCoroutineScope()
-    var text by remember { mutableStateOf(form.words ?: job?.words.orEmpty()) }
+    val model = studio.model(place.models.value)
+    var text by remember { mutableStateOf(form.words ?: job?.words ?: if (job == null) (form.first?.words ?: studio.read(model, family)).orEmpty() else "") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val model = studio.model(place.models.value)
     fun write(again: Int) {
         if (model == null) return
         busy = true
