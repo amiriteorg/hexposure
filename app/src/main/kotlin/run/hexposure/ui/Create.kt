@@ -168,6 +168,8 @@ fun CreateScreen(studio: Studio) {
         val focus = LocalFocusManager.current
         var came by remember { mutableStateOf(false) }
         LaunchedEffect(keyboard) { if (came && !keyboard) focus.clearFocus(); came = keyboard }
+        // Whatever began the work, the words are written.
+        LaunchedEffect(busy) { if (busy) focus.clearFocus() }
         val longest = film?.let { clip -> family?.takeIf { it.changes }?.let { place.outline.longest(it, clip.film) } ?: clip.film.seconds } ?: 0.0
         LaunchedEffect(deep, still, maxHeight) { if (deep > 0 && !still) floor = maxHeight - with(density) { deep.toDp() } }
         Easel(studio, head, floor, busy || job == null && studio.due != null, job?.step ?: 8, job?.video ?: (family?.video == true), !sound, preview?.takeIf { it.first == (job?.id ?: studio.due) }?.second, longest) { studio.open = it }

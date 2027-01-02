@@ -237,7 +237,7 @@ one. There was no 4-bit version for ComfyUI, so we made one with `tools/w4a8.py`
 | --- | --- | --- |
 | One picture, to see if it is meant like this | | 20 s, and 38 to 65 s when the model isn't loaded yet |
 | Quick, 640 × 368 | 5 s, 12 pictures a second | 139 to 143 s |
-| Good, 848 × 480 | 5 s, 12 pictures a second | 331 s with everything |
+| Good, 848 × 480 | 5 s, 12 pictures a second | 331 and 338 s with everything |
 | Quick, in a video of 848 × 480 with sound | 5.3 s, 30 pictures a second | 220 s, and 15 s for the words |
 | Quick, in four pieces | 20 s, 30 pictures a second, with sound | 13.5 minutes |
 
@@ -251,8 +251,8 @@ one. There was no 4-bit version for ComfyUI, so we made one with `tools/w4a8.py`
   from beginning to end. The step between two pictures at the joins was 1.5 to 2.5 grey levels, where ordinary movement makes up to 4.2.
 - **Four steps instead of forty** come from a LoRA that lightx2v made for Wan 2.1. Bernini's first half needs it at 3.0 and the second at 1.5.
 - The model learned at 16 pictures a second. Of a video with 30 it sees every second one, and RIFE draws those between.
-- **What doesn't go well:** the light of the whole scene can change a little (more sun on a wall), small writing that the change touches gets worse (a number plate),
-  and the model remembers only about five seconds. HDR videos are refused.
+- **What doesn't go well:** the light of the whole scene can change a little (more sun on a wall), a single
+  picture that follows a second one can come out a few dots beside the original, and the model remembers only about five seconds. HDR videos are refused.
 - The small Bernini-R (1.3B) took a thing away cleanly with 20 steps, but not faster than the large one with 4. On a graphics card there is no reason for it. It may be the
   one that fits a phone.
 
