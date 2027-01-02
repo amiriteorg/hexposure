@@ -206,6 +206,7 @@ The very first Z-Image after the update took 45 s, because nothing was in memory
 | --- | --- | --- | --- |
 | Picture, SeedVR2 | 1184 × 880 | 2368 × 1760 | 34 s |
 | Picture, SeedVR2 | 1184 × 880 | 4736 × 3520 | 50 s |
+| Picture, SeedVR2, model not loaded yet | 1184 × 880 | 6682 × 4966 | 102 s |
 | 5 s of video, SeedVR2 | 1024 × 576 | 1920 × 1080 | 415 s |
 | 5 s of video, RelayVSR | 1024 × 576 | 1920 × 1080 | 67 s |
 | 5 s of video, RelayVSR, model not loaded yet | 1024 × 576 | 3840 × 2160 | 108 s |
@@ -222,6 +223,8 @@ The very first Z-Image after the update took 45 s, because nothing was in memory
 - The times of the frames and the sound stay as they were, also in videos that a phone recorded with uneven times and a turned camera.
 - Two of about twelve runs ended with "device not ready" when a large model was loaded. That is a [known fault](https://github.com/Comfy-Org/comfy-aimdo/issues/100)
   in ComfyUI's memory manager. The computer now tries the same job again, up to twice.
+- At 8K, which was 5.6 times as wide as the original, SeedVR2 also sharpens the faint grid that Qwen Image Edit leaves in a picture. It can be seen in
+  even surfaces when the picture is fully zoomed in. 4K from the same picture is the safer choice.
 - HDR videos aren't possible yet. The app says so before it sends one.
 
 ## Files that the AI processor can read

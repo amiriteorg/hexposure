@@ -345,7 +345,6 @@ class Studio(application: Application) : AndroidViewModel(application) {
             ),
         )
         shown = null
-        screen = Screen.CREATE
     }
 
     fun save(made: Made, tell: Boolean = true) = viewModelScope.launch {

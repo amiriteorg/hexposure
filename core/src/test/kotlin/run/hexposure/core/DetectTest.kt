@@ -54,6 +54,8 @@ class DetectTest {
         assertEquals("Kandinsky 6", main.engine); assertEquals("diffusion", main.role); assertEquals(Fit.FAST, main.fit)
         val small = look(safetensors(Triple("encoder.0.weight", "F16", listOf(64, 3, 3, 3)), Triple("decoder.1.weight", "F16", listOf(256, 16, 3, 3)), Triple("decoder.3.conv.0.weight", "F16", listOf(256, 512, 3, 3))))
         assertEquals("tae", small.role); assertEquals(Kind.PART, small.kind)
+        // The newer, larger sort numbers its layers in another way.
+        assertEquals("tae", look(safetensors(Triple("decoder.0.weight", "F16", listOf(512, 48, 3, 3)), Triple("decoder.1.conv.0.weight", "F16", listOf(512, 1024, 3, 3)))).role)
     }
 
     @Test fun tellsLorasApart() {

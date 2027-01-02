@@ -138,7 +138,7 @@ object Detect {
             architecture in setOf("qwen3", "qwen3vl", "qwen2vl", "gemma3", "gemma4", "llama", "mistral3") || names.contains("token_embd.weight") ||
                 names.contains("model.layers.0.self_attn.q_proj.weight") || any("language_model.layers.0.self_attn.q_proj.weight") -> "llm"
             any("vocoder.") || fileName.contains("audio-vae") || fileName.contains("audio_vae") -> "audio_vae"
-            "decoder.1.weight" in names && "decoder.3.conv.0.weight" in names -> "tae"
+            "decoder.1.weight" in names && "decoder.3.conv.0.weight" in names || "decoder.0.weight" in names && "decoder.1.conv.0.weight" in names -> "tae"
             any("text_model.encoder.layers.31.") -> "clip_g"
             any("text_model.encoder.layers.0.") -> "clip_l"
             any("decoder.conv_in.") || any("decoder.conv1.") || any("decoder.up_blocks.0.") || any("decoder.middle.0.") -> "vae"
