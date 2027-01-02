@@ -566,6 +566,13 @@
     "cfg": 1.0,
     "sizeStep": 16
    },
+   "speed": {
+    "pixels": 1048576,
+    "frames": 1,
+    "steps": 8,
+    "seconds": 20,
+    "from": "RTX 5070 Ti Laptop"
+   },
    "qualities": [
     {
      "id": "quick",
@@ -610,7 +617,8 @@
     {
      "id": "qwenedit-8bit",
      "title": "8-bit",
-     "line": "Four steps.",
+     "line": "Four steps. For a graphics card with 24 GB.",
+     "ram": 22,
      "role": "diffusion",
      "file": {
       "repo": "Comfy-Org/Qwen-Image-Edit_ComfyUI",
@@ -618,6 +626,19 @@
       "rev": "f68ace85e60b4a02a323e394253731947657b7d2",
       "size": 20499083824,
       "sha256": "11b5af5ac601821d73930c84846c9a158e67177356daf927ce1c8d10f3963829"
+     }
+    },
+    {
+     "id": "qwenedit-4bit",
+     "title": "4-bit",
+     "line": "Four steps. Fits a graphics card with 12 GB.",
+     "role": "diffusion",
+     "file": {
+      "repo": "JoaoZaokk/Qwen-Image-Edit-2511-W4A8-ConvRot",
+      "path": "qwen_image_edit_2511_w4a8.safetensors",
+      "rev": "0c4d0685ac6104c2930fff7f74eaa356ee083445",
+      "size": 11581151872,
+      "sha256": "48a1b22197e34f72cece91f6e7b096c43715668c2854f07cf2a9419a32e7b654"
      }
     }
    ],
@@ -627,10 +648,10 @@
      "title": "Text model",
      "file": {
       "repo": "Comfy-Org/Qwen-Image_ComfyUI",
-      "path": "split_files/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors",
+      "path": "split_files/text_encoders/qwen_2.5_vl_7b_nvfp4.safetensors",
       "rev": "1f12b17be14c89b026c51a91d67c32f84bb047bc",
-      "size": 9384670680,
-      "sha256": "cb5636d852a0ea6a9075ab1bef496c0db7aef13c02350571e388aea959c5c0b4"
+      "size": 6114433446,
+      "sha256": "c7bb24d331f5df991bab2ce76a15195b12652e86a69a79823183c6a047407463"
      }
     },
     {

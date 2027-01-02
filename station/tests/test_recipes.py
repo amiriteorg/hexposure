@@ -106,21 +106,21 @@ class Recipes(unittest.TestCase):
 
     def test_a_lora_goes_to_its_half_of_wan(self):
         loras = [("1.safetensors", 1.0, "pan_high.safetensors"), ("2.safetensors", 1.0, "pan_low.safetensors"), ("3.safetensors", 0.5, "grain.safetensors")]
-        graph = build(self.family["wan14b"], loras=loras, start="s.png")
+        for family, fast in (("wan14b", True), ("wan14b_words", True)):
+            graph = build(self.family[family], loras=loras, start="s.png" if family == "wan14b" else None)
+            drawn = []
+            for sampler in of(graph, "KSamplerAdvanced"):
+                node = graph.nodes[graph.nodes[sampler["model"][0]]["inputs"]["model"][0]]
+                drawn.append((graph.nodes[node["inputs"]["model"][0]]["inputs"]["unet_name"], [file for file, _ in json.loads(node["inputs"]["loras"])]))
+            self.assertEqual(drawn, [
+                ("high_noise.safetensors", ["1.safetensors", "3.safetensors"] + ["fast_high.safetensors"] * fast),
+                ("main.safetensors", ["2.safetensors", "3.safetensors"] + ["fast_low.safetensors"] * fast),
+            ])
 
-        def chain(node):
-            found = []
-            while True:
-                now = graph.nodes[node]
-                if now["class_type"] == "UNETLoader":
-                    return now["inputs"]["unet_name"], found
-                if "lora_name" in now["inputs"]:
-                    found.append(now["inputs"]["lora_name"])
-                node = now["inputs"]["model"][0]
-
-        first, second = of(graph, "KSamplerAdvanced")
-        self.assertEqual(chain(first["model"][0]), ("high_noise.safetensors", ["fast_high.safetensors", "3.safetensors", "1.safetensors"]))
-        self.assertEqual(chain(second["model"][0]), ("main.safetensors", ["fast_low.safetensors", "3.safetensors", "2.safetensors"]))
+    def test_the_four_steps_of_qwen_work_beside_it_too(self):
+        graph = build(self.family["qwenedit"], loras=[("1.safetensors", 0.7, "paint.safetensors")], reference=["r.png"])
+        node, = of(graph, "HexposureLoras")
+        self.assertEqual(json.loads(node["loras"]), [["1.safetensors", 0.7], ["fast.safetensors", 1.0]])
 
     def test_ltx_draws_small_first_and_then_in_full_size(self):
         self.assertEqual([(v["width"], v["height"]) for v in of(build(self.family["ltx25"], "good"), "EmptyLTXVLatentVideo")], [(384, 256)])

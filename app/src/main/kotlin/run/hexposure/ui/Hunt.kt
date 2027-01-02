@@ -157,8 +157,13 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
                 // What the file says about itself is surer than what the page says about it. Only the two kinds of Wan 14B look alike.
                 val family = where.catalogue.byEngineName(finding.engine)?.id
                 val page = file.family ?: find.family
+                val kind = if (finding.kind == Kind.OTHER) find.kind else finding.kind
+                if (where.far && family == null && page == null && (kind == Kind.LORA || kind == Kind.MODEL)) {
+                    seen[file.url] = finding.copy(fit = Fit.NO, problem = "This is for ${file.base?.substringAfterLast('/') ?: "another model"}, and ${where.name} has no workflow for that.")
+                    return@launch
+                }
                 where.get(
-                    find.copy(kind = if (finding.kind == Kind.OTHER) find.kind else finding.kind),
+                    find.copy(kind = kind),
                     file.copy(family = if (where.catalogue.family(page)?.halves == true && where.catalogue.family(family)?.halves == true) page else family ?: page), finding.role,
                 )
                 if (more != null) say("${file.name}$more: ${if (where.far) "${where.name} downloads it." else "being downloaded."}")

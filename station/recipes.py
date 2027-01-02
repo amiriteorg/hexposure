@@ -108,17 +108,17 @@ def half(name):
     return None if bool(high) == bool(low) else "high" if high else "low"
 
 
-def model(g, job, name=None, which=None, beside=False):
-    """The main model with the user's LoRAs: in it, or with our own node beside it, which is much faster when the model is compressed to 4 bits."""
+def model(g, job, name=None, which=None, beside=False, fast=None):
+    """The main model with the user's LoRAs and the one that makes it fast: in it, or with our own node beside it. Beside is much faster when
+    the model is compressed to 4 bits, or too large for the card."""
     if job.whole and not name:
         node = g.add("CheckpointLoaderSimple", "LOADING", ckpt_name=job.model)
     else:
         node = g.add("UNETLoader", "LOADING", unet_name=name or job.model, weight_dtype="default")
-    if beside and job.loras:
-        return g.add("HexposureLoras", "LOADING", model=node[0], loras=json.dumps([[file, weight] for file, weight, _ in job.loras]))
-    for file, weight, title in job.loras:
-        if which and half(title) not in (None, which):
-            continue
+    loras = [[file, weight] for file, weight, title in job.loras if not which or half(title) in (None, which)] + ([[fast, 1.0]] if fast else [])
+    if beside and loras:
+        return g.add("HexposureLoras", "LOADING", model=node[0], loras=json.dumps(loras))
+    for file, weight in loras:
         node = g.add("LoraLoaderModelOnly", "LOADING", model=node[0], lora_name=file, strength_model=weight)
     return node
 
@@ -219,7 +219,7 @@ def ltx25(g, job):
 
 
 def wan14b(g, job):
-    """Wan 2.2 14B with the four-step LoRAs: one model draws the large shapes, the other one the details."""
+    """Wan 2.2 14B in four steps: one model draws the large shapes, the other one the details. They learned the four steps themselves, or a LoRA did."""
     clip = g.add("CLIPLoader", "LOADING", clip_name=job.part("t5xxl"), type="wan", device="default")
     vae = g.add("VAELoader", "LOADING", vae_name=job.part("vae"))
     yes = g.add("CLIPTextEncode", "READING", clip=clip[0], text=job.prompt)
@@ -240,9 +240,7 @@ def wan14b(g, job):
         yes, no, latent = yes[0], no[0], g.add("EmptyHunyuanLatentVideo", **size)[0]
 
     def one(name, which):
-        node = model(g, job, name, which)
-        fast = g.add("LoraLoaderModelOnly", "LOADING", model=node[0], lora_name=job.part("fast_" + which), strength_model=1.0)
-        return g.add("ModelSamplingSD3", model=fast[0], shift=5.0)
+        return g.add("ModelSamplingSD3", model=model(g, job, name, which, beside=True, fast=job.parts.get("fast_" + which))[0], shift=5.0)
 
     early = max(1, job.steps // 2)
     both = dict(steps=job.steps, cfg=job.cfg, sampler_name="euler", scheduler="simple", positive=yes, negative=no)
@@ -309,10 +307,9 @@ def qwenedit(g, job):
         node = g.add("TextEncodeQwenImageEditPlus", "READING", clip=clip[0], vae=vae[0], prompt=text, **given)
         return g.add("FluxKontextMultiReferenceLatentMethod", conditioning=node[0], reference_latents_method="index_timestep_zero")[0]
 
-    unet = g.add("CFGNorm", model=g.add("ModelSamplingAuraFlow", model=model(g, job)[0], shift=3.1)[0], strength=1.0)
-    fast = g.add("LoraLoaderModelOnly", "LOADING", model=unet[0], lora_name=job.part("fast"), strength_model=1.0)
+    unet = g.add("ModelSamplingAuraFlow", model=model(g, job, beside=True, fast=job.part("fast"))[0], shift=3.1)
     drawn = g.add(
-        "KSampler", "DRAWING", model=fast[0], seed=job.seed, steps=job.steps, cfg=job.cfg, sampler_name="euler", scheduler="simple",
+        "KSampler", "DRAWING", model=g.add("CFGNorm", model=unet[0], strength=1.0)[0], seed=job.seed, steps=job.steps, cfg=job.cfg, sampler_name="euler", scheduler="simple",
         positive=read(job.prompt), negative=read(""), latent_image=g.add("VAEEncode", "READING", pixels=images[0], vae=vae[0])[0], denoise=1.0,
     )
     save_picture(g, job, g.add("VAEDecode", "DECODING", samples=drawn[0], vae=vae[0])[0])
