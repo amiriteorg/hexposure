@@ -56,6 +56,11 @@ class After(unittest.TestCase):
         self.assertTrue(writer.finish("tram, snow, night, street", "tram", [FILM], "tags").startswith("masterpiece, best quality, 35mm film grain, tram"))
         self.assertEqual(writer.finish("A tram in the snow.", "tram", [(FILM[0], 0)]), "A tram in the snow.")
 
+    def test_tags_on_several_lines_stay_apart(self):
+        self.assertEqual(writer.finish("A red fox asleep\nfox, sleeping,\nsnow", "fox", name="tags"), "masterpiece, best quality, A red fox asleep, fox, sleeping, snow")
+        self.assertEqual(writer.finish("A red fox\nasleep in the snow.", "fox"), "A red fox asleep in the snow.")
+        self.assertTrue(writer.finish("shop, sign, street", 'a shop with a sign "OPEN"', name="sdxl").startswith('a shop with a sign "OPEN", shop'))
+
     def test_too_long_ends_with_a_sentence(self):
         text = writer.finish("A tram waits in the snow. " * 200, "tram", name="edit-picture")
         self.assertLessEqual(len(text), 900)

@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 
 GUIDES = Path(__file__).resolve().parent / "guides"
+LISTS = ("tags", "pony", "sdxl")  # These read short parts with commas between them.
 MOST = {"tags": 700, "pony": 800, "sdxl": 500, "edit-video": 1600, "edit-picture": 900, "ltx": 2400, "ltx-picture": 2400}
 # Letters after which a wish says everything itself. Somebody took care with it, or copied it from the page of a LoRA, and it stays as it is.
 LONG = {"tags": 180, "pony": 200, "sdxl": 220, "edit-picture": 220, "edit-video": 400, "picture": 420, "wan": 420, "wan-picture": 360, "ltx": 650, "ltx-picture": 500}
@@ -75,17 +76,17 @@ def user(wish, loras=(), seconds=None, shape=None, pictures="", model=None):
 
 def finish(text, wish, loras=(), name="picture"):
     """What may go to the drawing model, whatever the language model wrote. Without a usable text it is the wish itself."""
-    text, wish = clean(text), wish.strip()
+    text, wish = clean(text, name in LISTS), wish.strip()
     if len(text) < min(12, len(wish)) or TALK.match(text):
         text = wish
     lost = [a or b for a, b in QUOTED.findall(wish) if (a or b).lower() not in text.lower()]
     if lost:  # Letters that shall stand in the picture have to be right.
-        text = f"{wish.rstrip('.')}. {text}"
+        text = f"{wish.rstrip('.')}{', ' if name in LISTS else '. '}{text}"
     text = start(cut(text, MOST.get(name, 1800)), loras, name)
     return f"{GOOD[name]}, {text}" if name in GOOD and not has(text, GOOD[name].split(", ")[0]) else text
 
 
-def clean(text):
+def clean(text, listed=False):
     text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
     if fenced := re.search(r"```\w*\n(.*?)```", text, re.S):
         text = fenced[1].strip()
@@ -97,6 +98,8 @@ def clean(text):
     text = LABEL.sub("", text, count=1)
     text = re.sub(r"<lora:[^>]*>", "", text)
     text = re.sub(r"[*_#`]{2,}", "", text)
+    if listed:
+        text = re.sub(r"(?<=[^\s,])[ \t]*\n\s*", ", ", text.strip())
     text = re.sub(r"\s+", " ", text).strip()
     if len(text) > 1 and (text[0], text[-1]) in (('"', '"'), ("“", "”"), ("'", "'")) and text.count(text[0]) <= 2:
         text = text[1:-1].strip()
@@ -119,7 +122,7 @@ def start(text, loras, name="picture"):
     if not missing:
         return text
     words = ", ".join(missing)
-    return f"{words}, {text}" if name in ("tags", "pony", "sdxl") else f"{words}. {text}"
+    return f"{words}, {text}" if name in LISTS else f"{words}. {text}"
 
 
 def has(text, words):
