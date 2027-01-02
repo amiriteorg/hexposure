@@ -48,7 +48,7 @@ data class JobState(
     val id: String,
     val title: String,
     val video: Boolean,
-    val stage: Stage,
+    val stage: Stage = Stage.WAITING,
     val step: Int = 0,
     val steps: Int = 0,
     /** Seconds since the job began, and the seconds of one step. */
@@ -79,7 +79,7 @@ data class EngineState(
 )
 
 /** Something finished that can be drawn again in a larger size: a result of this app, or a photo or video that somebody took. */
-data class Source(val file: File, val video: Boolean, val width: Int, val height: Int, val frames: Int = 1, val fps: Int = 24, val made: Made? = null)
+data class Source(val file: File, val video: Boolean, val width: Int, val height: Int, val frames: Int = 1, val fps: Int = 24, val made: Made? = null, val rate: Double = fps.toDouble())
 
 /** What lies beside each result, as name.json. */
 @Serializable

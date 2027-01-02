@@ -208,6 +208,7 @@ class Computer(
         is UnknownHostException -> "$name can't be found. Is Tailscale switched on, on this phone?"
         is SocketTimeoutException, is java.net.ConnectException -> "$name doesn't answer. Is it switched on and awake?"
         is Refused -> e.message.orEmpty()
+        is kotlinx.serialization.SerializationException -> "$name says something that this app doesn't understand. Get the newest Graven for your phone."
         else -> "The connection to $name broke off."
     }
 
@@ -358,7 +359,23 @@ class Computer(
         return outline.order(wish, catalogue.family(wish.family)?.let { times().factor(clock(it, wish.quality)) })
     }
 
-    override suspend fun make(id: String, wish: Wish, model: Installed, family: Family) = withContext(Dispatchers.IO) { begin(id) { order(id, wish, model, family) } }
+    override suspend fun make(id: String, wish: Wish, model: Installed, family: Family) = withContext(Dispatchers.IO) {
+        if (wish.pictures.none { it.role == "source" }) begin(id) { order(id, wish, model, family) }
+        else send(id, title(wish), true) { tell -> begin(id) { order(id, wish, model, family, tell) } }
+    }
+
+    /** A video can be on its way for minutes. The screens show how far it is, and it can be stopped. */
+    private suspend fun send(id: String, title: String, video: Boolean, work: suspend ((Int) -> Unit) -> Unit) {
+        val carrier = currentCoroutineContext()[Job]
+        fun tell(part: Int) { synchronized(gate) { sending[id] = JobState(id, title, video, Stage.SENDING, part, 100) to carrier }; show() }
+        try {
+            tell(0)
+            work(::tell)
+        } finally {
+            synchronized(gate) { sending -= id }
+            show()
+        }
+    }
 
     override suspend fun write(wish: Wish, model: Installed, family: Family): String? = withContext(Dispatchers.IO) {
         val order = json.encodeToString(Order.serializer(), order("words", wish, model, family))
@@ -367,10 +384,14 @@ class Computer(
         ((json.parseToJsonElement(said) as? JsonObject)?.get("words") as? JsonPrimitive)?.contentOrNull
     }
 
-    private suspend fun order(id: String, wish: Wish, model: Installed, family: Family): Order {
+    private suspend fun order(id: String, wish: Wish, model: Installed, family: Family, tell: (Int) -> Unit = {}): Order {
         val plan = plan(wish)
         val pictures = wish.pictures.map { given ->
             val from = File(given.path)
+            if (given.role == "source") {
+                if (!from.isFile) throw CantPlan("The video is gone. Choose it again.")
+                return@map OrderPicture(given.role, give(from, true, tell))
+            }
             if (!from.isFile) throw CantPlan("One of the pictures is gone. Choose it again.")
             val ready = if (given.role == "reference") from else Pictures.fit(from, plan.width, plan.height, File(folder, "send.png"))
             OrderPicture(given.role, give(ready, false))
@@ -382,17 +403,11 @@ class Computer(
     suspend fun larger(id: String, source: Source, tool: Family, size: Size, title: String) = withContext(Dispatchers.IO) {
         if (_reach.value == Reach.AWAY) throw CantPlan(_trouble.value ?: "$name doesn't answer.")
         val seconds = outline.larger(tool, size, source.frames, times().factor(clock(tool, outline.quality(tool, size).id)))
-        val carrier = currentCoroutineContext()[Job]
-        fun tell(part: Int) { synchronized(gate) { sending[id] = JobState(id, title, source.video, Stage.SENDING, part, 100) to carrier }; show() }
-        try {
+        send(id, title, source.video) { tell ->
             begin(id) {
-                tell(0)
-                val picture = OrderPicture("source", give(source.file, source.video, ::tell))
+                val picture = OrderPicture("source", give(source.file, source.video, tell))
                 Order(id, device, title, source.video, size.width, size.height, source.frames, source.fps.coerceIn(1, 240), tool.id, tool.title, seconds, listOf(picture), source.made?.wish)
             }
-        } finally {
-            synchronized(gate) { sending -= id }
-            show()
         }
     }
 

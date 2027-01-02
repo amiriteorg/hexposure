@@ -21,6 +21,7 @@ FOLDERS = {
     "helper": "text_encoders", "vae": "vae", "audio_vae": "vae", "lora": "loras", "fast": "loras", "fast_high": "loras", "fast_low": "loras",
     "between": "frame_interpolation", "hires_model": "latent_upscale_models", "upscaler": "upscale_models",
 }
+KINDS = ("MODEL", "LORA", "PART", "UPSCALER", "OTHER")  # What the apps know. An older one can't read a list with another word in it.
 SITES = {"huggingface.co": "huggingface", "civitai.com": "civitai", "civitai.red": "civitai"}
 SPARE = 16_000_000_000  # On a computer with 32 GB of memory, Windows' swap file grew by up to 13.5 GB while LTX-2.5 worked.
 PIECE = 64 * 1024 * 1024
@@ -119,6 +120,8 @@ class Shelf:
                 known.setdefault(part["file"]["sha256"], {"role": part["role"], "kind": "PART", "family": None, "title": f"{part['title']} · {family['title']}"})
         items, moved = [], False
         for item in self.items():
+            if item.get("kind") not in KINDS:
+                item, moved = {**item, "kind": "OTHER"}, True
             right = known.get(item.get("sha256"))
             if right and FOLDERS[right["role"]] != item["at"].split("/")[0]:
                 at = f"{FOLDERS[right['role']]}/{item['at'].split('/')[1]}"
@@ -146,7 +149,7 @@ class Downloads:
         self.folder.mkdir(parents=True, exist_ok=True)
         # Keys are never written down. After a restart the app sends them again with the next tap.
         self.keys = {}
-        self.items = [{**d, "progress": "WAITING", "speed": 0} if self.waits(d) else d for d in kept(self.list, [])]
+        self.items = [{**d, "progress": "WAITING", "speed": 0} if self.waits(d) else d for d in kept(self.list, []) if d["item"].get("kind") in KINDS]
         self.busy = lambda: False
         self.tasks, self.wakes = {}, [asyncio.Event(), asyncio.Event()]
 
@@ -167,6 +170,8 @@ class Downloads:
             item = one["item"]
             if item["role"] not in FOLDERS or not isinstance(item["file"], str) or not item["file"].lower().endswith(".safetensors"):
                 raise Trouble("The computer takes only safetensors files.")
+            if item.get("kind") not in KINDS:
+                raise Trouble("The computer doesn't know this kind of file.")
             self.check(one["url"])
             old = self.find(item["file"])
             if old and self.waits(old) or self.shelf.get(item["file"]):

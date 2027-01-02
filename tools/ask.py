@@ -11,6 +11,7 @@
 
 import argparse
 import hashlib
+import http.client
 import json
 import math
 import subprocess
@@ -42,10 +43,21 @@ class Station:
             return json.load(reply)
 
     def follow(self):
-        with self.ask("GET", "/v1/follow?from=terminal") as reply:
-            for line in reply:
-                if line.strip():
-                    yield json.loads(line)
+        """What the computer does, for as long as somebody listens. It goes on working when the line breaks, so this asks again."""
+        lost = 0
+        while True:
+            try:
+                with self.ask("GET", "/v1/follow?from=terminal") as reply:
+                    for line in reply:
+                        if line.strip():
+                            lost = 0
+                            yield json.loads(line)
+            except (OSError, http.client.HTTPException):
+                pass
+            lost += 1
+            if lost > 30:
+                sys.exit("The computer doesn't answer.")
+            time.sleep(5)
 
 
 def part(family, file, title, kind, role):

@@ -8,7 +8,8 @@ import java.io.File
 data class Installed(
     val file: String,
     val title: String,
-    val kind: Kind,
+    /** A newer computer can know kinds that this app doesn't. */
+    val kind: Kind = Kind.OTHER,
     val role: String,
     /** Catalogue family. Parts belong to several families, so theirs is empty. */
     val family: String? = null,

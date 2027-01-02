@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -40,10 +41,17 @@ data class Size(val width: Int, val height: Int) {
     private companion object { val KNOWN = listOf(1 to 1, 5 to 4, 4 to 3, 3 to 2, 16 to 10, 16 to 9, 2 to 1, 21 to 9) }
 }
 
+/** A video of which a model changes a piece. `rate` is its pictures in a second. */
+@Serializable
+data class Film(val width: Int, val height: Int, val seconds: Double, val rate: Int) {
+    /** The same size, as video files want it. */
+    val even: Size get() = Size(max(2, width / 2 * 2), max(2, height / 2 * 2))
+}
+
 @Serializable
 data class LoraUse(val file: String, val title: String, val weight: Double = 1.0)
 
-/** A picture the user gives. Roles: start, end, reference, mask. */
+/** A picture the user gives, or with the role `source` a video. Roles: start, end, reference, mask, source. */
 @Serializable
 data class Given(val role: String, val path: String)
 
@@ -71,6 +79,10 @@ data class Wish(
     val words: String? = null,
     /** Counts how often somebody asked for other words. */
     val again: Int = 0,
+    /** The video to change, where its piece begins, and how long that is. Both in seconds. */
+    val film: Film? = null,
+    val begin: Double = 0.0,
+    val length: Double = 0.0,
 )
 
 /** The engine's settings for one job, ready to send. */
@@ -113,6 +125,23 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         return (seconds * family.recipe.fps / step.toDouble()).roundToInt() * step + 1
     }
 
+    /** A model that changes videos sees fewer pictures than the video has: every second one of thirty, for example. What lies between comes from them. */
+    private fun every(family: Family, film: Film): Int = max(1, Math.rint(film.rate.toDouble() / family.recipe.fps).toInt())
+
+    /** The longest piece of this video that the model can change at once, in seconds. */
+    fun longest(family: Family, film: Film): Double = minOf(film.seconds, ((family.recipe.most ?: 81) - 1) * every(family, film) / film.rate.toDouble())
+
+    private fun change(family: Family, quality: Quality, wish: Wish, film: Film, steps: Int, learned: Double?): Plan {
+        val begin = wish.begin.coerceIn(0.0, max(0.0, film.seconds - 1.0 / film.rate))
+        val seconds = (wish.length.takeIf { it > 0 } ?: film.seconds).coerceAtMost(minOf(film.seconds - begin, longest(family, film)))
+        val frames = max(1, (seconds * film.rate).roundToInt())
+        val step = family.recipe.frameStep
+        // Of the video, the model only draws what it sees: in its own size and with its own number of pictures.
+        val seen = ceil(max(1, frames - 1) / every(family, film).toDouble() / step).toInt() * step + 1
+        val (time, from) = estimate(family, quality.pixels, seen, steps, null, learned, 0, wish, card = true)
+        return Plan(emptyList(), emptyList(), film.even.width, film.even.height, frames, film.rate, steps, 0, time * quality.slower, from)
+    }
+
     fun quality(family: Family, id: String): Quality =
         family.qualities.firstOrNull { it.id == id } ?: family.qualities.firstOrNull { it.id == "good" } ?: family.qualities.first()
 
@@ -135,10 +164,11 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         val (family, main) = check(wish)
         val quality = quality(family, wish.quality)
         family.parts.firstOrNull { it.extra == null && stock.of(it.file) == null }?.let { throw CantPlan("${it.title} is missing. Open Models and finish the download.") }
-        val (width, height) = size(family, quality, wish.shape, wish.like)
-        val frames = frames(family, wish.seconds)
         val fast = faster(family, main)
         val steps = wish.steps ?: fast?.steps ?: quality.steps ?: family.recipe.steps
+        if (family.changes) return change(family, quality, wish, wish.film ?: throw CantPlan(nothing(family, "source")), steps, learned)
+        val (width, height) = size(family, quality, wish.shape, wish.like)
+        val frames = frames(family, wish.seconds)
         val (seconds, from) = estimate(family, width.toLong() * height, frames, steps, null, learned, 0, wish, card = true)
         return Plan(emptyList(), emptyList(), width, height, frames, family.recipe.fps, steps, 0, seconds * quality.slower, from)
     }
@@ -148,10 +178,12 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         val main = stock.all().firstOrNull { it.file == wish.model } ?: throw CantPlan("The model is no longer there.")
         if (main.fit == Fit.NO) throw CantPlan(main.note ?: "The phone can't read this model.")
         family.recipe.needs?.let { need ->
-            if (wish.pictures.none { it.role == need }) throw CantPlan(if (need == "reference") "${family.title} needs a picture to change." else "${family.title} needs a start picture.")
+            if (wish.pictures.none { it.role == need }) throw CantPlan(nothing(family, need))
         }
         return family to main
     }
+
+    private fun nothing(family: Family, need: String) = "${family.title} needs " + when (need) { "reference" -> "a picture to change."; "source" -> "a video to change."; else -> "a start picture." }
 
     fun faster(family: Family, main: Installed): Faster? = family.faster.firstOrNull { f -> f.match.any { m -> main.base.equals(m, true) || main.file.contains(m, true) } }
 

@@ -33,7 +33,7 @@ data class Catalogue(
     fun byEngineName(name: String?): Family? = name?.let { n -> families.firstOrNull { it.engine == n } }
 
     companion object {
-        val json = Json { ignoreUnknownKeys = true; explicitNulls = false; encodeDefaults = true }
+        val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; explicitNulls = false; encodeDefaults = true }
 
         fun builtIn(): Catalogue =
             read(Catalogue::class.java.getResourceAsStream("/catalogue.json")!!.use { it.readBytes().decodeToString() })
@@ -60,11 +60,13 @@ data class Family(
     val faster: List<Faster> = emptyList(),
     val civitai: List<String> = emptyList(),
     val hub: List<String> = emptyList(),
-    /** For a tool: "picture" or "video". */
+    /** For a tool, and for a model that changes videos: "picture" or "video". */
     val takes: String? = null,
 ) {
     val video: Boolean get() = makes == "video"
     val larger: Boolean get() = makes == "larger"
+    /** It changes a video that somebody gives. */
+    val changes: Boolean get() = video && takes == "video"
     fun can(ability: String): Boolean = ability in abilities
     /** It draws with two models, and LoRAs for it come in pairs. */
     val halves: Boolean get() = parts.any { it.role == "high_noise" }
@@ -134,6 +136,8 @@ data class Recipe(
     val fps: Int = 24,
     val weightType: String? = null,
     val needs: String? = null,
+    /** The most pictures that the model draws at once. */
+    val most: Int? = null,
     /** What the picture decoder needs beside its own file, in bytes for each dot of one picture. Measured with a stand-in for the phone's driver. */
     val decode: Int = 0,
     /** How many of the model's own pictures the decoder takes at once, where its usual number needs too much memory. */

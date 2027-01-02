@@ -61,20 +61,22 @@ private sealed interface Scene { val ratio: Float }
 private class Sketch(val picture: Bitmap, val blur: Dp) : Scene { override val ratio = picture.width.toFloat() / picture.height }
 
 /** A picture from a file. `film` is the video that belongs to it. */
-private data class Still(val path: String, override val ratio: Float, val film: String? = null, val label: String? = null) : Scene
+private data class Still(val path: String, override val ratio: Float, val film: String? = null, val label: String? = null, val piece: Pair<Double, Double>? = null) : Scene
 
 /**
  * The picture that fills the first screen: what is being made, what somebody gave, or what was made last. `floor` is where the words begin, and the picture
  * fades into the ground before it gets there. Pictures that stand fill the width, wider ones lie whole above the words.
  */
 @Composable
-fun Easel(studio: Studio, head: Dp, floor: Dp, working: Boolean, step: Int, video: Boolean, muted: Boolean, preview: Bitmap?, onOpen: (Made) -> Unit) {
+fun Easel(studio: Studio, head: Dp, floor: Dp, working: Boolean, step: Int, video: Boolean, muted: Boolean, preview: Bitmap?, longest: Double, onOpen: (Made) -> Unit) {
     val made = studio.canvas
     val ground = LocalGround.current
     val form = studio.form
     val gallery = studio.app.gallery
-    val given = (form.start ?: form.references.firstOrNull() ?: form.end)?.takeIf { studio.shown == null }
+    val clip = studio.film?.takeIf { studio.shown == null }
+    val given = clip?.still ?: (form.start ?: form.references.firstOrNull() ?: form.end)?.takeIf { studio.shown == null }
     val still = when {
+        clip != null -> Still(clip.still, (clip.film.width.toFloat() / clip.film.height), clip.path, piece = clip.begin to minOf(clip.end, clip.begin + longest))
         given != null -> Still(given, form.given?.ratio?.toFloat() ?: 1f)
         made != null -> Still((if (made.video) gallery.small(made) else gallery.file(made)).path, made.width.toFloat() / made.height, if (made.video) gallery.file(made).path else null, made.wish?.prompt)
         else -> null
@@ -116,7 +118,7 @@ fun Easel(studio: Studio, head: Dp, floor: Dp, working: Boolean, step: Int, vide
                             picture.asImageBitmap(), null, Modifier.fillMaxSize().soft(14.dp * away), contentScale = ContentScale.Crop,
                             colorFilter = if (away > 0f) ColorFilter.colorMatrix(dimmed(1 - 0.7f * away, 1 - 0.45f * away)) else null,
                         )
-                        if (one.film != null && !working) Film(one.film, Modifier.fillMaxSize(), muted = muted, tap = false)
+                        if (one.film != null && !working) Film(one.film, Modifier.fillMaxSize(), muted = muted, tap = false, piece = one.piece, tell = if (one.piece != null) { { studio.at.floatValue = it } } else null)
                     }
                 }
             }

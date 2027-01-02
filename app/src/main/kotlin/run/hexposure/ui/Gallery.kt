@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
+import android.os.SystemClock
+import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -45,7 +47,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import android.view.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -73,10 +74,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.min
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import run.hexposure.core.Fit
 import run.hexposure.core.Search
@@ -159,7 +164,10 @@ fun Viewer(studio: Studio, first: Made) {
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0xB3000000), 1f to Color(0xE6000000))).navigationBarsPadding().padding(top = 40.dp, bottom = 8.dp)) {
                 made.wish?.prompt?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.fillMaxWidth().clickable(onClickLabel = "Show everything about it") { more = true }.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceEvenly) {
-                    if (made.video) Act(Icons.move, "Go on") { studio.use(made, "start", true) } else {
+                    if (made.video) {
+                        Act(Icons.move, "Go on") { studio.use(made, "start", true) }
+                        if (studio.films) Act(Icons.change, "Edit") { studio.edit(made) }
+                    } else {
                         Act(Icons.move, "Animate") { studio.use(made, "start", true) }
                         Act(Icons.change, "Edit") { studio.use(made, "reference", false) }
                     }
@@ -236,14 +244,29 @@ private fun Closer(path: String, label: String?, here: Boolean, onNear: (Boolean
     )
 }
 
-/** Plays a video in a loop. It stays out of sight until its first picture is there, so what lies behind it shows until then. */
+/** Plays a video in a loop, or only a piece of it. `tell` hears where it is, in seconds. It stays out of sight until its first picture is there, so what lies behind it shows until then. */
 @Composable
-fun Film(path: String, modifier: Modifier = Modifier, muted: Boolean = false, tap: Boolean = true, onTap: () -> Unit = {}) = key(path) {
+fun Film(path: String, modifier: Modifier = Modifier, muted: Boolean = false, tap: Boolean = true, piece: Pair<Double, Double>? = null, tell: ((Float) -> Unit)? = null, onTap: () -> Unit = {}) = key(path) {
     val player = remember { MediaPlayer() }
     var prepared by remember { mutableStateOf(false) }
     val loud = if (muted) 0f else 1f
     LaunchedEffect(loud) { runCatching { player.setVolume(loud, loud) } }
     DisposableEffect(Unit) { onDispose { player.release() } }
+    LaunchedEffect(prepared, piece) {
+        if (!prepared || piece == null) return@LaunchedEffect
+        val (begin, end) = (piece.first * 1000).toLong() to (piece.second * 1000).toLong()
+        runCatching {
+            player.seekTo(begin, MediaPlayer.SEEK_CLOSEST)
+            var sent = SystemClock.uptimeMillis()
+            while (true) {
+                delay(33)
+                val now = player.currentPosition.toLong()
+                // Going back takes a moment, in which the player still names the old place.
+                if ((now >= end - 20 || now < begin - 400) && SystemClock.uptimeMillis() - sent > 250) { player.seekTo(begin, MediaPlayer.SEEK_CLOSEST); sent = SystemClock.uptimeMillis() }
+                tell?.invoke(now / 1000f)
+            }
+        }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+    }
     LifecycleResumeEffect(Unit) { if (prepared) player.start(); onPauseOrDispose { if (prepared) player.pause() } }
     AndroidView(
         factory = { context ->

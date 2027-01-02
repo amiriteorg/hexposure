@@ -110,14 +110,14 @@ def half(name):
     return None if bool(high) == bool(low) else "high" if high else "low"
 
 
-def model(g, job, name=None, which=None, beside=False, fast=None):
+def model(g, job, name=None, which=None, beside=False, fast=None, much=1.0):
     """The main model with the user's LoRAs and the one that makes it fast: in it, or with our own node beside it. Beside is much faster when
     the model is compressed to 4 bits, or too large for the card."""
     if job.whole and not name:
         node = g.add("CheckpointLoaderSimple", "LOADING", ckpt_name=job.model)
     else:
         node = g.add("UNETLoader", "LOADING", unet_name=name or job.model, weight_dtype="default")
-    loras = [[file, weight] for file, weight, title in job.loras if not which or half(title) in (None, which)] + ([[fast, 1.0]] if fast else [])
+    loras = [[file, weight] for file, weight, title in job.loras if not which or half(title) in (None, which)] + ([[fast, much]] if fast else [])
     if beside and loras:
         return g.add("HexposureLoras", "LOADING", model=node[0], loras=json.dumps(loras))
     for file, weight in loras:
@@ -281,13 +281,14 @@ def bernini(g, job):
         source_video=film[0], ref_max_size=max(width, height), **shown,
     )
 
-    def one(name, which):
-        return g.add("ModelSamplingSD3", model=model(g, job, name, which, beside=True, fast=job.parts.get("fast_" + which))[0], shift=5.0)
+    def one(name, which, much):
+        return g.add("ModelSamplingSD3", model=model(g, job, name, which, beside=True, fast=job.part("fast"), much=much)[0], shift=5.0)
 
-    low = one(None, "low")
+    # The LoRA that saves the steps was made for Wan 2.1. The first half needs it three times as strong, and the second one and a half times.
+    low = one(None, "low", 1.5)
     sigmas = g.add("SplitSigmas", sigmas=g.add("BasicScheduler", model=low[0], scheduler="simple", steps=job.steps, denoise=1.0)[0], step=max(1, job.steps // 2))
     both = dict(cfg=job.cfg, positive=given[0], negative=given[1], sampler=g.add("KSamplerSelect", sampler_name="euler")[0])
-    first = g.add("SamplerCustom", "DRAWING", model=one(job.part("high_noise"), "high")[0], add_noise=True, noise_seed=job.seed, sigmas=sigmas[0], latent_image=given[2], **both)
+    first = g.add("SamplerCustom", "DRAWING", model=one(job.part("high_noise"), "high", 3.0)[0], add_noise=True, noise_seed=job.seed, sigmas=sigmas[0], latent_image=given[2], **both)
     second = g.add("SamplerCustom", "REFINING", model=low[0], add_noise=False, noise_seed=job.seed, sigmas=sigmas[1], latent_image=first[0], **both)
     images = g.add("VAEDecode", "DECODING", samples=second[0], vae=vae[0])
     if every > 1 and "between" in job.parts:

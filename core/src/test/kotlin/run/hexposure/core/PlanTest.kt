@@ -341,6 +341,33 @@ class PlanTest {
         assertEquals(null, Catalogue.builtIn().larger(true))
     }
 
+    @Test fun readsThingsFromANewerComputer() {
+        val one = Catalogue.json.decodeFromString(Installed.serializer(), """{"file":"a.safetensors","title":"A","kind":"CHECKPOINT","role":"diffusion","more":1}""")
+        assertEquals(Kind.OTHER, one.kind)
+    }
+
+    @Test fun changesAPieceOfAVideo() {
+        // The same model, but measured once: 61 pictures in 120 seconds.
+        val bernini = Catalogue.json.decodeFromString(Family.serializer(), """{"id":"b","title":"Bernini","makes":"video","takes":"video","engine":"x","licence":{"name":"n","url":"u"},
+            "recipe":{"steps":4,"sizeStep":16,"frameStep":4,"fps":16,"needs":"source","most":81},"qualities":[{"id":"quick","title":"Quick","pixels":235520}],"abilities":["source","reference"],
+            "speed":{"pixels":235520,"frames":61,"steps":4,"seconds":120,"from":"a card"}}""")
+        val here = Installed("b.safetensors", "Bernini", Kind.MODEL, "diffusion", family = "b")
+        val outline = Outline(station.copy(families = listOf(bernini)), Listed(listOf(here)))
+        val film = Film(1921, 1080, 20.0, 30)
+        val wish = Wish("b", here.file, "Take the dog away.", quality = "quick", pictures = listOf(Given("source", "/a.mp4")), film = film, begin = 3.0, length = 4.0)
+        val plan = outline.order(wish)
+        // It comes back as it was: as large, and with all its pictures. The model sees every second one.
+        assertEquals(listOf(1920, 1080, 120, 30), listOf(plan.width, plan.height, plan.frames, plan.fps))
+        assertEquals(120.0, plan.seconds, 1.0)
+        assertEquals(160 / 30.0, outline.longest(bernini, film), 0.001)
+        assertEquals(160, outline.order(wish.copy(length = 15.0)).frames)
+        assertEquals(30, outline.order(wish.copy(begin = 19.0)).frames)
+        // A film with 24 pictures has pieces of almost seven seconds, and a short one is shorter.
+        assertEquals(160 / 24.0, outline.longest(bernini, film.copy(rate = 24)), 0.001)
+        assertEquals(2.0, outline.longest(bernini, film.copy(seconds = 2.0)), 0.001)
+        assertEquals("Bernini needs a video to change.", assertThrows(CantPlan::class.java) { outline.order(wish.copy(pictures = emptyList())) }.message)
+    }
+
     @Test fun findsTheHalvesOfALora() {
         val names = mapOf(
             "a/style_high_noise.safetensors" to Half.HIGH, "a/Style-HN-v2.safetensors" to Half.HIGH, "a/wan22-style-H-e8.safetensors" to Half.HIGH, "a/WAN22LowNoise_x.safetensors" to Half.LOW,

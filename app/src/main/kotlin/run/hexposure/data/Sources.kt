@@ -5,25 +5,57 @@ import android.graphics.Bitmap
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import kotlinx.serialization.Serializable
 import run.hexposure.core.CantPlan
+import run.hexposure.core.Film
 import run.hexposure.engine.Source
 import java.io.File
 import java.io.IOException
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Opens photos and videos from the phone, so that they can be made larger. */
+/** A video that somebody wants to change, and the piece of it that changes. Beside it lies its first picture. */
+@Serializable
+data class Clip(val path: String, val film: Film, val begin: Double = 0.0, val length: Double = film.seconds, val sound: Boolean = false) {
+    val still: String get() = path.substringBeforeLast('.') + ".jpg"
+    val end: Double get() = minOf(begin + length, film.seconds)
+}
+
+/** Opens photos and videos from the phone, so that they can be made larger or changed. */
 object Sources {
     private const val HOURS = 3 * 60 * 60 * 1000L
     /** What a computer takes. */
     private const val FRAMES = 10_000
+    private const val KEPT = 5
     private const val BYTES = 4_000_000_000L
 
     fun open(context: Context, uri: Uri, name: String): Source {
         val folder = File(context.cacheDir, "larger").apply { mkdirs() }
         // Copies of earlier ones, which something kept from being deleted.
         folder.listFiles().orEmpty().filter { it.lastModified() < System.currentTimeMillis() - HOURS }.forEach { it.delete() }
-        return if (context.contentResolver.getType(uri).orEmpty().startsWith("video/")) video(context, uri, File(folder, "$name.mp4")) else picture(context, uri, File(folder, "$name.jpg"))
+        return if (isVideo(context, uri)) video(context, uri, File(folder, "$name.mp4")) else picture(context, uri, File(folder, "$name.jpg"))
+    }
+
+    fun isVideo(context: Context, uri: Uri): Boolean = context.contentResolver.getType(uri).orEmpty().startsWith("video/")
+
+    /** A video to change. It stays until a few others came after it, so that the same settings can be used again. */
+    fun clip(context: Context, uri: Uri, name: String): Clip {
+        val folder = File(context.filesDir, "given").apply { mkdirs() }
+        folder.listFiles { f -> f.extension == "mp4" }.orEmpty().sortedByDescending { it.lastModified() }.drop(KEPT - 1).forEach { it.delete() }
+        val source = video(context, uri, File(folder, "$name.mp4"))
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(source.file.path)
+            val first = reader.getFrameAtTime(0) ?: throw IOException("This video could not be opened.")
+            val clip = Clip(source.file.path, Film(source.width, source.height, source.frames / source.rate, source.fps), sound = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
+            File(clip.still).outputStream().use { first.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            return clip
+        } catch (e: Exception) {
+            source.file.delete()
+            throw e
+        } finally {
+            reader.release()
+        }
     }
 
     private fun picture(context: Context, uri: Uri, to: File): Source {
@@ -46,7 +78,7 @@ object Sources {
             if (width <= 0 || height <= 0 || frames <= 0) throw IOException("This video could not be opened.")
             if (frames > FRAMES) throw CantPlan("This video is too long. This one may have ${(FRAMES / (frames / max(0.1, seconds)) / 60).toInt()} minutes.")
             val upright = fact(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 == 0
-            Source(to, true, if (upright) width else height, if (upright) height else width, frames, (frames / max(0.1, seconds)).roundToInt().coerceIn(1, 240))
+            Source(to, true, if (upright) width else height, if (upright) height else width, frames, (frames / max(0.1, seconds)).roundToInt().coerceIn(1, 240), rate = frames / max(0.1, seconds))
         } finally {
             reader.release()
         }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -28,10 +29,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.serializer
 import run.hexposure.App
 import run.hexposure.core.CantPlan
 import run.hexposure.core.Catalogue
 import run.hexposure.core.Family
+import run.hexposure.core.Film
 import run.hexposure.core.Given
 import run.hexposure.core.Installed
 import run.hexposure.core.Kind
@@ -41,6 +44,7 @@ import run.hexposure.core.Plan
 import run.hexposure.core.Shape
 import run.hexposure.core.Size
 import run.hexposure.core.Wish
+import run.hexposure.data.Clip
 import run.hexposure.data.Gallery
 import run.hexposure.data.Pictures
 import run.hexposure.data.Settings
@@ -63,7 +67,7 @@ enum class Mode(val title: String, val models: String) { PICTURE("Picture", "pic
 
 val Family.mode: Mode get() = when {
     larger -> Mode.LARGER
-    recipe.needs == "reference" || can("reference") && !can("start") -> Mode.EDIT
+    changes || recipe.needs == "reference" || can("reference") && !can("start") -> Mode.EDIT
     video -> Mode.VIDEO
     else -> Mode.PICTURE
 }
@@ -100,9 +104,11 @@ data class Form(
     val models: Map<Mode, String> = emptyMap(),
     /** What the model reads, once somebody has read or changed it. Any change of what it was made from takes it away. */
     val words: String? = null,
+    /** The video to change. */
+    val film: Clip? = null,
 ) {
     /** What the written text depends on. */
-    val source: List<Any?> get() = listOf(model, prompt, loras, start, end, references, seconds.takeIf { words != null })
+    val source: List<Any?> get() = listOf(model, prompt, loras, start, end, references, film, seconds.takeIf { words != null })
 }
 
 class Studio(application: Application) : AndroidViewModel(application) {
@@ -135,6 +141,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
     /** What the user wants to have larger. The sheet about it is open then. */
     var source by mutableStateOf<Source?>(null)
         private set
+    /** Where the video to change plays now, in seconds. */
+    val at = mutableFloatStateOf(0f)
     val hunt = Hunt(app, viewModelScope, { place }) { message = it }
     /** A computer that a link offers. The user decides. */
     var offer by mutableStateOf<String?>(null)
@@ -212,7 +220,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         app.settings.place = next.key
         wanted = null
         composing = false
-        change(draft(next).copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references, given = now.given, follow = now.follow))
+        change(draft(next).copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references, given = now.given, follow = now.follow, film = now.film))
         hunt.leave()
     }
 
@@ -267,17 +275,70 @@ class Studio(application: Application) : AndroidViewModel(application) {
     /** The result that the first screen shows: the one that was just made or opened, or else the last one. */
     val canvas: Made? get() = shown ?: app.gallery.items.value.firstOrNull()
 
+    /** This place has a model that changes videos, or can get one. */
+    val films: Boolean get() = place.catalogue.families.any { it.changes }
+
+    /** The video that is being changed, while that is what the first screen is about. */
+    val film: Clip? get() = form.film?.takeIf { films && if (wanted == null) family(model(place.models.value))?.changes == true else wanted == Mode.EDIT }
+
+    private fun best(mode: Mode, fits: (Family) -> Boolean = { true }): Installed? {
+        val all = place.models.value.filter { model -> model.kind == Kind.MODEL && ready(model) && family(model)?.let { it.mode == mode && fits(it) } == true }
+        return all.firstOrNull { it.file == model(place.models.value)?.file } ?: all.firstOrNull { it.file == form.models[mode] } ?: all.firstOrNull()
+    }
+
     fun choose(mode: Mode) {
         if (mode == Mode.LARGER) { canvas?.let(::larger) ?: run { picking = true }; return }
-        val all = place.models.value.filter { it.kind == Kind.MODEL && ready(it) && family(it)?.mode == mode }
+        if (mode == Mode.EDIT && films) {
+            form.film?.let { return edit(it) }
+            canvas?.takeIf { it.video && form.references.isEmpty() }?.let { return edit(clip(it)) }
+        }
         val now = model(place.models.value)
-        val next = all.firstOrNull { it.file == now?.file } ?: all.firstOrNull { it.file == form.models[mode] } ?: all.firstOrNull()
+        val next = best(mode) { !it.changes || form.film != null } ?: best(mode)
         wanted = mode.takeIf { next == null }
         if (next == null) return
         if (next.file != now?.file) change(form.copy(model = next.file, steps = null, cfg = null))
         // Somebody who looks at a picture and wants to change something means this one.
         canvas?.takeIf { mode == Mode.EDIT && form.references.isEmpty() && !it.video }?.let { give("reference", app.gallery.file(it).path, Size(it.width, it.height)) }
     }
+
+    private fun clip(made: Made): Clip {
+        val rate = maxOf(1, made.fps)
+        return Clip(app.gallery.file(made).path, Film(made.width, made.height, made.frames / rate.toDouble(), rate), sound = made.sound)
+    }
+
+    /** Changes a result, or a piece of it. */
+    fun edit(made: Made) {
+        open = null
+        screen = Screen.CREATE
+        change(form.copy(prompt = ""))
+        edit(clip(made))
+    }
+
+    private fun edit(clip: Clip) {
+        shown = null
+        val model = best(Mode.EDIT) { it.changes }
+        wanted = Mode.EDIT.takeIf { model == null }
+        val now = form.takeIf { it.film?.path == clip.path } ?: form.copy(film = clip, references = emptyList(), given = null, follow = true)
+        change(if (model == null || model.file == now.model) now else now.copy(model = model.file, steps = null, cfg = null))
+    }
+
+    /** A photo or a video to change. Each has its own model. */
+    fun edit(uri: Uri) = viewModelScope.launch {
+        if (films && Sources.isVideo(app, uri)) return@launch try {
+            edit(withContext(Dispatchers.IO) { Sources.clip(app, uri, name()) })
+        } catch (e: CantPlan) {
+            message = e.message
+        } catch (_: Exception) {
+            message = "This video could not be opened."
+        }
+        val model = best(Mode.EDIT) { !it.changes }
+        wanted = Mode.EDIT.takeIf { model == null }
+        change((if (model == null || model.file == form.model) form else form.copy(model = model.file, steps = null, cfg = null)).copy(film = null, references = emptyList(), given = null))
+        give("reference", uri)
+    }
+
+    /** Another piece of the same video. */
+    fun cut(begin: Double, length: Double) { form.film?.let { change(form.copy(film = it.copy(begin = begin, length = length))) } }
 
     /** Somebody wants to make something from their photos larger, and has to choose it. */
     var picking by mutableStateOf(false)
@@ -293,10 +354,13 @@ class Studio(application: Application) : AndroidViewModel(application) {
         if (family.can("start") && start != null) pictures += Given("start", start)
         if (family.can("end") && end != null) pictures += Given("end", end)
         if (family.can("reference")) references.forEach { pictures += Given("reference", it) }
+        val clip = film?.takeIf { family.changes }
+        if (clip != null) pictures += Given("source", clip.path)
         Wish(
             family.id, model.file, prompt, negative, shape, quality, seconds.takeIf { it in family.seconds } ?: family.seconds.getOrNull(1) ?: 0,
             seed ?: Random.nextLong(0, Int.MAX_VALUE.toLong()), steps, cfg, strength,
-            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve, given.takeIf { follow && pictures.isNotEmpty() }, words,
+            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve, given.takeIf { follow && pictures.isNotEmpty() && !family.changes }, words,
+            film = clip?.film, begin = clip?.begin ?: 0.0, length = clip?.length ?: 0.0,
         )
     }
 
@@ -322,7 +386,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
             (place as? Computer)?.reach?.value == Computer.Reach.AWAY -> message = (place as Computer).trouble.value ?: "${place.name} doesn't answer."
             wanted != null || model == null -> shop(Shelf.READY)
             family == null -> message = "Graven has no settings for this model's family."
-            need == "reference" && form.references.isEmpty() || need == "start" && form.start == null -> ask = Ask.Picture(need)
+            need == "reference" && form.references.isEmpty() || need == "start" && form.start == null || need == "source" && form.film == null -> ask = Ask.Picture(need)
             form.prompt.isBlank() -> ask = Ask.Words
             else -> plan(model, family).onSuccess { make() }.onFailure { message = it.message ?: "This does not work." }
         }
@@ -333,15 +397,19 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val model = model(where.models.value) ?: run { message = "Choose a model first."; return }
         val family = family(model) ?: run { message = "Graven has no settings for this model's family."; return }
         if (form.prompt.isBlank()) { message = "Write what you want to see."; return }
-        viewModelScope.launch {
+        val wish = wish(model, family)
+        // A video can be on its way for minutes, and the user may close the app in the meantime.
+        if (wish.film != null) app.startForegroundService(Intent(app, ComputerService::class.java))
+        (if (wish.film != null) app.scope else viewModelScope).launch {
             try {
-                val wish = wish(model, family)
                 val id = name()
                 watch(where).orders[id] = where.clock(family, where.outline.quality(family, wish.quality).id)
                 composing = false
                 withContext(Dispatchers.IO) { where.make(id, wish, model, family) }
                 // Keeps the line open when the app is closed.
                 if (where.far) app.startForegroundService(Intent(app, ComputerService::class.java))
+            } catch (_: CancellationException) {
+                // The user stopped it.
             } catch (e: CantPlan) {
                 message = e.message
             } catch (e: Exception) {
@@ -389,7 +457,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         }
 
     fun leave(role: String, path: String) {
-        val left = when (role) { "start" -> form.copy(start = null); "end" -> form.copy(end = null); else -> form.copy(references = form.references - path) }
+        val left = when (role) { "start" -> form.copy(start = null); "end" -> form.copy(end = null); "source" -> form.copy(film = null); else -> form.copy(references = form.references - path) }
         change(if (left.start == null && left.end == null && left.references.isEmpty()) left.copy(given = null, follow = true) else left)
     }
 
@@ -428,10 +496,11 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val wish = made.wish ?: run { message = "There are no settings kept for this one."; return }
         (listOf(app.here) + app.computers.value).firstOrNull { it.name == (made.place ?: app.here.name) }?.let(::go)
         fun path(role: String) = wish.pictures.firstOrNull { it.role == role }?.path?.takeIf { File(it).isFile }
+        val clip = wish.film?.let { film -> path("source")?.let { Clip(it, film, wish.begin, wish.length) } }
         change(
             Form(
                 wish.model, wish.prompt, wish.negative, wish.shape, wish.quality, wish.seconds, made.seed.takeIf { it >= 0 }, wish.steps, wish.cfg, wish.strength, wish.loras,
-                path("start"), path("end"), wish.pictures.filter { it.role == "reference" && File(it.path).isFile }.map { it.path }, given = wish.like, follow = wish.like != null,
+                path("start"), path("end"), wish.pictures.filter { it.role == "reference" && File(it.path).isFile }.map { it.path }, given = wish.like, follow = wish.like != null, film = clip,
             ),
         )
         shown = made

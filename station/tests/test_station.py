@@ -646,6 +646,17 @@ class Lists(Base):
         here.settle([family])
         self.assertEqual(here.turn, before)
 
+    async def test_apps_only_hear_of_kinds_that_they_know(self):
+        # One word that the app doesn't know, and it can't read the whole list any more.
+        self.own("x/strange.safetensors", "diffusion", None)
+        here = self.station.shelf
+        here.save([{**i, "kind": "CHECKPOINT"} for i in here.items()])
+        here.settle([])
+        self.assertEqual([i["kind"] for i in here.items()], ["OTHER"])
+        item = {"file": "x/more.safetensors", "title": "More", "kind": "CHECKPOINT", "role": "diffusion", "family": None}
+        reply = await self.client.post("/v1/downloads", json={"items": [{"url": "https://huggingface.co/a/b/resolve/main/more.safetensors", "size": 1, "sha256": None, "site": "HUGGING_FACE", "item": item}], "keys": {}})
+        self.assertEqual((reply.status, (await reply.json())["error"]), (409, "The computer doesn't know this kind of file."))
+
 
 class Take(Base):
     async def test_a_file_that_is_here_already_is_used_without_a_copy(self):

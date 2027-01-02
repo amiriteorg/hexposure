@@ -25,6 +25,8 @@ def ask(family, quality="good", **wish):
 
 def build(family, quality="good", loras=(), **more):
     pictures = {"reference": more.pop("reference", []), **{k: more.pop(k) for k in ("start", "end") if k in more}}
+    if family["recipe"].get("needs") == "source":
+        pictures["source"] = "x.mp4"
     parts = {p["role"]: p["role"] + ".safetensors" for p in family["parts"] if p["role"] not in more.pop("without", ())}
     return recipes.build(family["id"], recipes.Job(ask(family, quality, **more), "main.safetensors", parts, list(loras), pictures, family, whole=not family.get("variants")))
 
@@ -81,7 +83,7 @@ class Recipes(unittest.TestCase):
                         )
                         with self.subTest(family=family["id"], quality=quality["id"], start=start, end=end):
                             self.assertEqual(faults(graph), [])
-                            self.assertEqual(len(of(graph, "SaveVideo") + of(graph, "SaveImage")), 1)
+                            self.assertEqual(len(of(graph, "SaveVideo") + of(graph, "SaveImage") + of(graph, "HexposurePutBack")), 1)
 
     def test_every_family_has_a_recipe_and_its_files_are_fixed(self):
         for family in CATALOGUE["families"] + CATALOGUE["tools"]:
@@ -102,7 +104,7 @@ class Recipes(unittest.TestCase):
                 self.assertEqual({"LOADING", "DRAWING"} - set(graph.stages.values()), set())
 
     def test_bernini_changes_a_part_of_a_video(self):
-        family = next(f for f in CATALOGUE["trials"] + CATALOGUE["families"] if f["id"] == "bernini")
+        family = self.family["bernini"]
 
         def change(frames, fps, width=1920, height=1080, quality="good", **wish):
             one = {"id": "1", "video": True, "width": width, "height": height, "frames": frames, "fps": fps, "wish": {"prompt": "No dog.", "seed": 1, "quality": quality, **wish}}
@@ -118,6 +120,8 @@ class Recipes(unittest.TestCase):
         self.assertEqual(of(graph, "FrameInterpolate")[0]["multiplier"], 2)
         self.assertEqual([n["text"].split(" edit")[0].split()[-1] for n in of(graph, "CLIPTextEncode")][0], "video")
         self.assertEqual([set(graph.stages.values()) & {"DRAWING", "REFINING"}], [{"DRAWING", "REFINING"}])
+        self.assertEqual([json.loads(n["loras"]) for n in of(graph, "HexposureLoras")], [[["fast.safetensors", 1.5]], [["fast.safetensors", 3.0]]])
+        self.assertEqual(of(graph, "BasicScheduler")[0]["steps"], 4)
         # Between each two pictures of the model there are as many as the video has, and never more pictures than the model can remember.
         for frames, fps, want in ((49, 24, (2, 25)), (61, 12, (1, 61)), (300, 60, (4, 77)), (1000, 60, (4, 81)), (3, 30, (2, 5)), (1, 30, (2, 5))):
             clip = of(change(frames, fps), "HexposureClip")[0]
@@ -128,6 +132,10 @@ class Recipes(unittest.TestCase):
         graph = change(61, 16, reference=["a.png", "b.png"])
         self.assertIn("with reference", of(graph, "CLIPTextEncode")[0]["text"])
         self.assertLessEqual({"reference_images.reference_image_0", "reference_images.reference_image_1"}, set(of(graph, "BerniniConditioning")[0]))
+
+    def test_older_apps_can_show_every_model(self):
+        # Until 0.3.0 the app read the second length of every video model, without looking whether there is one.
+        self.assertEqual([f["id"] for f in CATALOGUE["families"] if f["makes"] == "video" and len(f["seconds"]) < 2], [])
 
     def test_halves_of_wan(self):
         names = {
