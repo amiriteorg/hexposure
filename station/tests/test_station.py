@@ -88,7 +88,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         for variant in family.get("variants", []):
             self.own("cat/" + variant["id"] + ".safetensors", "diffusion", name, variant["file"]["sha256"])
         for part in family["parts"]:
-            self.own(f"cat/{name}-{part['role']}.safetensors", part["role"], None, part["file"]["sha256"])
+            self.own(f"cat/{name}-{part['role']}{part.get('times', '')}.safetensors", part["role"], None, part["file"]["sha256"])
         return "cat/" + family["variants"][0]["id"] + ".safetensors"
 
     def ask(self, number, family, model, video=False, **wish):
@@ -216,10 +216,12 @@ class Jobs(Base):
         self.assertEqual((made["file"], made["width"], made["height"], made["frames"], made["fps"], made["sound"]), ("v1.mp4", 64, 48, 5, 8, False))
 
     async def test_a_picture_and_a_video_become_larger(self):
-        tool, drawer = self.family("enlarge"), self.family("wan14b_words")
+        drawer = self.family("wan14b_words")
+        for tool in ("enlarge", "enlarge_video"):
+            self.family(tool)
 
         def larger(number, sha, video=False, **more):
-            return {**self.ask(number, "enlarge", drawer, video, given=[{"role": "source", "sha": sha}]), "width": 3840, "height": 2160, "tool": tool, **more}
+            return {**self.ask(number, "enlarge_video" if video else "enlarge", drawer, video, given=[{"role": "source", "sha": sha}]), "width": 3840, "height": 2160, **more}
 
         # A photo that somebody took has no wish.
         sha = hashlib.sha256(png()).hexdigest()
@@ -249,6 +251,17 @@ class Jobs(Base):
         await self.send(larger("v3", sha, True, wish=None))
         await self.until(over("v3"))
         self.assertEqual([f.name for f in (self.home / "input").glob("*.part")], [])
+
+        # It has 64 x 48 pixels. The two files go together, and the one that comes closest is taken.
+        for width, height, times in ((96, 72, 2), (128, 96, 2), (192, 144, 4), (640, 480, 4)):
+            nodes = self.station.work.prepare(larger("v4", sha, True, width=width, height=height)).nodes.values()
+            files = {n["class_type"]: [v for v in n["inputs"].values() if str(v).endswith(".safetensors")] for n in nodes}
+            with self.subTest(width=width):
+                self.assertIn(f"relayvsr-x{times}-", files["UNETLoader"][0])
+                self.assertIn(f"vae{times}-", files["VAELoader"][0])
+        # With one of them on the computer, this one does all.
+        self.station.shelf.remove("cat/relayvsr-x2.safetensors")
+        self.assertIn("relayvsr-x4-", str(self.station.work.prepare(larger("v5", sha, True, width=96, height=72)).nodes))
 
     async def test_videos_that_do_not_work_are_refused_at_once(self):
         for data, said in (

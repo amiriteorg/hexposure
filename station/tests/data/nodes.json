@@ -365,10 +365,6 @@
    "filename_prefix": {
     "type": "STRING",
     "must": true
-   },
-   "together": {
-    "type": "INT",
-    "must": true
    }
   },
   "outputs": [],

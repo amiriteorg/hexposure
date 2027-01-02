@@ -126,17 +126,17 @@ def make(station, family, args):
     })
 
 
-def larger(station, family, args):
+def larger(station, catalogue, args):
     said = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,nb_frames,r_frame_rate", "-of", "json", args.source], capture_output=True, text=True, check=True).stdout
-    about, video = json.loads(said)["streams"][0], Path(args.source).suffix != ".png"
+    about, video = json.loads(said)["streams"][0], Path(args.source).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp")
+    family = next(t for t in catalogue["tools"] if t["takes"] == ("video" if video else "picture"))
     quality = next(q for q in family["qualities"] if q["id"] == args.quality)
     much = math.sqrt(quality["pixels"] / (about["width"] * about["height"]))
     width, height = (round(about[side] * much / 2) * 2 for side in ("width", "height"))
-    model = next(i for i in station.json("/v1/library") if i.get("family") == family["id"] and args.model in (None, i["title"], i["file"]))
     up, down = map(int, about["r_frame_rate"].split("/"))
     send(station, args, {
         "title": Path(args.source).name, "video": video, "width": width, "height": height, "frames": int(about.get("nb_frames") or 1) if video else 1, "fps": round(up / down) if video else 24,
-        "family": family["id"], "model": model["title"], "tool": model["file"], "pictures": [give(station, "source", args.source, "videos" if video else "pictures")], "wish": None,
+        "family": family["id"], "model": family["title"], "pictures": [give(station, "source", args.source, "videos" if video else "pictures")], "wish": None,
     })
 
 
@@ -202,7 +202,7 @@ def main():
     one.add_argument("--steps-too", action="store_true", help="a line for each step")
     one = what.add_parser("larger")
     one.add_argument("source")
-    for name, value in (("quality", "4k"), ("out", "out/station"), ("model", None)):
+    for name, value in (("quality", "4k"), ("out", "out/station")):
         one.add_argument("--" + name, default=value)
     one.add_argument("--steps-too", action="store_true", help="a line for each step")
     args = ask.parse_args()
@@ -216,9 +216,11 @@ def main():
     elif args.what in ("update", "rest"):
         print(station.ask("POST", "/v1/" + args.what, {}).status)
     else:
-        catalogue, family = station.json("/v1/catalogue"), getattr(args, "family", "enlarge")
-        family = next((f for f in catalogue["families"] + catalogue.get("tools", []) if f["id"] == family), None) or sys.exit("the station doesn't know this family")
-        {"get": get, "lora": lora, "make": make, "larger": larger}[args.what](station, family, args)
+        catalogue = station.json("/v1/catalogue")
+        if args.what == "larger":
+            return larger(station, catalogue, args)
+        family = next((f for f in catalogue["families"] + catalogue.get("tools", []) if f["id"] == args.family), None) or sys.exit("the station doesn't know this family")
+        {"get": get, "lora": lora, "make": make}[args.what](station, family, args)
 
 
 if __name__ == "__main__":

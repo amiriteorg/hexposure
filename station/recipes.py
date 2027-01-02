@@ -15,7 +15,6 @@ WAN_NO = (
 # The noise levels that the distilled LTX-2.5 learned, for the first drawing and for the one in the full size.
 LTX_FIRST = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
 LTX_SECOND = "0.85, 0.7250, 0.4219, 0.0"
-TOGETHER = 21  # Pictures of a video that SeedVR2 draws at once.
 
 
 class CantMake(Exception):
@@ -337,14 +336,9 @@ def sdxl(g, job):
 # Finished pictures and videos
 
 def enlarge(g, job):
-    """SeedVR2 draws a picture or video again in one step, in the size that it shall have. ComfyUI's own nodes do it for a picture, and ours for a video."""
+    """SeedVR2 draws a picture again in one step, in the size that it shall have."""
     vae = g.add("VAELoader", "LOADING", vae_name=job.part("vae"))
     unet = model(g, job)
-    if job.video:
-        g.add(
-            "HexposureEnlarge", "DRAWING", model=unet[0], vae=vae[0], video=job.source, width=job.width, height=job.height, seed=job.seed, filename_prefix=job.id, together=TOGETHER,
-        )
-        return
     wanted = g.add("ImageScale", image=picture(g, job, job.source)[0], upscale_method="lanczos", width=job.width, height=job.height, crop="disabled")
     latent = g.add("VAEEncode", "READING", pixels=g.add("SeedVR2Preprocess", resized_images=wanted[0])[0], vae=vae[0])
     both = g.add("SeedVR2Conditioning", "READING", model=unet[0], vae_conditioning=latent[0])
@@ -356,4 +350,13 @@ def enlarge(g, job):
     save_picture(g, job, g.add("SeedVR2PostProcessing", "DECODING", images=images[0], original_resized_images=wanted[0], color_correction_method="lab")[0])
 
 
-RECIPES = {"enlarge": enlarge, "ltx25": ltx25, "wan14b": wan14b, "wan14b_words": wan14b, "zimage": zimage, "krea2": krea2, "qwenedit": qwenedit, "sdxl": sdxl}
+def enlarge_video(g, job):
+    """RelayVSR, through our own node. It does what ComfyUI's nodes for it do, but never has more than a second of the video in memory."""
+    vae = g.add("VAELoader", "LOADING", vae_name=job.part("vae"))
+    g.add("HexposureEnlarge", "DRAWING", model=model(g, job)[0], vae=vae[0], video=job.source, width=job.width, height=job.height, seed=job.seed, filename_prefix=job.id)
+
+
+RECIPES = {
+    "enlarge": enlarge, "enlarge_video": enlarge_video, "ltx25": ltx25, "wan14b": wan14b, "wan14b_words": wan14b, "zimage": zimage, "krea2": krea2, "qwenedit": qwenedit,
+    "sdxl": sdxl,
+}

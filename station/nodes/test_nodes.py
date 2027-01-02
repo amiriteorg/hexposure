@@ -130,49 +130,77 @@ class Nodes(unittest.TestCase):
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-display_rotation:v:0", str(turn), "-i", str(flat), "-map", "0", "-c", "copy", "-video_track_timescale", "9000", str(path)], check=True)
         return path, times
 
-    def redraw(self, count, together, change=lambda picture, piece: picture, **more):
-        """Enlarges a video without a model. Gives back how long the pieces were, the source and the result."""
+    def redraw(self, count, **more):
+        """Enlarges a video without a model. Gives back what the two models got, and the pictures of the result."""
         import av
         import numpy as np
         from hexposure_nodes import enlarge
-        (source, times), to, pieces = self.film("in.mp4", count, **more), Path(self.folder.name) / "out.mp4", []
+        (source, times), to, got = self.film("in.mp4", count, **more), Path(self.folder.name) / "out.mp4", []
 
-        def draw(pictures):
-            pieces.append(len(pictures))
-            return [change(np.repeat(np.repeat(p, 2, 0), 2, 1), len(pieces) - 1).copy() for p in pictures]
+        def level(pictures):
+            return [round((float(p[40:, 40:].mean()) - 20) / 3) for p in pictures]
+
+        class Relay:
+            def begin(self, pictures):
+                got.append(level(pictures))
+
+            def between(self, number, pictures):
+                got.append((number, level(pictures)))
+                return [np.repeat(np.repeat(p, 2, 0), 2, 1) for p in pictures]
 
         high, wide = (64, 48) if more.get("turn") else (48, 64)
-        enlarge.redraw(source, to, wide * 2, high * 2, together, draw)
+        enlarge.redraw(source, to, wide * 2, high * 2, Relay())
         with av.open(str(to)) as file:
             frames = [(f.pts * f.time_base, f.to_ndarray(format="rgb24")) for f in file.decode(video=0)]
         with av.open(str(source)) as a, av.open(str(to)) as b:
             voices = [[bytes(p) for p in f.demux(f.streams.audio[0]) if p.size] if f.streams.audio else None for f in (a, b)]
         self.assertEqual(voices[0], voices[1], "the sound is the same")
         self.assertEqual([t for t, _ in frames], [Fraction(t, 9000) for t in times], "each picture comes when it came before")
-        return pieces, [p for _, p in frames]
+        return got, [p for _, p in frames]
 
     def test_a_video_keeps_all_pictures_their_times_and_its_sound(self):
-        for count, together, want in ((1, 9, [1]), (9, 9, [9]), (10, 9, [9, 9]), (14, 9, [9, 9]), (15, 9, [9, 9, 9]), (40, 21, [21, 21, 21])):
+        from comfy.ldm.wan.model_vsr import relay_keyframes
+        for count in (1, 2, 15, 16, 17, 31, 40):
             with self.subTest(count=count):
-                pieces, pictures = self.redraw(count, together)
-                self.assertEqual(pieces, want)
+                (few, *parts), pictures = self.redraw(count)
+                # The same pictures as in ComfyUI's own nodes, and each part goes from one of them to the next.
+                self.assertEqual(few, relay_keyframes(count))
+                self.assertEqual(parts, [(i, list(range(a, b + 1))) for i, (a, b) in enumerate(zip(few, few[1:] or few))])
                 self.assertEqual(pictures[0].shape, (96, 128, 3))
                 for i, picture in enumerate(pictures):
                     self.assertLess(abs(float(picture[40:, 40:].mean()) - (20 + i * 3)), 2.5, f"picture {i} of {count}")
-        self.redraw(5, 9, sound=False)
+        self.redraw(5, sound=False)
 
-    def test_pieces_go_over_into_each_other(self):
-        pieces, pictures = self.redraw(14, 9, lambda picture, piece: picture * 0 + 60 + 80 * piece)
-        self.assertEqual(pieces, [9, 9])
-        levels = [round(float(p.mean())) for p in pictures]
-        for level, want in zip(levels, [60] * 5 + [76, 92, 108, 124] + [140] * 5):
-            self.assertAlmostEqual(level, want, delta=2)
+    def test_a_second_after_the_other_is_the_same_as_all_at_once(self):
+        """With ComfyUI's real decoder, but with fewer layers and without what it learned."""
+        import torch
+        from comfy.ldm.wan.model_vsr import RelayFlash, relay_keyframes, relay_latent_size
+        from hexposure_nodes.enlarge import Relay
+        torch.set_default_dtype(torch.float32)
+        self.enterContext(torch.inference_mode())
+        for times in (2, 4):
+            net = RelayFlash(times, dim=64, depth=2, num_heads=1, kv_groups=1, hidden_dim=64, head_dim=64)
+            for p in net.parameters():
+                p.data = torch.randn_like(p) * 0.1
+            vae = types.SimpleNamespace(first_stage_model=net, decode=lambda x, vae_options, net=net: net.decode(x, **vae_options).movedim(1, -1))
+            film = (torch.rand(33, 40, 56, 3) * 255).byte()
+            relay = Relay(None, vae, 56 * times, 40 * times, 1)
+            relay.device = torch.device("cpu")
+            relay.drawn = torch.randn(1, 48, 4, *relay_latent_size(40, 56, net.latent_stride))
+            whole = (vae.decode(relay.drawn, {"lq_images": film.float() / 255})[0] * 255).round().byte()
+            keys, parts = relay_keyframes(33), []
+            for i, (a, b) in enumerate(zip(keys, keys[1:])):
+                parts += relay.between(i, list(film[a : b + 1].numpy()))[i > 0 :]
+            with self.subTest(times=times):
+                self.assertEqual(len(parts), 33)
+                self.assertGreater(whole.float().std().item(), 5)
+                self.assertTrue(torch.equal(torch.stack([torch.from_numpy(p) for p in parts]), whole))
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "only ffmpeg's own program can mark a video as turned")
     def test_a_video_from_a_phone_is_upright(self):
         for turn, corner in ((90, (slice(-10, None), slice(0, 10))), (-90, (slice(0, 10), slice(-10, None)))):
             with self.subTest(turn=turn):
-                _, pictures = self.redraw(3, 9, turn=turn)
+                _, pictures = self.redraw(3, turn=turn)
                 self.assertEqual(pictures[0].shape, (128, 96, 3))
                 self.assertGreater(float(pictures[0][corner].mean()), 200)
                 self.assertLess(float(pictures[0].mean()), 40)

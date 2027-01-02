@@ -4,6 +4,7 @@ import asyncio
 import difflib
 import hashlib
 import io
+import math
 import os
 import re
 import shutil
@@ -19,6 +20,7 @@ OVER = ("DONE", "STOPPED", "FAILED")
 IDLE = 600  # Seconds without work after which ComfyUI gives the memory back.
 DAY = 86400
 SHA = re.compile("[0-9a-f]{64}")
+ROOM = 1.15  # A video made twice as large looks better a little larger still than one made four times as large and then smaller.
 SOUNDS = ("aac", "mp3", "ac3", "eac3", "alac", "opus")  # What an MP4 file takes as it is.
 
 
@@ -72,14 +74,19 @@ class Work:
             except recipes.CantMake as e:
                 raise Trouble(str(e)) from None
         family, wish = self.families[ask["family"]], ask.get("wish") or {}
-        # The wish of a finished picture names the model that drew it, and not the one that enlarges it.
-        main = self.shelf.get(ask["tool"] if family["makes"] == "larger" else wish["model"])
+        tool, times = family["makes"] == "larger", None
+        if tool:
+            main, times = self.enlarger(family, ask)
+        else:
+            main = self.shelf.get(wish["model"])
         if not main:
             raise Trouble("This model is no longer on the computer.")
         parts, ours = {}, any(variant["file"]["sha256"] == main.get("sha256") for variant in family.get("variants", []))
         for part in family["parts"]:
             if ours and "extra" in part and part["role"].startswith("fast_"):
                 continue  # Our version has the four steps in it. This is for somebody's own.
+            if part.get("times", times) != times:
+                continue
             have = self.shelf.part(part["file"])
             if have:
                 parts[part["role"]] = name(have)
@@ -89,7 +96,7 @@ class Work:
             low, high = self.halves(main)
             main, parts["high_noise"] = low, high or parts["high_noise"]
         loras = []
-        for use in [] if family["makes"] == "larger" else wish.get("loras") or []:
+        for use in [] if tool else wish.get("loras") or []:
             item = self.shelf.get(use["file"])
             if not item:
                 raise Trouble(f"The LoRA {use['title']} is no longer on the computer.")
@@ -105,6 +112,17 @@ class Work:
             return recipes.build(family["id"], recipes.Job(ask, name(main), parts, loras, pictures, family, whole=main["role"] == "model"))
         except recipes.CantMake as e:
             raise Trouble(str(e)) from None
+
+    def enlarger(self, family, ask):
+        """The file that makes something larger, and how often. Each of those for videos does it only two or four times, so this takes the one that comes
+        closest. The wish of the job names the model that drew the picture, which doesn't matter here."""
+        here = {variant.get("times"): item for variant in family["variants"] if (item := self.shelf.part(variant["file"]))}
+        if len(here) < 2:
+            return next(((item, times) for times, item in here.items()), (None, None))
+        source = next((p["sha"] for p in ask["pictures"] if p["role"] == "source"), None)
+        much = math.sqrt(ask["width"] * ask["height"] / area(self.video(source)))
+        times = min((t for t in here if t * ROOM >= much), default=max(here))
+        return here[times], times
 
     def halves(self, main):
         """Wan 2.2 comes in two files. Of somebody's own version, the other half is the one from the same page."""
@@ -318,6 +336,15 @@ def fingerprint(sha):
 def digest(path):
     with open(path, "rb") as file:
         return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def area(path):
+    """How many pixels each picture of a video has."""
+    import av
+
+    with av.open(str(path)) as file:
+        coder = file.streams.video[0].codec_context
+        return coder.width * coder.height
 
 
 def name(item):
