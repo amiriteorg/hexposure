@@ -18,6 +18,9 @@ from comfy import Stopped
 from lore import Lore
 from shelf import Trouble, keep, kept
 
+sys.path.append(str(Path(__file__).resolve().parent / "nodes" / "hexposure_nodes"))
+import film  # noqa: E402 - our nodes' way to read videos, which needs nothing of ComfyUI
+
 OVER = ("DONE", "STOPPED", "FAILED")
 IDLE = 600  # Seconds without work after which ComfyUI gives the memory back.
 DAY = 86400
@@ -58,7 +61,8 @@ class Work:
         if not family:
             raise Trouble("The computer doesn't know this model. Update Graven there.")
         tool = family["makes"] == "larger"
-        side, pixels, frames = (8192, 9_000_000 if ask["video"] else 34_000_000, 10_000) if tool else (4096, 4_500_000, 1000)
+        changes = family.get("takes") == "video" and not tool
+        side, pixels, frames = (8192, 9_000_000 if ask["video"] else 34_000_000, 10_000) if tool else (4096, 9_000_000 if changes else 4_500_000, 1000)
         if tool and ask["frames"] > frames:
             raise Trouble("This video is too long. Up to 5 minutes work.")
         if not (64 <= ask["width"] <= side and 64 <= ask["height"] <= side and ask["width"] * ask["height"] <= pixels and 1 <= ask["frames"] <= frames and 1 <= ask["fps"] <= 240):
@@ -69,6 +73,8 @@ class Work:
             video = ask["video"] and picture["role"] == "source"
             if not SHA.fullmatch(picture["sha"]) or not (self.video if video else self.picture)(picture["sha"]).is_file():
                 raise Trouble(f"{'The video' if video else 'A picture'} did not arrive on the computer. Try again.")
+        if changes and not 0 <= (wish.get("begin") or 0) < 36_000:
+            raise Trouble("This part of the video doesn't exist.")
         self.prepare(ask)
 
     def prepare(self, ask, text=None):
@@ -135,7 +141,7 @@ class Work:
         # Ours is described by the guide. Somebody's own version can want other words, and its page says which.
         ours = any(variant["file"]["sha256"] == main.get("sha256") for variant in family.get("variants", []))
         about = {"title": family["title"]} if ours else await self.lore.of(main)
-        pictures, said = self.look(ask, given)
+        pictures, said = await asyncio.to_thread(self.look, ask, given)
         what = writer.user(
             plain or "Nothing was written. Look at the picture, and describe what would naturally happen.", loras, (ask["frames"] - 1) / ask["fps"] if ask["video"] else None,
             "wide" if ask["width"] > ask["height"] else "tall" if ask["width"] < ask["height"] else "square", said, about,
@@ -152,14 +158,38 @@ class Work:
 
     def look(self, ask, given):
         """The pictures that the writer sees, and what they are."""
+        references = [p["sha"] + ".png" for p in ask["pictures"] if p["role"] == "reference"][:3]
+        source = next((p["sha"] for p in ask["pictures"] if p["role"] == "source"), None)
+        if ask["video"] and source:
+            some = self.moments(source, float((ask.get("wish") or {}).get("begin") or 0), (ask["frames"] - 1) / ask["fps"])
+            return some + references, f"{len(some)} pictures from the video in their order" + (
+                ", and after them the reference image" if len(references) == 1 else f", and after them {len(references)} reference images" if references else ""
+            )
         if ask["video"]:
             if "start" not in given:
                 return [], ""
             return ([given["start"], given["end"]], "the first and the last picture of the video") if "end" in given else ([given["start"]], "the first picture of the video")
-        references = [p["sha"] + ".png" for p in ask["pictures"] if p["role"] == "reference"][:3]
         if references:
             return references, "the picture to change" + "".join(f", and image {i}" for i in range(2, len(references) + 1))
         return ([given["start"]], "a picture that the new one is drawn over") if "start" in given else ([], "")
+
+    def moments(self, sha, begin, seconds):
+        """The beginning, the middle and the end of a part of a video, as small pictures."""
+        import av
+        from PIL import Image
+
+        wanted, names = [begin, begin + seconds / 2, begin + max(0, seconds - 0.1)], []
+        with av.open(str(self.video(sha))) as file:
+            for frame, at in film.piece(file, begin):
+                if len(names) < 3 and at >= wanted[len(names)] - 0.01:
+                    name = f"{sha}-{len(names)}-{round(at * 1000)}.png"
+                    image = Image.fromarray(film.upright(frame))
+                    image.thumbnail((832, 832))
+                    image.save(self.pictures / name, compress_level=1)
+                    names.append(name)
+                if len(names) == 3:
+                    break
+        return names
 
     async def words(self, ask):
         """Only the writing, for somebody who wants to read it first."""

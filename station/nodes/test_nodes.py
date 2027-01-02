@@ -12,6 +12,7 @@ import types
 import unittest
 from fractions import Fraction
 from pathlib import Path
+from unittest.mock import patch
 
 COMFY = os.environ.get("COMFY")
 
@@ -101,7 +102,7 @@ class Nodes(unittest.TestCase):
 
     # Videos
 
-    def film(self, name, count, sound=True, turn=0):
+    def film(self, name, count, sound=True, turn=0, size=(64, 48)):
         """A video whose pictures are all of another grey, with uneven times as from a phone."""
         import av
         import numpy as np
@@ -109,11 +110,11 @@ class Nodes(unittest.TestCase):
         with av.open(str(path), "w") as file:
             stream = file.add_stream("libx264", rate=25, options={"crf": "1"})
             coder = stream.codec_context
-            coder.width, coder.height, coder.pix_fmt = 64, 48, "yuv420p"
+            coder.width, coder.height, coder.pix_fmt = *size, "yuv420p"
             stream.time_base = coder.time_base = Fraction(1, 9000)
             voice = file.add_stream("aac", rate=48000, layout="mono") if sound else None
             for i in range(count):
-                picture = np.full((48, 64, 3), 20 + i * 3, np.uint8)
+                picture = np.full((size[1], size[0], 3), 20 + i * 3, np.uint8)
                 picture[:8, :8] = 250  # one corner, to see how it is turned
                 frame = av.VideoFrame.from_ndarray(picture, format="rgb24")
                 frame.pts, frame.time_base = i * 360 + i % 3 * 40, Fraction(1, 9000)
@@ -241,6 +242,56 @@ class Nodes(unittest.TestCase):
                 self.assertEqual(pictures[0].shape, (128, 96, 3))
                 self.assertGreater(float(pictures[0][corner].mean()), 200)
                 self.assertLess(float(pictures[0].mean()), 40)
+
+    # Editing
+
+    def edit(self, count, every, start=0.0, change=None, sound=True, between=True):
+        """Takes a piece out of a video, draws something into it, and puts it back. Gives the source, the result, and both of their times."""
+        import av
+        import torch
+        from hexposure_nodes import edit
+        torch.set_default_dtype(torch.float32)
+        source, _ = self.film("in.mp4", 40, sound=sound, size=(320, 240))
+        to = Path(self.folder.name) / "out.mp4"
+        self.enterContext(patch.object(edit.folder_paths, "get_annotated_filepath", str))
+        length = -(-(count - 1) // every // 4) * 4 + 1
+        before, = edit.Clip().run(str(source), start, every, length, 160, 120)
+        self.assertEqual(tuple(before.shape), (length, 120, 160, 3))
+        after = (before + torch.randn_like(before) * 0.01 + 0.01).clamp(0, 1)
+        change(after)
+        if between and every > 1:
+            steps = [torch.lerp(a, b, k / every) for a, b in zip(after, after[1:]) for k in range(every)]
+            after = torch.stack([*steps, after[-1]])
+        edit.put_back(source, to, before, after, start, every, count)
+        films = []
+        for path in (source, to):
+            with av.open(str(path)) as file:
+                films.append([(float(f.pts * f.time_base), f.to_ndarray(format="rgb24").astype(float)) for f in file.decode(video=0)])
+        with av.open(str(to)) as file:
+            heard = sum(1 for _ in file.decode(file.streams.audio[0])) if file.streams.audio else None
+        return *films, heard
+
+    def test_only_what_changed_goes_into_the_video(self):
+        def red(pictures):
+            pictures[:, 40:80, 60:100] = pictures.new_tensor([0.9, 0.1, 0.1])
+
+        for count, every, start, between in ((25, 1, 0.0, True), (24, 2, 0.4, True), (17, 4, 0.2, True), (17, 4, 0.2, False)):
+            with self.subTest(count=count, every=every, start=start, between=between):
+                source, result, heard = self.edit(count, every, start, red, between=between)
+                first = next(i for i, (t, _) in enumerate(source) if t >= start - 0.002)
+                self.assertEqual(len(result), count)
+                self.assertGreater(heard, 0)
+                for (then, old), (now, new) in zip(source[first:], result):
+                    self.assertAlmostEqual(then - source[first][0], now, places=3)
+                    self.assertLess(abs(new[100:140, 140:180] - [230, 26, 26]).mean(), 12, "the new thing is there")
+                    self.assertLess(abs(new[:, :80] - old[:, :80]).mean(), 1.5, "everything else is as it was")
+                    self.assertLess(abs(new[200:] - old[200:]).mean(), 1.5)
+
+    def test_a_new_style_changes_all_of_it(self):
+        source, result, heard = self.edit(9, 1, 0.0, lambda pictures: pictures.copy_(1 - pictures), sound=False)
+        self.assertEqual((len(result), heard), (9, None))
+        for (_, old), (_, new) in zip(source, result):
+            self.assertLess(abs(new - (255 - old))[20:-20, 20:-20].mean(), 6)
 
 
 if __name__ == "__main__":

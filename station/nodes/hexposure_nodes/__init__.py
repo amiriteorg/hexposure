@@ -12,6 +12,7 @@ import folder_paths
 import torch
 from comfy.patcher_extension import PatcherInjection
 
+from .edit import Clip, PutBack
 from .enlarge import Enlarge
 
 PIECE = 1024  # So many of the picture's parts at a time. LTX's widest layer has 1.1 GB of results in Full HD, and all at once would need that again.
@@ -128,5 +129,8 @@ def linear(model, key):
     return layer if hasattr(layer, "in_features") and hasattr(layer, "out_features") else None
 
 
-NODE_CLASS_MAPPINGS = {"HexposureLoras": Loras, "HexposureEnlarge": Enlarge}
-NODE_DISPLAY_NAME_MAPPINGS = {"HexposureLoras": "LoRAs beside the model (Graven)", "HexposureEnlarge": "Enlarge a video (Graven)"}
+NODE_CLASS_MAPPINGS = {"HexposureLoras": Loras, "HexposureEnlarge": Enlarge, "HexposureClip": Clip, "HexposurePutBack": PutBack}
+NODE_DISPLAY_NAME_MAPPINGS = {
+    "HexposureLoras": "LoRAs beside the model (Graven)", "HexposureEnlarge": "Enlarge a video (Graven)",
+    "HexposureClip": "A piece of a video (Graven)", "HexposurePutBack": "Put the changes back into the video (Graven)",
+}

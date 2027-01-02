@@ -40,7 +40,9 @@ def faults(graph):
         for key, value in node["inputs"].items():
             what = known["inputs"].get(key.split(".")[0])
             # A dot leads into a choice that has settings of its own.
-            if "." in key or what is None:
+            if what and what["type"] == "COMFY_AUTOGROW_V3":
+                used.add(value[0])  # As many as somebody gives.
+            elif "." in key or what is None:
                 if what is None and not (node["class_type"] == "TextEncodeQwenImageEditPlus" and key.startswith("image")):
                     found.append(f"{node['class_type']} has no input {key}")
             elif isinstance(value, list):
@@ -98,6 +100,34 @@ class Recipes(unittest.TestCase):
                 self.assertEqual(faults(graph), [])
                 self.assertEqual(len(of(graph, "HexposureEnlarge")), video)
                 self.assertEqual({"LOADING", "DRAWING"} - set(graph.stages.values()), set())
+
+    def test_bernini_changes_a_part_of_a_video(self):
+        family = next(f for f in CATALOGUE["trials"] + CATALOGUE["families"] if f["id"] == "bernini")
+
+        def change(frames, fps, width=1920, height=1080, quality="good", **wish):
+            one = {"id": "1", "video": True, "width": width, "height": height, "frames": frames, "fps": fps, "wish": {"prompt": "No dog.", "seed": 1, "quality": quality, **wish}}
+            parts = {p["role"]: p["role"] + ".safetensors" for p in family["parts"]}
+            graph = recipes.build("bernini", recipes.Job(one, "main.safetensors", parts, [], {"source": "x.mp4", "reference": wish.pop("reference", [])}, family))
+            self.assertEqual(faults(graph), [])
+            return graph
+
+        graph = change(150, 30, begin=2.5)
+        clip, back, given = (of(graph, k)[0] for k in ("HexposureClip", "HexposurePutBack", "BerniniConditioning"))
+        self.assertEqual((clip["start"], clip["every"], clip["length"], clip["width"], clip["height"]), (2.5, 2, 77, 848, 480))
+        self.assertEqual((back["start"], back["every"], given["length"]), (2.5, 2, 77))
+        self.assertEqual(of(graph, "FrameInterpolate")[0]["multiplier"], 2)
+        self.assertEqual([n["text"].split(" edit")[0].split()[-1] for n in of(graph, "CLIPTextEncode")][0], "video")
+        self.assertEqual([set(graph.stages.values()) & {"DRAWING", "REFINING"}], [{"DRAWING", "REFINING"}])
+        # Between each two pictures of the model there are as many as the video has, and never more pictures than the model can remember.
+        for frames, fps, want in ((49, 24, (2, 25)), (61, 12, (1, 61)), (300, 60, (4, 77)), (1000, 60, (4, 81)), (3, 30, (2, 5)), (1, 30, (2, 5))):
+            clip = of(change(frames, fps), "HexposureClip")[0]
+            self.assertEqual((clip["every"], clip["length"]), want, f"{frames} at {fps}")
+        self.assertEqual(of(change(61, 16), "FrameInterpolate"), [])
+        clip = of(change(61, 16, 1080, 1920), "HexposureClip")[0]
+        self.assertEqual((clip["width"], clip["height"]), (480, 848))
+        graph = change(61, 16, reference=["a.png", "b.png"])
+        self.assertIn("with reference", of(graph, "CLIPTextEncode")[0]["text"])
+        self.assertLessEqual({"reference_images.reference_image_0", "reference_images.reference_image_1"}, set(of(graph, "BerniniConditioning")[0]))
 
     def test_halves_of_wan(self):
         names = {

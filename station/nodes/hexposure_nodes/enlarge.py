@@ -12,10 +12,12 @@ import comfy.utils
 import folder_paths
 import numpy as np
 import torch
-from av.video.reformatter import ColorPrimaries, ColorRange, Colorspace, ColorTrc
+from av.video.reformatter import ColorRange, Colorspace
 from comfy.ldm.wan.model_vsr import RELAY_KEYFRAME_INTERVAL as APART
 from comfy.ldm.wan.model_vsr import relay_latent_size
 from PIL import Image
+
+from .film import paint, upright
 
 MOST = 700_000  # Dots of a picture that the models get, where the result doesn't need more.
 TOGETHER, BEFORE = 40, 4  # How many pictures the large model draws at once, and how many of those before it sees again. 40 are 25 seconds.
@@ -189,16 +191,3 @@ def redraw(source, to, width, height, relay):
         if times:
             draw()
         made.mux(out.encode(None))
-
-
-def upright(frame):
-    """A picture as bytes in RGB. Phones store a video as the camera lies, and write beside it how to turn it."""
-    # Without a mark, small videos have the colours of television before HD. 6 is another number for the same.
-    space = {6: Colorspace.ITU601, 2: Colorspace.ITU709 if min(frame.width, frame.height) >= 720 else Colorspace.ITU601}.get(frame.colorspace, frame.colorspace)
-    picture = frame.to_ndarray(format="rgb24", src_colorspace=space, dst_color_range=ColorRange.JPEG)
-    return np.ascontiguousarray(np.rot90(picture, round(frame.rotation / 90) % 4))
-
-
-def paint(what):
-    """Says which colours these are: the usual ones of HD video."""
-    what.color_primaries, what.color_trc, what.colorspace, what.color_range = ColorPrimaries.BT709, ColorTrc.IEC61966_2_1, 1, ColorRange.MPEG

@@ -1042,9 +1042,15 @@
     "sizeStep": 16,
     "frameStep": 4,
     "fps": 16,
-    "needs": "source"
+    "needs": "source",
+    "most": 81
    },
    "qualities": [
+    {
+     "id": "quick",
+     "title": "Quick",
+     "pixels": 235520
+    },
     {
      "id": "good",
      "title": "Good",

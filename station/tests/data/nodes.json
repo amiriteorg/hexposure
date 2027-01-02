@@ -1,4 +1,93 @@
 {
+ "BasicScheduler": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "scheduler": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "simple",
+     "sgm_uniform",
+     "karras",
+     "exponential",
+     "ddim_uniform",
+     "beta",
+     "normal",
+     "linear_quadratic",
+     "kl_optimal"
+    ]
+   },
+   "steps": {
+    "type": "INT",
+    "must": true
+   },
+   "denoise": {
+    "type": "FLOAT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "SIGMAS"
+  ],
+  "end": false
+ },
+ "BerniniConditioning": {
+  "inputs": {
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   },
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "length": {
+    "type": "INT",
+    "must": true
+   },
+   "batch_size": {
+    "type": "INT",
+    "must": true
+   },
+   "source_video": {
+    "type": "IMAGE",
+    "must": false
+   },
+   "reference_video": {
+    "type": "IMAGE",
+    "must": false
+   },
+   "reference_images": {
+    "type": "COMFY_AUTOGROW_V3",
+    "must": false
+   },
+   "ref_max_size": {
+    "type": "INT",
+    "must": false
+   }
+  },
+  "outputs": [
+   "CONDITIONING",
+   "CONDITIONING",
+   "LATENT"
+  ],
+  "end": false
+ },
  "CFGNorm": {
   "inputs": {
    "model": {
@@ -336,6 +425,38 @@
   ],
   "end": false
  },
+ "HexposureClip": {
+  "inputs": {
+   "video": {
+    "type": "STRING",
+    "must": true
+   },
+   "start": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "every": {
+    "type": "INT",
+    "must": true
+   },
+   "length": {
+    "type": "INT",
+    "must": true
+   },
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
  "HexposureEnlarge": {
   "inputs": {
    "model": {
@@ -385,6 +506,40 @@
    "MODEL"
   ],
   "end": false
+ },
+ "HexposurePutBack": {
+  "inputs": {
+   "before": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "after": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "video": {
+    "type": "STRING",
+    "must": true
+   },
+   "start": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "every": {
+    "type": "INT",
+    "must": true
+   },
+   "count": {
+    "type": "INT",
+    "must": true
+   },
+   "filename_prefix": {
+    "type": "STRING",
+    "must": true
+   }
+  },
+  "outputs": [],
+  "end": true
  },
  "ImageCropV2": {
   "inputs": {
@@ -988,6 +1143,51 @@
   },
   "outputs": [
    "NOISE"
+  ],
+  "end": false
+ },
+ "SamplerCustom": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "add_noise": {
+    "type": "BOOLEAN",
+    "must": true
+   },
+   "noise_seed": {
+    "type": "INT",
+    "must": true
+   },
+   "cfg": {
+    "type": "FLOAT",
+    "must": true
+   },
+   "positive": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "negative": {
+    "type": "CONDITIONING",
+    "must": true
+   },
+   "sampler": {
+    "type": "SAMPLER",
+    "must": true
+   },
+   "sigmas": {
+    "type": "SIGMAS",
+    "must": true
+   },
+   "latent_image": {
+    "type": "LATENT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "LATENT",
+   "LATENT"
   ],
   "end": false
  },
@@ -1625,6 +1825,23 @@
   },
   "outputs": [
    "IMAGE"
+  ],
+  "end": false
+ },
+ "SplitSigmas": {
+  "inputs": {
+   "sigmas": {
+    "type": "SIGMAS",
+    "must": true
+   },
+   "step": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "SIGMAS",
+   "SIGMAS"
   ],
   "end": false
  },

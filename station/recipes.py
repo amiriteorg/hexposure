@@ -5,6 +5,7 @@ app and returns ComfyUI's list of nodes, together with what each slow node is do
 """
 
 import json
+import math
 import re
 
 SHAKY = "pc game, console game, video game, cartoon, childish, ugly"
@@ -58,6 +59,7 @@ class Job:
         self.recipe = family["recipe"]
         quality = next((q for q in family["qualities"] if q["id"] == wish.get("quality")), family["qualities"][0])
         self.two_passes = quality.get("secondPass", False)
+        self.pixels, self.begin = quality["pixels"], float(wish.get("begin") or 0)  # Of a video that somebody gives: how large the model sees it, and from where on.
         self.steps = wish.get("steps") or quality.get("steps") or self.recipe["steps"]
         self.cfg = wish["cfg"] if wish.get("cfg") is not None else self.recipe.get("cfg", 1.0)
         # `whole` is a file that holds the text model and the picture decoder too. A LoRA is its file, its weight and the name that its maker gave it.
@@ -257,6 +259,50 @@ def wan14b(g, job):
     save_video(g, job, images[0], fps)
 
 
+TASKS = {False: "You are a helpful assistant specialized in video editing. ", True: "You are a helpful assistant specialized in video editing with reference. "}
+
+
+def bernini(g, job):
+    """Bernini changes a video that somebody gives, and our own nodes put only the change into it. Both halves of the model read the source beside what they draw."""
+    if not job.source:
+        raise CantMake("This model needs a video to change.")
+    # It learned at 16 pictures a second. From a video with 30 it gets every second one, and RIFE draws those between.
+    every = max(1, round(job.fps / job.recipe["fps"]))
+    length = min(job.recipe["most"], math.ceil(max(1, job.frames - 1) / every / 4) * 4 + 1)
+    width, height = near(job.pixels, job.width / job.height, job.recipe["sizeStep"])
+    clip = g.add("CLIPLoader", "LOADING", clip_name=job.part("t5xxl"), type="wan", device="default")
+    vae = g.add("VAELoader", "LOADING", vae_name=job.part("vae"))
+    film = g.add("HexposureClip", "READING", video=job.source, start=job.begin, every=every, length=length, width=width, height=height)
+    shown = {f"reference_images.reference_image_{i}": picture(g, job, name)[0] for i, name in enumerate(job.references[:8])}
+    yes = g.add("CLIPTextEncode", "READING", clip=clip[0], text=TASKS[bool(shown)] + job.prompt)
+    no = g.add("CLIPTextEncode", "READING", clip=clip[0], text=job.negative or WAN_NO)
+    given = g.add(
+        "BerniniConditioning", "READING", positive=yes[0], negative=no[0], vae=vae[0], width=width, height=height, length=length, batch_size=1,
+        source_video=film[0], ref_max_size=max(width, height), **shown,
+    )
+
+    def one(name, which):
+        return g.add("ModelSamplingSD3", model=model(g, job, name, which, beside=True, fast=job.parts.get("fast_" + which))[0], shift=5.0)
+
+    low = one(None, "low")
+    sigmas = g.add("SplitSigmas", sigmas=g.add("BasicScheduler", model=low[0], scheduler="simple", steps=job.steps, denoise=1.0)[0], step=max(1, job.steps // 2))
+    both = dict(cfg=job.cfg, positive=given[0], negative=given[1], sampler=g.add("KSamplerSelect", sampler_name="euler")[0])
+    first = g.add("SamplerCustom", "DRAWING", model=one(job.part("high_noise"), "high")[0], add_noise=True, noise_seed=job.seed, sigmas=sigmas[0], latent_image=given[2], **both)
+    second = g.add("SamplerCustom", "REFINING", model=low[0], add_noise=False, noise_seed=job.seed, sigmas=sigmas[1], latent_image=first[0], **both)
+    images = g.add("VAEDecode", "DECODING", samples=second[0], vae=vae[0])
+    if every > 1 and "between" in job.parts:
+        images = g.add("FrameInterpolate", "DECODING", interp_model=g.add("FrameInterpolationModelLoader", "LOADING", model_name=job.part("between"))[0], images=images[0], multiplier=every)
+    g.add("HexposurePutBack", "DECODING", before=film[0], after=images[0], video=job.source, start=job.begin, every=every, count=job.frames, filename_prefix=job.id)
+
+
+def near(pixels, ratio, step):
+    """A size that a model can draw, with about so many dots and the shape that comes closest."""
+    def off(size):
+        return abs(math.log(size[0] / size[1] / ratio)) * 6 + abs(math.log(size[0] * size[1] / pixels))
+    middle = math.sqrt(pixels / ratio) / step
+    return min(((max(1, round(n * ratio)) * step, n * step) for n in range(max(1, int(middle * 0.85)), int(middle * 1.15) + 2)), key=off)
+
+
 # Pictures
 
 def from_picture(g, job, vae, empty):
@@ -354,6 +400,6 @@ def enlarge_video(g, job):
 
 
 RECIPES = {
-    "enlarge": enlarge, "enlarge_video": enlarge_video, "ltx25": ltx25, "wan14b": wan14b, "wan14b_words": wan14b, "zimage": zimage, "krea2": krea2, "qwenedit": qwenedit,
+    "bernini": bernini, "enlarge": enlarge, "enlarge_video": enlarge_video, "ltx25": ltx25, "wan14b": wan14b, "wan14b_words": wan14b, "zimage": zimage, "krea2": krea2, "qwenedit": qwenedit,
     "sdxl": sdxl,
 }

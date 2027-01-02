@@ -5,6 +5,7 @@
     tools/ask.py ADDRESS get FAMILY [VARIANT] [--extra ROLE]      download a model of the station's list
     tools/ask.py ADDRESS lora FAMILY maker/name/file.safetensors  download a LoRA from Hugging Face
     tools/ask.py ADDRESS make FAMILY "words" [--quality good] [--seconds 5] [--shape 16:9] [--start a.png] [--out folder] [...]
+    tools/ask.py ADDRESS make bernini "words" --video a.mp4 [--begin 2.5] [--seconds 5] [...]   changes a part of a video; needs ffprobe
     tools/ask.py ADDRESS larger photo.png [--quality 4k] [--out folder]   a picture or video in a larger size; needs ffprobe
 """
 
@@ -112,30 +113,41 @@ def make(station, family, args):
     width, height = (max(step, round(v / step) * step) for v in (math.sqrt(quality["pixels"] * ratio), math.sqrt(quality["pixels"] / ratio)))
     fps, video = family["recipe"].get("fps", 24), family["makes"] == "video"
     frames = round(args.seconds * fps / family["recipe"]["frameStep"]) * family["recipe"]["frameStep"] + 1 if video else 1
-    pictures = [give(station, role, path) for role, path in [("start", args.start), ("end", args.end), *(("reference", r) for r in args.reference)] if path]
+    wish_more = {}
+    if args.video:
+        about = look(args.video)
+        width, height, fps, video = about["width"], about["height"], about["fps"], True
+        frames, wish_more = min(round(args.seconds * fps), about["frames"] - round(args.begin * fps)), {"begin": args.begin}
+    pictures = [give(station, "source", args.video, "videos")] if args.video else []
+    pictures += [give(station, role, path) for role, path in [("start", args.start), ("end", args.end), *(("reference", r) for r in args.reference)] if path]
     loras = []
     for one in args.lora:
         name, _, weight = one.partition("=")
         item = next(i for i in library if i["kind"] == "LORA" and name.lower() in (i["title"] + i["file"]).lower())
         loras.append({"file": item["file"], "title": item["title"], "weight": float(weight or 1)})
     graph = json.loads(Path(args.graph).read_text()) if args.graph else None
-    wish = {"family": family["id"], "model": model["file"], "prompt": args.words, "negative": args.negative, "quality": quality["id"], "seed": args.seed, "steps": args.steps, "loras": loras, "improve": args.improve}
+    wish = {"family": family["id"], "model": model["file"], "prompt": args.words, "negative": args.negative, "quality": quality["id"], "seed": args.seed, "steps": args.steps, "loras": loras, "improve": args.improve, **wish_more}
     send(station, args, {
         "title": args.words[:60], "video": video, "width": width, "height": height, "frames": frames, "fps": fps, "family": family["id"], "model": model["title"],
         "pictures": pictures, "wish": wish, **({"graph": graph} if graph else {}),
     })
 
 
+def look(path):
+    said = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,nb_frames,avg_frame_rate", "-of", "json", path], capture_output=True, text=True, check=True).stdout
+    about = json.loads(said)["streams"][0]
+    up, down = map(int, about["avg_frame_rate"].split("/"))
+    return {"width": about["width"], "height": about["height"], "frames": int(about.get("nb_frames") or 1), "fps": round(up / down) if down else 24}
+
+
 def larger(station, catalogue, args):
-    said = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,nb_frames,r_frame_rate", "-of", "json", args.source], capture_output=True, text=True, check=True).stdout
-    about, video = json.loads(said)["streams"][0], Path(args.source).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp")
+    about, video = look(args.source), Path(args.source).suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp")
     family = next(t for t in catalogue["tools"] if t["takes"] == ("video" if video else "picture"))
     quality = next(q for q in family["qualities"] if q["id"] == args.quality)
     much = math.sqrt(quality["pixels"] / (about["width"] * about["height"]))
     width, height = (round(about[side] * much / 2) * 2 for side in ("width", "height"))
-    up, down = map(int, about["r_frame_rate"].split("/"))
     send(station, args, {
-        "title": Path(args.source).name, "video": video, "width": width, "height": height, "frames": int(about.get("nb_frames") or 1) if video else 1, "fps": round(up / down) if video else 24,
+        "title": Path(args.source).name, "video": video, "width": width, "height": height, "frames": about["frames"] if video else 1, "fps": about["fps"] if video else 24,
         "family": family["id"], "model": family["title"], "pictures": [give(station, "source", args.source, "videos" if video else "pictures")], "wish": None,
     })
 
@@ -192,10 +204,11 @@ def main():
     one = what.add_parser("make")
     one.add_argument("family")
     one.add_argument("words")
-    for name, value in (("quality", "good"), ("shape", "16:9"), ("negative", ""), ("out", "out/station"), ("model", None), ("start", None), ("end", None), ("graph", None)):
+    for name, value in (("quality", "good"), ("shape", "16:9"), ("negative", ""), ("out", "out/station"), ("model", None), ("start", None), ("end", None), ("graph", None), ("video", None)):
         one.add_argument("--" + name, default=value)
     for name, value in (("seconds", 5), ("seed", 7), ("steps", None)):
         one.add_argument("--" + name, type=int, default=value)
+    one.add_argument("--begin", type=float, default=0.0, help="from which second of the video on")
     one.add_argument("--reference", action="append", default=[])
     one.add_argument("--lora", action="append", default=[], metavar="NAME=WEIGHT")
     one.add_argument("--plain", dest="improve", action="store_false", help="draw from exactly these words")
@@ -219,7 +232,7 @@ def main():
         catalogue = station.json("/v1/catalogue")
         if args.what == "larger":
             return larger(station, catalogue, args)
-        family = next((f for f in catalogue["families"] + catalogue.get("tools", []) if f["id"] == args.family), None) or sys.exit("the station doesn't know this family")
+        family = next((f for f in catalogue["families"] + catalogue.get("tools", []) + catalogue.get("trials", []) if f["id"] == args.family), None) or sys.exit("the station doesn't know this family")
         {"get": get, "lora": lora, "make": make}[args.what](station, family, args)
 
 

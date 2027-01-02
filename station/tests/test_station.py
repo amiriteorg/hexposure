@@ -391,6 +391,26 @@ class Words(Base):
         await self.send(self.ask("j1", "zimage", self.model, words="A black cat on a wall."))
         self.assertEqual((await self.until(over("j1")))[-1]["ready"][0]["words"], "A black cat on a wall.")
 
+    async def test_of_a_video_it_sees_three_moments(self):
+        self.helper()
+        model, data = self.family("bernini"), film()
+        sha, shown = hashlib.sha256(data).hexdigest(), hashlib.sha256(png()).hexdigest()
+        await self.client.put(f"/v1/videos/{sha}", data=data)
+        await self.client.put(f"/v1/pictures/{shown}", data=png())
+        given = [{"role": "source", "sha": sha}, {"role": "reference", "sha": shown}]
+        with patch.object(recipes, "write", wraps=recipes.write) as write:
+            reply = await self.client.post("/v1/words", json={**self.ask("w1", "bernini", model, True, given=given), "frames": 4})
+            self.assertEqual(reply.status, 200, await reply.text())
+        _, system, told, pictures, _ = write.call_args.args
+        self.assertIn("instructions for Bernini", system)
+        self.assertIn("pictures from the video in their order, and after them the reference image", told)
+        self.assertEqual(pictures[-1], shown + ".png")
+        self.assertGreater(len(pictures), 1)
+        for name in pictures:
+            self.assertTrue((self.home / "input" / name).exists(), name)
+        self.assertEqual((await self.send({**self.ask("v1", "bernini", model, True, given=given, begin=-3)}, 409))["error"], "This part of the video doesn't exist.")
+        self.assertIn("needs a video", (await self.send(self.ask("v1", "bernini", model, True), 409))["error"])
+
     async def test_what_the_page_of_a_lora_says_is_used(self):
         self.helper()
         use = self.lora()
