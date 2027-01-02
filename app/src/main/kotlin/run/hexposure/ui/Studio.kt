@@ -15,6 +15,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.File
+import kotlin.math.abs
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -71,6 +72,9 @@ val Family.mode: Mode get() = when {
     video -> Mode.VIDEO
     else -> Mode.PICTURE
 }
+
+/** How something was before it changed: a piece of a video, or a picture. */
+data class Once(val clip: Clip? = null, val picture: String? = null)
 
 /** What is missing before something can be made. */
 sealed interface Ask {
@@ -235,10 +239,13 @@ class Studio(application: Application) : AndroidViewModel(application) {
     val trial: Made? get() = shown?.takeIf { film != null && form.first?.path == app.gallery.file(it).path }
 
     /** What a changed video or picture was before, as long as it is still there. */
-    fun before(made: Made): Clip? {
+    fun before(made: Made): Once? {
         val wish = made.wish ?: return null
-        val path = wish.pictures.firstOrNull { it.role == "source" }?.path?.takeIf { File(it).isFile } ?: return null
-        return Clip(path, wish.film ?: return null, wish.begin, if (made.video) made.frames / maxOf(1, made.fps).toDouble() else 0.0)
+        fun path(vararg roles: String) = wish.pictures.firstOrNull { it.role in roles }?.path?.takeIf { File(it).isFile }
+        wish.film?.let { film -> return path("source")?.let { Once(clip = Clip(it, film, wish.begin, if (made.video) made.frames / maxOf(1, made.fps).toDouble() else 0.0)) } }
+        // Only where it lies under the new one line by line.
+        val shape = wish.like?.takeIf { !made.video } ?: return null
+        return path("reference", "start")?.takeIf { abs(shape.ratio / (made.width.toDouble() / made.height) - 1) < 0.04 }?.let { Once(picture = it) }
     }
 
     private fun draft(of: Place): Form = app.settings.draft(of.key)?.let { runCatching { Catalogue.json.decodeFromString(Form.serializer(), it) }.getOrNull() } ?: Form()

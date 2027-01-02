@@ -53,7 +53,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import run.hexposure.App
 import run.hexposure.core.Film
-import run.hexposure.data.Clip
 import run.hexposure.engine.Made
 
 /** What can be seen behind the words. */
@@ -63,7 +62,7 @@ private sealed interface Scene { val ratio: Float }
 private class Sketch(val picture: Bitmap, val blur: Dp) : Scene { override val ratio = picture.width.toFloat() / picture.height }
 
 /** A picture from a file. `film` is the video that belongs to it. */
-private data class Still(val path: String, override val ratio: Float, val film: String? = null, val label: String? = null, val piece: Pair<Double, Double>? = null, val source: Clip? = null) : Scene
+private data class Still(val path: String, override val ratio: Float, val film: String? = null, val label: String? = null, val piece: Pair<Double, Double>? = null, val source: Once? = null) : Scene
 
 /**
  * The picture that fills the first screen: what is being made, what somebody gave, or what was made last. `floor` is where the words begin, and the picture

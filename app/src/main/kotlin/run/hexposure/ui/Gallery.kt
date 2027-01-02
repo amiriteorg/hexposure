@@ -94,7 +94,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import run.hexposure.core.Fit
 import run.hexposure.core.Search
-import run.hexposure.data.Clip
 import run.hexposure.data.Pictures
 import run.hexposure.data.Sources
 import run.hexposure.engine.Made
@@ -328,15 +327,16 @@ fun Film(
 
 /** A result, and under the same finger what it was made from, at the same moment. Both are ready, so that one takes the place of the other at once. */
 @Composable
-fun Changed(source: Clip?, before: Boolean, tap: Boolean, muted: Boolean, at: () -> Float, tell: (Float) -> Unit, path: String, onTap: () -> Unit = {}) {
+fun Changed(once: Once?, before: Boolean, tap: Boolean, muted: Boolean, at: () -> Float, tell: (Float) -> Unit, path: String, onTap: () -> Unit = {}) {
+    val source = once?.clip
     Film(path, Modifier.fillMaxSize(), muted = muted || before, tap = tap, tell = if (source != null) { { if (!before) tell(it) } } else null, onTap = onTap)
     if (source != null) Film(source.path, Modifier.fillMaxSize(), muted = muted || !before, tap = false, piece = source.begin to source.end, on = before, from = { source.begin.toFloat() + at() })
 }
 
-/** How a picture was that comes from a video. */
+/** How a picture was. It may come from a video. */
 @Composable
-fun Was(source: Clip, before: Boolean) {
-    val still by produceState<String?>(null, source.path, source.begin) { value = withContext(Dispatchers.IO) { runCatching { Sources.still(source) }.getOrNull() } }
+fun Was(once: Once, before: Boolean) {
+    val still by produceState(once.picture, once) { value = once.picture ?: withContext(Dispatchers.IO) { runCatching { once.clip?.let(Sources::still) }.getOrNull() } }
     still?.let { path -> val picture = photo(path, 1100); if (before && picture != null) Show(picture, Modifier.fillMaxSize(), ContentScale.Crop, "How it was") }
 }
 
