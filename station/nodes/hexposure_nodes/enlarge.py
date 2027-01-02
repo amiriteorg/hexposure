@@ -75,7 +75,10 @@ class Relay:
         """All pictures from one that the large model drew to the next one, with both of them."""
         with silence():
             out = self.vae.decode(self.drawn[:, :, number : number + 2], vae_options={"lq_images": self.given(pictures)})
-        return [(fit(one, self.size, self.device) * 255).round_().byte().cpu().numpy() for one in out.reshape(-1, *out.shape[-3:])]
+        return [
+            (colours(fit(one, self.size, self.device), fit(source, source.shape[:2], self.device)) * 255).round_().byte().cpu().numpy()
+            for one, source in zip(out.reshape(-1, *out.shape[-3:]), pictures, strict=True)
+        ]
 
 
 def fit(picture, size, device):
@@ -84,6 +87,14 @@ def fit(picture, size, device):
     if picture.shape[:2] == size:
         return picture
     return torch.nn.functional.interpolate(picture.movedim(-1, 0)[None], size, mode="bicubic", antialias=True)[0].clamp_(0, 1).movedim(0, -1)
+
+
+def colours(picture, source):
+    """RelayVSR makes everything a little brighter. Each area of 16 x 16 dots gets the average colour back that it had, and keeps its new details."""
+    picture, source = (p.movedim(-1, 0)[None] for p in (picture, source))
+    few = [max(1, n // 16) for n in source.shape[-2:]]
+    off = torch.nn.functional.interpolate(source, few, mode="area") - torch.nn.functional.interpolate(picture, few, mode="area")
+    return (picture + torch.nn.functional.interpolate(off, picture.shape[-2:], mode="bilinear"))[0].clamp_(0, 1).movedim(0, -1)
 
 
 @contextlib.contextmanager

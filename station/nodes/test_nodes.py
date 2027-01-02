@@ -175,7 +175,7 @@ class Nodes(unittest.TestCase):
         """With ComfyUI's real decoder, but with fewer layers and without what it learned."""
         import torch
         from comfy.ldm.wan.model_vsr import RelayFlash, relay_keyframes, relay_latent_size
-        from hexposure_nodes.enlarge import Relay
+        from hexposure_nodes.enlarge import Relay, colours
         torch.set_default_dtype(torch.float32)
         self.enterContext(torch.inference_mode())
         for times in (2, 4):
@@ -187,7 +187,8 @@ class Nodes(unittest.TestCase):
             relay = Relay(None, vae, 56 * times, 40 * times, 1)
             relay.device = torch.device("cpu")
             relay.drawn = torch.randn(1, 48, 4, *relay_latent_size(40, 56, net.latent_stride))
-            whole = (vae.decode(relay.drawn, {"lq_images": film.float() / 255})[0] * 255).round().byte()
+            whole = vae.decode(relay.drawn, {"lq_images": film.float() / 255})[0]
+            whole = torch.stack([(colours(a, b / 255) * 255).round().byte() for a, b in zip(whole, film.float())])
             keys, parts = relay_keyframes(33), []
             for i, (a, b) in enumerate(zip(keys, keys[1:])):
                 parts += relay.between(i, list(film[a : b + 1].numpy()))[i > 0 :]
@@ -195,6 +196,15 @@ class Nodes(unittest.TestCase):
                 self.assertEqual(len(parts), 33)
                 self.assertGreater(whole.float().std().item(), 5)
                 self.assertTrue(torch.equal(torch.stack([torch.from_numpy(p) for p in parts]), whole))
+
+    def test_the_colours_stay(self):
+        import torch
+        from hexposure_nodes.enlarge import colours
+        source = torch.rand(6, 10, 3).repeat_interleave(16, 0).repeat_interleave(16, 1) * 0.6 + 0.2
+        fine = (torch.arange(320) % 2 * 0.1 - 0.05)[:, None]
+        large = source.repeat_interleave(2, 0).repeat_interleave(2, 1)
+        got = colours(large + fine + torch.tensor([0.03, 0.0, -0.05]), source)
+        self.assertLess((got - large - fine).abs().max().item(), 1e-5)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "only ffmpeg's own program can mark a video as turned")
     def test_a_video_from_a_phone_is_upright(self):
