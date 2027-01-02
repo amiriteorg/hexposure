@@ -81,6 +81,12 @@ Run git -C "$Folder\ComfyUI" -c advice.detachedHead=false checkout --quiet $Comf
 
 Step "Getting Python and PyTorch for driver $driver (about 3 GB the first time, a few minutes)"
 Stop-Station
+# If something fails from here on, such as the download, the station that was here before has to come back.
+$stopped = $true
+trap {
+    if ($stopped -and (Test-Path $Shortcut)) { Start-Process $Shortcut }
+    break
+}
 $python = "$Folder\python\Scripts\python.exe"
 if (-not (Test-Path $python)) { Run uv venv --quiet --python 3.13 "$Folder\python" }
 $have = try { (Ask $python -c "import importlib.metadata as m; print(m.version('torch'))").Trim() } catch { '' }
@@ -101,6 +107,7 @@ $link.Description = 'Lets the Hexposure app use the graphics card'
 $link.Save()
 if (-not $taken) { Run tailscale serve --bg "--https=$Port" "http://127.0.0.1:$Port" }
 Start-Process $link.TargetPath $link.Arguments -WorkingDirectory $data
+$stopped = $false
 
 Step 'Trying it'
 $hello = $null

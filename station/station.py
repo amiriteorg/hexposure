@@ -23,7 +23,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, Downloads, Shelf, Trouble, header, kept
 from work import Work
 
-VERSION = "0.2.20"
+VERSION = "0.2.21"
 PORT = 4390
 HERE = Path(__file__).resolve().parent
 log = logging.getLogger("hexposure")
