@@ -171,16 +171,16 @@
    },
    "variants": [
     {
-     "id": "wan14b-fp8",
-     "title": "8-bit",
-     "line": "Four steps. Two models of 14 GB take turns.",
+     "id": "wan14b-4bit",
+     "title": "4-bit",
+     "line": "Four steps. Two models of 8 GB take turns.",
      "role": "diffusion",
      "file": {
-      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-      "path": "split_files/diffusion_models/wan2.2_i2v_low_noise_14B_fp8_scaled.safetensors",
-      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
-      "size": 14294742832,
-      "sha256": "5471a457b6ac404202a5fbe6c11595a3d5641fc766b00f38763f72303fffc21e"
+      "repo": "Apostate-Research/Wan2.2-I2V-A14B-4step-w4a8-ComfyUI",
+      "path": "diffusion_models/wan2.2_i2v_low_noise_14B_lightx2v_4step_720p_w4a8.safetensors",
+      "rev": "28dc4d5fc94c7be5b1a724ca3090605bd751ab4b",
+      "size": 8390294792,
+      "sha256": "968c45cc7e8a38dec42656e188818ce4816234330acc6c79dbd4af4790e3bb7c"
      }
     }
    ],
@@ -189,11 +189,11 @@
      "role": "high_noise",
      "title": "First half of the model",
      "file": {
-      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
-      "path": "split_files/diffusion_models/wan2.2_i2v_high_noise_14B_fp8_scaled.safetensors",
-      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
-      "size": 14294742832,
-      "sha256": "6122e79d55e0f235698d11d657f3b196c5273c830da00b2b013c5a048d5e6a42"
+      "repo": "Apostate-Research/Wan2.2-I2V-A14B-4step-w4a8-ComfyUI",
+      "path": "diffusion_models/wan2.2_i2v_high_noise_14B_lightx2v_4step_720p_w4a8.safetensors",
+      "rev": "28dc4d5fc94c7be5b1a724ca3090605bd751ab4b",
+      "size": 8390294792,
+      "sha256": "8598b55e86bb2b9a2b1d631898fa50accacf1383dc7278641c224d4462114b52"
      }
     },
     {
@@ -221,6 +221,7 @@
     {
      "role": "fast_high",
      "title": "Four steps, first half",
+     "extra": "Only for somebody's own Wan 2.2 that doesn't have the four steps in it.",
      "file": {
       "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
       "path": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_high_noise.safetensors",
@@ -232,6 +233,7 @@
     {
      "role": "fast_low",
      "title": "Four steps, second half",
+     "extra": "Only for somebody's own Wan 2.2 that doesn't have the four steps in it.",
      "file": {
       "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
       "path": "split_files/loras/wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise.safetensors",

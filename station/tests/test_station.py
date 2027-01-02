@@ -212,6 +212,19 @@ class Jobs(Base):
         with self.assertRaisesRegex(shelf.Trouble, "first half"):
             loaded("civitai_8/lonely_high.safetensors")
 
+    async def test_the_four_steps_are_added_only_to_somebodys_own_wan(self):
+        ours = self.family("wan14b")
+        for half in ("high", "low"):
+            self.own(f"civitai_9/mine_{half}.safetensors", "diffusion", "wan14b")
+        sha = "a" * 64
+
+        def beside(file):
+            graph = self.station.work.prepare(self.ask("1", "wan14b", file, True, given=[{"role": "start", "sha": sha}]))
+            return [json.loads(n["inputs"]["loras"]) for n in graph.nodes.values() if n["class_type"] == "HexposureLoras"]
+
+        self.assertEqual(beside(ours), [])
+        self.assertEqual([[file.rsplit("-", 1)[0] for file, _ in some] for some in beside("civitai_9/mine_low.safetensors")], [["wan14b-fast_high"], ["wan14b-fast_low"]])
+
     async def test_the_queue_survives_a_restart_but_not_for_ever(self):
         model = self.family("zimage")
         await self.send(self.ask("s", "zimage", model, prompt="slow"))

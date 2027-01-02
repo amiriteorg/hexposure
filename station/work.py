@@ -67,8 +67,10 @@ class Work:
         main = self.shelf.get(wish["model"])
         if not main:
             raise Trouble("This model is no longer on the computer.")
-        parts = {}
+        parts, ours = {}, any(variant["file"]["sha256"] == main.get("sha256") for variant in family.get("variants", []))
         for part in family["parts"]:
+            if ours and "extra" in part and part["role"].startswith("fast_"):
+                continue  # Our version has the four steps in it. This is for somebody's own.
             have = self.shelf.part(part["file"])
             if have:
                 parts[part["role"]] = name(have)
