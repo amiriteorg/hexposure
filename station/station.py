@@ -6,6 +6,7 @@ who is asking. Nobody else can reach it.
 
 import argparse
 import asyncio
+import importlib.metadata
 import json
 import logging
 import logging.handlers
@@ -22,7 +23,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, Downloads, Shelf, Trouble, header, kept
 from work import Work
 
-VERSION = "0.2.19"
+VERSION = "0.2.20"
 PORT = 4390
 HERE = Path(__file__).resolve().parent
 log = logging.getLogger("hexposure")
@@ -100,10 +101,28 @@ class Station:
 
     async def hello(self, request):
         battery = psutil.sensors_battery() if hasattr(psutil, "sensors_battery") else None
+        fresh = await asyncio.to_thread(card)
+        self.card = fresh if fresh["driver"] else self.card  # While a driver is being installed there is no answer.
         return web.json_response({
-            "name": self.config["name"], "version": VERSION, "card": self.card["name"], "vram": self.card["memory"], "ram": psutil.virtual_memory().total, "note": note(self.card["driver"]),
+            "name": self.config["name"], "version": VERSION, "card": self.card["name"], "vram": self.card["memory"], "ram": psutil.virtual_memory().total, "note": self.note(),
             "free": self.shelf.free(), "plugged": battery.power_plugged if battery else True,
         })
+
+    def note(self):
+        """What keeps this computer slow. ComfyUI's fast code for compressed models needs PyTorch for CUDA 13, and that needs a graphics driver from 580 on."""
+        driver = self.card["driver"]
+        if not driver or pytorch() != "cu128":
+            return None
+        if int(driver.split(".")[0]) < 580:
+            return f"This computer could be much faster. Its graphics driver is {driver}. Install version 580 or newer with the NVIDIA app there. Hexposure does the rest."
+        tried, now = self.home / "driver.txt", self.work.now
+        if tried.exists() and tried.read_text() == driver:
+            return "This computer has a new graphics driver. Update Hexposure there to use it."
+        if now and now["stage"] not in ("DONE", "STOPPED", "FAILED") or self.work.waiting() or any(self.downloads.waits(d) for d in self.downloads.items):
+            return "This computer has a new graphics driver. It gets the faster software for it when it has nothing else to do."
+        tried.write_text(driver)
+        self.install()
+        return "This computer has a new graphics driver, and gets the faster software for it now. That takes a few minutes."
 
     async def models(self, request):
         return web.json_response(self.catalogue)
@@ -208,12 +227,15 @@ class Station:
             raise Trouble("The computer is drawing. Wait until it is ready, then update.")
         if sys.platform != "win32":
             raise Trouble("This works on Windows only.")
+        self.install()
+        return web.json_response({})
+
+    def install(self):
         with open(self.home / "update.log", "wb") as out:
             subprocess.Popen(
                 ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "install.ps1"), "-Folder", str(self.home.parent), "-Name", self.config["name"], "-Port", str(self.config.get("port", PORT))],
                 stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP,
             )
-        return web.json_response({})
 
     async def words(self, request):
         """For the report in the app's settings. No key and no description is ever written to these logs."""
@@ -233,10 +255,12 @@ def card():
         return {"name": "no NVIDIA card", "memory": 0, "driver": None}
 
 
-def note(driver):
-    """What the owner can do to make the computer faster."""
-    if driver and int(driver.split(".")[0]) < 580:
-        return f"This computer could be faster. Its graphics driver is {driver}. Install version 580 or newer with the NVIDIA app there. Then update Hexposure."
+def pytorch():
+    """For which CUDA the installed PyTorch is made, such as "cu128"."""
+    try:
+        return importlib.metadata.version("torch").partition("+")[2]
+    except importlib.metadata.PackageNotFoundError:
+        return None
 
 
 def main():

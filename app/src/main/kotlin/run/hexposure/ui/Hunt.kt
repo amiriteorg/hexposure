@@ -159,7 +159,7 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
                 val page = file.family ?: find.family
                 val kind = if (finding.kind == Kind.OTHER) find.kind else finding.kind
                 if (where.far && family == null && page == null && (kind == Kind.LORA || kind == Kind.MODEL)) {
-                    seen[file.url] = finding.copy(fit = Fit.NO, problem = "This is for ${file.base?.substringAfterLast('/') ?: "another model"}, and ${where.name} has no workflow for that.")
+                    seen[file.url] = finding.copy(fit = Fit.NO, problem = "This is for ${(file.base ?: find.base)?.substringAfterLast('/') ?: "another model"}, and ${where.name} has no workflow for that.")
                     return@launch
                 }
                 where.get(

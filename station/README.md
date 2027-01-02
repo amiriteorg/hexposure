@@ -11,7 +11,8 @@ You need, on the computer:
   of ordinary memory. Smaller cards are untried.
 - [Tailscale](https://tailscale.com/download), signed in. It is a private line between your own devices, free for people.
 - [git](https://git-scm.com/downloads/win) and [uv](https://docs.astral.sh/uv/getting-started/installation/).
-- The graphics driver 580 or newer. Older ones from 570 on work too, but slower.
+- The graphics driver 580 or newer. Older ones from 570 on work too, but much slower: ComfyUI's fast code for compressed models needs the newer
+  one. Install it later if you like. The station notices it, and gets the PyTorch that goes with it.
 - 15 GB for the programs, and room for the models: 12 to 37 GB each.
 
 On the phone you need Tailscale with the **same account**, switched on.

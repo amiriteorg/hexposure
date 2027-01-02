@@ -8,6 +8,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import aiohttp
@@ -109,12 +110,30 @@ class Doors(Base):
             self.assertEqual((await plain.get(self.client.make_url("/v1/hello"), headers={"Tailscale-User-Login": "owner@example.com"})).status, 403)
         hello = await (await self.client.get("/v1/hello")).json()
         self.assertEqual(hello["name"], "WMD")
-        self.assertIsNone(program.note(None))
-        self.assertIsNone(program.note("580.88"))
-        self.assertIn("573.44", program.note("573.44"))
+        self.assertIsNone(hello["note"])
         page = await self.client.get("/", headers={"Host": "wmd.example.ts.net:4390"})
         self.assertIn('href="hexposure://computer?at=https://wmd.example.ts.net:4390"', await page.text())
         self.assertNotIn("Access-Control-Allow-Origin", page.headers)
+
+    async def test_a_new_graphics_driver_gets_the_faster_pytorch_by_itself(self):
+        card, kind = {"name": "RTX 5070 Ti", "memory": 12 * 2**30, "driver": "576.65"}, "cu128"
+        with patch.object(program, "card", lambda: dict(card)), patch.object(program, "pytorch", lambda: kind), patch.object(self.station, "install") as install:
+            async def note():
+                return (await (await self.client.get("/v1/hello")).json())["note"]
+
+            self.assertIn("Install version 580", await note())
+            card["driver"] = "595.10"
+            d = {"item": {"file": "a/b.safetensors"}, "progress": "FETCHING"}
+            self.station.downloads.items.append(d)
+            self.assertIn("when it has nothing else to do", await note())
+            install.assert_not_called()
+            self.station.downloads.items.remove(d)
+            self.assertIn("a few minutes", await note())
+            # When it goes wrong, it doesn't begin again each time the app looks.
+            self.assertIn("Update Hexposure", await note())
+            install.assert_called_once()
+            kind = "cu130"
+            self.assertIsNone(await note())
 
     async def test_nonsense_is_refused(self):
         self.family("zimage")
