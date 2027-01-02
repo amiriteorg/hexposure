@@ -52,6 +52,7 @@ import run.hexposure.core.Installed
 import run.hexposure.core.Kind
 import run.hexposure.core.LoraUse
 import run.hexposure.core.Shape
+import run.hexposure.core.Size
 import run.hexposure.engine.JobState
 import run.hexposure.engine.Stage
 import run.hexposure.place.Computer
@@ -74,7 +75,7 @@ fun CreateScreen(studio: Studio) {
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Easel(studio, engine.now, form.shape)
+            Easel(studio, engine.now, like(form, family)?.ratio ?: form.shape.ratio)
             Column(Modifier.padding(horizontal = 20.dp)) {
                 Field(
                     form.prompt, if (family?.video == true) "What happens? Say what moves, how the camera moves, and what is heard." else "What do you want to see?",
@@ -87,7 +88,7 @@ fun CreateScreen(studio: Studio) {
                 PlaceChip(studio)
                 Chip(model?.title ?: "Choose a model", icon = Icons.down, on = model == null) { pick = Pick.MODEL }
                 if (family != null) {
-                    Chip(form.shape.title, icon = Icons.down) { pick = Pick.SHAPE }
+                    Chip(like(form, family)?.shape ?: form.shape.title, icon = Icons.down) { pick = Pick.SHAPE }
                     Chip(place.outline.quality(family, form.quality).title, icon = Icons.down) { pick = Pick.QUALITY }
                     if (family.video) Chip("${form.seconds.takeIf { it in family.seconds } ?: family.seconds[1]} s", icon = Icons.down) { pick = Pick.LENGTH }
                     if (family.can("lora")) {
@@ -131,13 +132,18 @@ fun CreateScreen(studio: Studio) {
             Choice(if (models.isEmpty()) "Get a model" else "Get more models", false) { studio.shop(Shelf.READY); close() }
         }
         Pick.SHAPE -> Sheet("Shape", close) {
-            for (shape in Shape.entries) Choice(shape.title, shape == form.shape, family?.let { f -> place.outline.size(f, place.outline.quality(f, form.quality), shape).let { "${it.width} × ${it.height}" } }, trailing = { Outline(shape) }) {
-                studio.change(form.copy(shape = shape)); close()
+            fun text(size: Size) = "${size.width} × ${size.height}"
+            if (family != null && gives(form, family)) form.given?.let { given ->
+                val drawn = place.outline.size(family, place.outline.quality(family, form.quality), form.shape, given)
+                Choice("Like your picture, ${given.shape}", form.follow, "${text(given)} becomes ${text(drawn)}", trailing = { Outline(given.ratio) }) { studio.change(form.copy(follow = true)); close() }
+            }
+            for (shape in Shape.entries) Choice(shape.title, shape == form.shape && like(form, family) == null, family?.let { f -> place.outline.size(f, place.outline.quality(f, form.quality), shape).let { "${it.width} × ${it.height}" } }, trailing = { Outline(shape.ratio) }) {
+                studio.change(form.copy(shape = shape, follow = false)); close()
             }
         }
         Pick.QUALITY -> if (family != null && model != null) Sheet("Quality", close) {
             for (quality in family.qualities) {
-                val size = place.outline.size(family, quality, form.shape)
+                val size = place.outline.size(family, quality, form.shape, like(form, family))
                 val time = remember(quality, form) { runCatching { place.plan(studio.wish(model, family).copy(quality = quality.id)) }.getOrNull() }
                 Choice(quality.title, quality == place.outline.quality(family, form.quality), "${size.width} × ${size.height}" + (time?.let { studio.expect(it) }?.let { " · $it" } ?: "")) { studio.change(form.copy(quality = quality.id)); close() }
             }
@@ -160,14 +166,20 @@ fun CreateScreen(studio: Studio) {
     }
 }
 
+/** Whether a picture is given that this model uses. */
+private fun gives(form: Form, family: Family?) = family != null && (family.can("start") && form.start != null || family.can("end") && form.end != null || family.can("reference") && form.references.isNotEmpty())
+
+/** The size of the given picture, if the result gets its shape. */
+private fun like(form: Form, family: Family?): Size? = form.given?.takeIf { form.follow && gives(form, family) }
+
 /** The frame in which the picture appears. It always has the shape of what will be made. */
 @Composable
-private fun Easel(studio: Studio, job: JobState?, shape: Shape) {
+private fun Easel(studio: Studio, job: JobState?, shape: Double) {
     val preview by studio.place.preview.collectAsStateWithLifecycle()
     val made = studio.shown
     val running = job != null && !job.over
     BoxWithConstraints(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) {
-        val ratio = if (made != null && !running) made.width.toFloat() / made.height else shape.ratio.toFloat()
+        val ratio = if (made != null && !running) made.width.toFloat() / made.height else shape.toFloat()
         val height = minOf(maxWidth / ratio, 380.dp)
         val frame = Modifier.width(height * ratio).height(height).clip(Round)
         when {
@@ -213,8 +225,8 @@ private fun Status(studio: Studio, job: JobState) {
 private fun clockText(seconds: Double): String = "%d:%02d".format(seconds.toInt() / 60, seconds.toInt() % 60)
 
 @Composable
-private fun Outline(shape: Shape) = Box(Modifier.size(30.dp), Alignment.Center) {
-    val ratio = shape.ratio.toFloat()
+private fun Outline(shape: Double) = Box(Modifier.size(30.dp), Alignment.Center) {
+    val ratio = shape.toFloat()
     Box(Modifier.size(if (ratio >= 1) 26.dp else 26.dp * ratio, if (ratio >= 1) 26.dp / ratio else 26.dp).border(1.5.dp, Ink.soft))
 }
 
@@ -238,7 +250,7 @@ private fun Given(studio: Studio, form: Form, family: Family, photo: (String) ->
             if (path != null) Photo(path, Modifier.size(52.dp), 200) else Icon(Icons.add, null, Modifier.padding(start = 12.dp).size(18.dp), Ink.soft)
             Text(title, Modifier.padding(start = 10.dp), color = if (path == null) Ink.soft else Ink.text, style = MaterialTheme.typography.labelMedium)
             if (path != null) IconButton(Icons.close, "Remove", tint = Ink.soft) {
-                studio.change(when (role) { "start" -> form.copy(start = null); "end" -> form.copy(end = null); else -> form.copy(references = form.references - path) })
+                studio.leave(role, path)
             }
         }
     }

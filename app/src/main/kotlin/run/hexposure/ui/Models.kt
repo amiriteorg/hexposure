@@ -41,6 +41,7 @@ import run.hexposure.core.Installed
 import run.hexposure.core.Kind
 import run.hexposure.core.Outline
 import run.hexposure.core.Shape
+import run.hexposure.core.Size
 import run.hexposure.core.Variant
 import run.hexposure.data.Download
 import run.hexposure.data.Progress
@@ -126,7 +127,7 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
         if (family.variants.size == 1) Soft("${variant.title}. ${variant.line}")
         if (gigabytes < variant.ram) Text(if (place.far) "This graphics card has less memory than this version needs. It works, but much slower." else "This phone has less memory than this version needs. It may stop halfway.", color = Ink.light, style = MaterialTheme.typography.bodyMedium)
         family.speed?.takeIf { family.larger }?.let { speed ->
-            val quality = place.outline.quality(family, Outline.Size(speed.pixels.toInt(), 1)).title
+            val quality = place.outline.quality(family, Size(speed.pixels.toInt(), 1)).title
             Soft("About ${about(speed.seconds)} for ${if (family.takes == "video") "${speed.frames / 24} seconds of video" else "a picture"} in $quality. From: ${speed.from}.")
         } ?: family.speed?.let { speed ->
             val side = place.outline.size(family, family.qualities.minBy { kotlin.math.abs(it.pixels - speed.pixels) }, if (family.video) Shape.WIDE else Shape.SQUARE)

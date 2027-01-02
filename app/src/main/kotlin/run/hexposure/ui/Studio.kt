@@ -27,6 +27,7 @@ import run.hexposure.core.LoraUse
 import run.hexposure.core.Outline
 import run.hexposure.core.Plan
 import run.hexposure.core.Shape
+import run.hexposure.core.Size
 import run.hexposure.core.Wish
 import run.hexposure.data.Pictures
 import run.hexposure.data.Sources
@@ -65,6 +66,10 @@ data class Form(
     val end: String? = null,
     val references: List<String> = emptyList(),
     val improve: Boolean = true,
+    /** How large the first given picture is. */
+    val given: Size? = null,
+    /** Whether the result gets the shape of that picture. */
+    val follow: Boolean = true,
 )
 
 class Studio(application: Application) : AndroidViewModel(application) {
@@ -114,7 +119,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
                     one.ended.collect { end ->
                         val made = end.made ?: return@collect
                         val family = one.catalogue.family(made.family) ?: return@collect
-                        val quality = if (family.larger) one.outline.quality(family, Outline.Size(made.width, made.height)).id else made.wish?.quality.orEmpty()
+                        val quality = if (family.larger) one.outline.quality(family, Size(made.width, made.height)).id else made.wish?.quality.orEmpty()
                         finished(made.id, one.clock(family, quality), end.expected, made.seconds)
                     }
                 }
@@ -139,7 +144,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val now = form
         place = next
         app.settings.place = next.key
-        change(draft(next).copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references))
+        change(draft(next).copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references, given = now.given, follow = now.follow))
         hunt.leave()
     }
 
@@ -197,7 +202,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         Wish(
             family.id, model.file, prompt, negative, shape, quality, seconds.takeIf { it in family.seconds } ?: family.seconds.getOrNull(1) ?: 0,
             seed ?: Random.nextLong(0, Int.MAX_VALUE.toLong()), steps, cfg, strength,
-            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve,
+            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve, given.takeIf { follow && pictures.isNotEmpty() },
         )
     }
 
@@ -237,25 +242,32 @@ class Studio(application: Application) : AndroidViewModel(application) {
     /** Puts a photo from the phone into the form. */
     fun give(role: String, uri: Uri) = viewModelScope.launch {
         try {
-            val path = withContext(Dispatchers.IO) {
-                val picture = Pictures.open(app, uri)
+            val (path, size) = withContext(Dispatchers.IO) {
+                var size = Size(1, 1)
+                val picture = Pictures.open(app, uri) { size = it }
                 val out = File(app.filesDir, "given/${name()}.png").apply { parentFile?.mkdirs() }
                 out.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                Triple(out.path, picture.width, picture.height)
+                out.path to size
             }
-            give(role, path.first, Shape.near(path.second, path.third))
+            give(role, path, size)
         } catch (_: Exception) {
             message = "This picture could not be opened."
         }
     }
 
-    fun give(role: String, path: String, shape: Shape?) = change(
+    /** The first picture decides the shape: the one that changes, or the one that begins to move. */
+    fun give(role: String, path: String, size: Size) = change(
         when (role) {
-            "start" -> form.copy(start = path, shape = shape ?: form.shape)
-            "end" -> form.copy(end = path)
-            else -> form.copy(references = (form.references + path).takeLast(4), shape = if (form.references.isEmpty() && shape != null) shape else form.shape)
+            "start" -> form.copy(start = path, given = size, follow = true)
+            "end" -> form.copy(end = path, given = form.given.takeIf { form.start != null } ?: size)
+            else -> form.copy(references = (form.references + path).takeLast(4), given = form.given.takeIf { form.references.isNotEmpty() } ?: size, follow = form.follow || form.references.isEmpty())
         },
     )
+
+    fun leave(role: String, path: String) {
+        val left = when (role) { "start" -> form.copy(start = null); "end" -> form.copy(end = null); else -> form.copy(references = form.references - path) }
+        change(if (left.start == null && left.end == null && left.references.isEmpty()) left.copy(given = null, follow = true) else left)
+    }
 
     /** Starts a new video or picture from something already made. */
     fun use(made: Made, role: String, video: Boolean) = viewModelScope.launch {
@@ -271,7 +283,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val path = withContext(Dispatchers.IO) { if (made.video) app.gallery.lastFrame(made).path else app.gallery.file(made).path }
         val quality = place.catalogue.family(model.family)!!.qualities.let { q -> q.firstOrNull { it.id == form.quality } ?: q.first() }.id
         change(form.copy(model = model.file, prompt = if (made.video) made.wish?.prompt.orEmpty() else "", start = null, end = null, references = emptyList(), quality = quality))
-        give(role, path, Shape.near(made.width, made.height))
+        give(role, path, Size(made.width, made.height))
         shown = null
         screen = Screen.CREATE
     }
@@ -284,7 +296,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         change(
             Form(
                 wish.model, wish.prompt, wish.negative, wish.shape, wish.quality, wish.seconds, made.seed.takeIf { it >= 0 }, wish.steps, wish.cfg, wish.strength, wish.loras,
-                path("start"), path("end"), wish.pictures.filter { it.role == "reference" && File(it.path).isFile }.map { it.path },
+                path("start"), path("end"), wish.pictures.filter { it.role == "reference" && File(it.path).isFile }.map { it.path }, given = wish.like, follow = wish.like != null,
             ),
         )
         shown = made
@@ -309,7 +321,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         source = null
     }
 
-    fun larger(from: Source, computer: Computer, tool: Family, size: Outline.Size) {
+    fun larger(from: Source, computer: Computer, tool: Family, size: Size) {
         source = null
         shown = null
         // A video can be on its way for minutes, and the user may close the app in the meantime.

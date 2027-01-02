@@ -294,6 +294,34 @@ class PlanTest {
         for (family in station.families.filter { it.video }) for (seconds in family.seconds) assertEquals(1, outline.frames(family, seconds) % family.recipe.frameStep)
     }
 
+    /** A photo that somebody gives keeps its shape. Before, it was cut to the nearest of five. */
+    @Test fun takesTheShapeOfAGivenPicture() {
+        val photos = listOf(Size(4032, 3024), Size(3024, 4032), Size(6000, 4000), Size(1080, 2400), Size(1920, 1080), Size(2048, 870), Size(1080, 1350), Size(777, 777), Size(1000, 999))
+        for ((list, step) in listOf<Pair<Catalogue, (Family, Quality) -> Int>>(
+            station to { family, _ -> family.recipe.sizeStep },
+            catalogue to { family, quality -> family.recipe.run { secondPass?.takeIf { quality.secondPass }?.sizeStep(sizeStep) ?: sizeStep } },
+        )) for (family in list.families) for (quality in family.qualities) for (photo in photos) {
+            val size = Outline(list, Listed(emptyList())).size(family, quality, Shape.SQUARE, photo)
+            val one = step(family, quality)
+            assertTrue("${family.id} $size", size.width % one == 0 && size.height % one == 0)
+            assertTrue("${family.id} ${quality.id} $photo $size", size.width.toDouble() * size.height / quality.pixels in 0.72..1.3)
+            // At most a narrow strip is cut off, half a step on each side.
+            val cut = kotlin.math.abs(kotlin.math.ln(size.ratio / photo.ratio))
+            assertTrue("${family.id} ${quality.id} $photo $size cuts $cut", cut < if (one >= 64) 0.075 else 0.03)
+        }
+        val edit = station.family("qwenedit")!!
+        fun shaped(photo: Size) = Outline(station, Listed(emptyList())).size(edit, edit.qualities.first(), Shape.SQUARE, photo)
+        assertEquals(Size(1248, 832), shaped(Size(6000, 4000)))
+        assertEquals(Size(1024, 1024), shaped(Size(1000, 999)))
+        // A strip that is longer than anything the models saw is cut.
+        assertEquals(2.5, shaped(Size(9000, 1000)).ratio, 0.05)
+    }
+
+    @Test fun namesShapesAsPhotographersDo() {
+        val names = mapOf(Size(4032, 3024) to "4:3", Size(3024, 4032) to "3:4", Size(6000, 4000) to "3:2", Size(1080, 1920) to "9:16", Size(1366, 768) to "16:9", Size(1000, 999) to "1:1", Size(2048, 870) to "2.35:1", Size(1080, 2400) to "1:2.22", Size(1080, 1350) to "4:5")
+        assertEquals(names, names.mapValues { it.key.shape })
+    }
+
     @Test fun makesFinishedThingsLarger() {
         val outline = Outline(station, Listed(emptyList()))
         val (films, pictures) = station.larger(true)!! to station.larger(false)!!
@@ -305,9 +333,9 @@ class PlanTest {
         assertEquals(listOf("hd 1670x1242", "2k 2228x1656", "4k 3340x2482", "8k 6682x4966"), sizes(pictures, 1184, 880))
         for ((quality, size) in outline.larger(films, 736, 544)) assertEquals(quality, outline.quality(films, size))
         // Measured: 67 s, 108 s with the time that it takes to load the models, and 296 s for 32 seconds of video.
-        assertEquals(67.0, outline.larger(films, Outline.Size(1920, 1080), 121, null), 10.0)
-        assertEquals(108.0, outline.larger(films, Outline.Size(3840, 2160), 121, null), 20.0)
-        assertEquals(50.0, outline.larger(pictures, Outline.Size(4736, 3520), 1, null), 10.0)
+        assertEquals(67.0, outline.larger(films, Size(1920, 1080), 121, null), 10.0)
+        assertEquals(108.0, outline.larger(films, Size(3840, 2160), 121, null), 20.0)
+        assertEquals(50.0, outline.larger(pictures, Size(4736, 3520), 1, null), 10.0)
         assertEquals(Kind.UPSCALER, Library.item(films, films.variants.first()).kind)
         assertEquals(films, station.family("enlarge_video"))
         assertEquals(null, Catalogue.builtIn().larger(true))

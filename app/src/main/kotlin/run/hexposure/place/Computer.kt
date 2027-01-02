@@ -45,6 +45,7 @@ import run.hexposure.core.Reply
 import run.hexposure.core.Site
 import run.hexposure.core.Times
 import run.hexposure.core.Variant
+import run.hexposure.core.Size
 import run.hexposure.core.Wish
 import run.hexposure.data.Download
 import run.hexposure.data.Pictures
@@ -368,7 +369,7 @@ class Computer(
     }
 
     /** Draws something finished again. What the computer made itself is often still there, so nothing has to go back. */
-    suspend fun larger(id: String, source: Source, tool: Family, size: Outline.Size, title: String) = withContext(Dispatchers.IO) {
+    suspend fun larger(id: String, source: Source, tool: Family, size: Size, title: String) = withContext(Dispatchers.IO) {
         if (_reach.value == Reach.AWAY) throw CantPlan(_trouble.value ?: "$name doesn't answer.")
         val seconds = outline.larger(tool, size, source.frames, times().factor(clock(tool, outline.quality(tool, size).id)))
         val carrier = currentCoroutineContext()[Job]

@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import run.hexposure.core.Http
+import run.hexposure.core.Size
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
@@ -78,10 +79,11 @@ class Pictures(context: Context, private val http: Http) {
     }
 
     companion object {
-        /** Opens a photo upright and not larger than the models can use. */
-        fun open(context: Context, uri: Uri, longest: Int = 2048): Bitmap =
+        /** Opens a photo upright and not larger than the models can use. `tell` hears how large it really is. */
+        fun open(context: Context, uri: Uri, longest: Int = 2048, tell: (Size) -> Unit = {}): Bitmap =
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                tell(Size(info.size.width, info.size.height))
                 val scale = longest.toDouble() / max(info.size.width, info.size.height)
                 if (scale < 1) decoder.setTargetSize((info.size.width * scale).roundToInt(), (info.size.height * scale).roundToInt())
             }.let { if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false) }

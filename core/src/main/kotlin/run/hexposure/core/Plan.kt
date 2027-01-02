@@ -24,6 +24,22 @@ enum class Shape(val title: String, val ratio: Double) {
     }
 }
 
+/** Width and height in dots. */
+@Serializable
+data class Size(val width: Int, val height: Int) {
+    val ratio: Double get() = width.toDouble() / height
+
+    /** As photographers say it: 3:2, 16:9. Other shapes get a number, such as 2.35:1. */
+    val shape: String get() {
+        val (long, short) = max(width, height).toDouble() to minOf(width, height)
+        val known = KNOWN.firstOrNull { (a, b) -> abs(ln(long / short) - ln(a.toDouble() / b)) < 0.006 }
+        val (a, b) = if (known != null) "${known.first}" to "${known.second}" else "%.2f".format(Locale.ROOT, long / short).trimEnd('0').trimEnd('.') to "1"
+        return if (width >= height) "$a:$b" else "$b:$a"
+    }
+
+    private companion object { val KNOWN = listOf(1 to 1, 5 to 4, 4 to 3, 3 to 2, 16 to 10, 16 to 9, 2 to 1, 21 to 9) }
+}
+
 @Serializable
 data class LoraUse(val file: String, val title: String, val weight: Double = 1.0)
 
@@ -49,6 +65,8 @@ data class Wish(
     val pictures: List<Given> = emptyList(),
     /** Lets a small language model write a short description out first, where the place has one. */
     val improve: Boolean = true,
+    /** The size of the picture that the user gave. What is made then has its shape, and not one of ours. */
+    val like: Size? = null,
 )
 
 /** The engine's settings for one job, ready to send. */
@@ -71,12 +89,18 @@ class CantPlan(message: String) : Exception(message)
 
 /** What is the same wherever the work is done: the size of a picture, the length of a video, and about how long it takes. */
 open class Outline(protected val catalogue: Catalogue, private val stock: Stock) {
-    data class Size(val width: Int, val height: Int)
-
-    fun size(family: Family, quality: Quality, shape: Shape): Size {
+    fun size(family: Family, quality: Quality, shape: Shape, like: Size? = null): Size {
         val step = family.recipe.run { secondPass?.takeIf { quality.secondPass }?.sizeStep(sizeStep) ?: sizeStep }
+        if (like != null) return size(quality.pixels, like.ratio.coerceIn(1 / MOST_LONG, MOST_LONG), step)
         fun round(value: Double) = max(step, (value / step).roundToInt() * step)
         return Size(round(sqrt(quality.pixels * shape.ratio)), round(sqrt(quality.pixels / shape.ratio)))
+    }
+
+    /** Models only draw sizes in steps. Of the ones with about as many dots, this is the one whose shape comes closest, so that almost nothing of a picture is cut off. */
+    private fun size(pixels: Long, ratio: Double, step: Int): Size {
+        fun off(size: Size) = abs(ln(size.ratio / ratio)) * 6 + abs(ln(size.width.toDouble() * size.height / pixels))
+        val middle = sqrt(pixels / ratio) / step
+        return (max(1, (middle * 0.85).toInt())..(middle * 1.15).toInt() + 1).map { Size(max(step, (it * ratio).roundToInt() * step), it * step) }.minBy(::off)
     }
 
     fun frames(family: Family, seconds: Int): Int {
@@ -107,7 +131,7 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         val (family, main) = check(wish)
         val quality = quality(family, wish.quality)
         family.parts.firstOrNull { it.extra == null && stock.of(it.file) == null }?.let { throw CantPlan("${it.title} is missing. Open Models and finish the download.") }
-        val (width, height) = size(family, quality, wish.shape)
+        val (width, height) = size(family, quality, wish.shape, wish.like)
         val frames = frames(family, wish.seconds)
         val fast = faster(family, main)
         val steps = wish.steps ?: fast?.steps ?: quality.steps ?: family.recipe.steps
@@ -145,7 +169,11 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         return if (learned != null) (total + start) * learned to "this phone" else total + start to speed.from
     }
 
-    private companion object { const val LONGEST = 8192 }
+    private companion object {
+        const val LONGEST = 8192
+        /** Longer strips come out wrong: the models never saw any. */
+        const val MOST_LONG = 2.5
+    }
 }
 
 /** Jobs for the engine on this phone. */
@@ -169,7 +197,7 @@ class Planner(catalogue: Catalogue, private val library: Library) : Outline(cata
 
         val open = ArrayList<String>()
         files.filter { it.first != "hires_model" }.forEach { (role, item) -> open += "$role=${library.path(item).path}" }
-        val target = size(family, quality, wish.shape)
+        val target = size(family, quality, wish.shape, wish.like)
         val frames = frames(family, wish.seconds)
         val settle = if (wish.pictures.any { it.role == "start" }) 0 else recipe.settle
         val pixels = target.width.toLong() * target.height
