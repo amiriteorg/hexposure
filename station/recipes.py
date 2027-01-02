@@ -377,7 +377,11 @@ def qwenedit(g, job):
         raise CantMake("Give it a picture to change first.")
     clip = g.add("CLIPLoader", "LOADING", clip_name=job.part("llm"), type="qwen_image", device="default")
     vae = g.add("VAELoader", "LOADING", vae_name=job.part("vae"))
-    images = [g.add("FluxKontextImageScale", image=picture(g, job, name)[0])[0] for name in job.references[:3]]
+    # The first one is what changes, so it keeps its shape. ComfyUI's list of sizes would cut up to a twentieth of it off.
+    images = [
+        g.add("ImageScale", image=picture(g, job, name)[0], upscale_method="lanczos", width=job.width, height=job.height, crop="center")[0] if not i else g.add("FluxKontextImageScale", image=picture(g, job, name)[0])[0]
+        for i, name in enumerate(job.references[:3])
+    ]
     given = {f"image{i + 1}": image for i, image in enumerate(images)}
 
     def read(text):

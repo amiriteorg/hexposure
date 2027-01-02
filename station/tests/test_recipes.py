@@ -189,6 +189,14 @@ class Recipes(unittest.TestCase):
         node, = of(graph, "HexposureLoras")
         self.assertEqual(json.loads(node["loras"]), [["1.safetensors", 0.7], ["fast.safetensors", 1.0]])
 
+    def test_a_photo_that_changes_keeps_its_shape(self):
+        graph = build(self.family["qwenedit"], reference=["r.png", "s.png"])
+        scaled, = of(graph, "ImageScale")
+        self.assertEqual((graph.nodes[scaled["image"][0]]["inputs"]["image"], scaled["width"], scaled["height"]), ("r.png", 768, 512))
+        start = graph.nodes[of(graph, "KSampler")[0]["latent_image"][0]]["inputs"]["pixels"][0]
+        self.assertEqual(graph.nodes[start]["class_type"], "ImageScale")
+        self.assertEqual(len(of(graph, "FluxKontextImageScale")), 1)
+
     def test_ltx_draws_small_first_and_then_in_full_size(self):
         self.assertEqual([(v["width"], v["height"]) for v in of(build(self.family["ltx25"], "good"), "EmptyLTXVLatentVideo")], [(384, 256)])
         # Every quality starts small: one drawing in the full size of "quick" took as long as both of "good".
