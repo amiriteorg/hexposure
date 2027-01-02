@@ -15,6 +15,7 @@ WAN_NO = (
 # The noise levels that the distilled LTX-2.5 learned, for the first drawing and for the one in the full size.
 LTX_FIRST = "1.0, 0.99375, 0.9875, 0.98125, 0.975, 0.909375, 0.725, 0.421875, 0.0"
 LTX_SECOND = "0.85, 0.7250, 0.4219, 0.0"
+TOGETHER = 21  # Pictures of a video that SeedVR2 draws at once.
 
 
 class CantMake(Exception):
@@ -49,11 +50,11 @@ class Job:
     """What the app asks for, with the files that the station has for it."""
 
     def __init__(self, ask, model, parts, loras, pictures, family, whole=False):
-        wish = ask["wish"]
+        wish = ask.get("wish") or {}  # There is none for a photo that somebody took.
         self.id, self.video = ask["id"], ask["video"]
         self.width, self.height, self.frames, self.fps = ask["width"], ask["height"], ask["frames"], ask["fps"]
-        self.prompt, self.negative = wish["prompt"].strip(), (wish.get("negative") or "").strip()
-        self.seed, self.strength = wish["seed"] % 2**63, wish.get("strength", 0.6)
+        self.prompt, self.negative = (wish.get("prompt") or "").strip(), (wish.get("negative") or "").strip()
+        self.seed, self.strength = wish.get("seed", 0) % 2**63, wish.get("strength", 0.6)
         self.recipe = family["recipe"]
         quality = next((q for q in family["qualities"] if q["id"] == wish.get("quality")), family["qualities"][0])
         self.two_passes = quality.get("secondPass", False)
@@ -62,7 +63,7 @@ class Job:
         self.improve = bool(wish.get("improve")) and "improve" in family.get("abilities", [])
         # `whole` is a file that holds the text model and the picture decoder too. A LoRA is its file, its weight and the name that its maker gave it.
         self.model, self.parts, self.loras, self.whole = model, parts, loras, whole
-        self.start, self.end = pictures.get("start"), pictures.get("end")
+        self.start, self.end, self.source = pictures.get("start"), pictures.get("end"), pictures.get("source")
         self.references = pictures.get("reference", [])
 
     def part(self, role):
@@ -333,4 +334,26 @@ def sdxl(g, job):
     save_picture(g, job, g.add("VAEDecode", "DECODING", samples=drawn[0], vae=whole[2])[0])
 
 
-RECIPES = {"ltx25": ltx25, "wan14b": wan14b, "wan14b_words": wan14b, "zimage": zimage, "krea2": krea2, "qwenedit": qwenedit, "sdxl": sdxl}
+# Finished pictures and videos
+
+def enlarge(g, job):
+    """SeedVR2 draws a picture or video again in one step, in the size that it shall have. ComfyUI's own nodes do it for a picture, and ours for a video."""
+    vae = g.add("VAELoader", "LOADING", vae_name=job.part("vae"))
+    unet = model(g, job)
+    if job.video:
+        g.add(
+            "HexposureEnlarge", "DRAWING", model=unet[0], vae=vae[0], video=job.source, width=job.width, height=job.height, seed=job.seed, filename_prefix=job.id, together=TOGETHER,
+        )
+        return
+    wanted = g.add("ImageScale", image=picture(g, job, job.source)[0], upscale_method="lanczos", width=job.width, height=job.height, crop="disabled")
+    latent = g.add("VAEEncode", "READING", pixels=g.add("SeedVR2Preprocess", resized_images=wanted[0])[0], vae=vae[0])
+    both = g.add("SeedVR2Conditioning", "READING", model=unet[0], vae_conditioning=latent[0])
+    drawn = g.add(
+        "KSampler", "DRAWING", model=unet[0], seed=job.seed, steps=1, cfg=1.0, sampler_name="euler", scheduler="simple", positive=both[0], negative=both[1],
+        latent_image=latent[0], denoise=1.0,
+    )
+    images = g.add("VAEDecode", "DECODING", samples=drawn[0], vae=vae[0])
+    save_picture(g, job, g.add("SeedVR2PostProcessing", "DECODING", images=images[0], original_resized_images=wanted[0], color_correction_method="lab")[0])
+
+
+RECIPES = {"enlarge": enlarge, "ltx25": ltx25, "wan14b": wan14b, "wan14b_words": wan14b, "zimage": zimage, "krea2": krea2, "qwenedit": qwenedit, "sdxl": sdxl}

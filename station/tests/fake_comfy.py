@@ -38,15 +38,15 @@ async def draw(socket, number, nodes):
         await socket.send_json({"type": kind, "data": {"prompt_id": number, **data}})
 
     image = Image.new("RGB", (64, 48), (200, 120, 40))
-    text = next(n["inputs"]["text"] for n in nodes.values() if "text" in n["inputs"])
-    order = ["Loader", "TextEncode", "KSampler", "Decode", "Save"]
+    text = next((n["inputs"]["text"] for n in nodes.values() if "text" in n["inputs"]), "")
+    order = ["Loader", "Encode", "KSampler", "Decode", "Save", "Enlarge"]
     try:
         for mark in order:
             for name, node in nodes.items():
                 if mark not in node["class_type"]:
                     continue
                 await say("executing", node=name)
-                if mark == "KSampler":
+                if mark in ("KSampler", "Enlarge"):
                     if text == "die":
                         os._exit(3)
                     if text in ("full", "break"):
@@ -58,8 +58,10 @@ async def draw(socket, number, nodes):
                         jpeg = io.BytesIO()
                         image.save(jpeg, "JPEG")
                         await socket.send_bytes(b"\0\0\0\1\0\0\0\1" + jpeg.getvalue())
-                if mark == "Save":
-                    video = node["class_type"] == "SaveVideo"
+                if mark in ("Save", "Enlarge"):
+                    video = node["class_type"] != "SaveImage"
+                    if mark == "Enlarge" and not (settings.base_directory / "input" / node["inputs"]["video"]).is_file():
+                        return await say("execution_error", node_type=node["class_type"], exception_type="FileNotFoundError", exception_message=node["inputs"]["video"])
                     file = settings.base_directory / "output" / f"{node['inputs']['filename_prefix']}_00001_.{'mp4' if video else 'png'}"
                     if video:
                         with av.open(str(file), "w") as out:

@@ -2,8 +2,11 @@
 
 import asyncio
 import difflib
+import hashlib
 import io
+import os
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -15,12 +18,14 @@ from shelf import Trouble, keep, kept
 OVER = ("DONE", "STOPPED", "FAILED")
 IDLE = 600  # Seconds without work after which ComfyUI gives the memory back.
 DAY = 86400
+SHA = re.compile("[0-9a-f]{64}")
+SOUNDS = ("aac", "mp3", "ac3", "eac3", "alac", "opus")  # What an MP4 file takes as it is.
 
 
 class Work:
     def __init__(self, home, catalogue, shelf, comfy, changed=lambda: None):
         self.home, self.shelf, self.comfy, self.changed = home, shelf, comfy, changed
-        self.families = {f["id"]: f for f in catalogue["families"]}
+        self.families = {f["id"]: f for f in catalogue["families"] + catalogue.get("tools", [])}
         self.made, self.pictures, self.list = home / "made", home / "input", home / "queue.json"
         self.made.mkdir(parents=True, exist_ok=True)
         self.queue, self.now, self.task = kept(self.list, []), None, None
@@ -42,18 +47,21 @@ class Work:
 
     def check(self, ask):
         """Nothing that comes over the network is taken as it is."""
-        family, wish = self.families.get(ask["family"]), ask["wish"]
+        family, wish = self.families.get(ask["family"]), ask.get("wish") or {}
         if not re.fullmatch(r"[A-Za-z0-9-]{1,60}", ask["id"]):
             raise Trouble("This job has a strange name.")
         if not family:
             raise Trouble("The computer doesn't know this model. Update Hexposure there.")
-        if not (64 <= ask["width"] <= 4096 and 64 <= ask["height"] <= 4096 and ask["width"] * ask["height"] <= 4_500_000 and 1 <= ask["frames"] <= 1000 and 1 <= ask["fps"] <= 60):
+        tool = family["makes"] == "larger"
+        side, pixels, frames = (8192, 9_000_000 if ask["video"] else 34_000_000, 20_000) if tool else (4096, 4_500_000, 1000)
+        if not (64 <= ask["width"] <= side and 64 <= ask["height"] <= side and ask["width"] * ask["height"] <= pixels and 1 <= ask["frames"] <= frames and 1 <= ask["fps"] <= 240):
             raise Trouble("This size is too large for the computer.")
-        if len(wish["prompt"]) > 10_000 or len(wish.get("negative") or "") > 10_000 or not 1 <= (wish.get("steps") or 1) <= 150:
+        if len(wish.get("prompt") or "") > 10_000 or len(wish.get("negative") or "") > 10_000 or not 1 <= (wish.get("steps") or 1) <= 150:
             raise Trouble("This description is too long.")
         for picture in ask["pictures"]:
-            if not re.fullmatch(r"[0-9a-f]{64}", picture["sha"]) or not self.picture(picture["sha"]).is_file():
-                raise Trouble("A picture did not arrive on the computer. Try again.")
+            video = ask["video"] and picture["role"] == "source"
+            if not SHA.fullmatch(picture["sha"]) or not (self.video if video else self.picture)(picture["sha"]).is_file():
+                raise Trouble(f"{'The video' if video else 'A picture'} did not arrive on the computer. Try again.")
         self.prepare(ask)
 
     def prepare(self, ask):
@@ -63,8 +71,9 @@ class Work:
                 return recipes.own(ask["graph"])
             except recipes.CantMake as e:
                 raise Trouble(str(e)) from None
-        family, wish = self.families[ask["family"]], ask["wish"]
-        main = self.shelf.get(wish["model"])
+        family, wish = self.families[ask["family"]], ask.get("wish") or {}
+        # The wish of a finished picture names the model that drew it, and not the one that enlarges it.
+        main = self.shelf.get(ask["tool"] if family["makes"] == "larger" else wish["model"])
         if not main:
             raise Trouble("This model is no longer on the computer.")
         parts, ours = {}, any(variant["file"]["sha256"] == main.get("sha256") for variant in family.get("variants", []))
@@ -80,7 +89,7 @@ class Work:
             low, high = self.halves(main)
             main, parts["high_noise"] = low, high or parts["high_noise"]
         loras = []
-        for use in wish.get("loras") or []:
+        for use in [] if family["makes"] == "larger" else wish.get("loras") or []:
             item = self.shelf.get(use["file"])
             if not item:
                 raise Trouble(f"The LoRA {use['title']} is no longer on the computer.")
@@ -90,6 +99,8 @@ class Work:
         for picture in ask["pictures"]:
             if picture["role"] in ("start", "end"):
                 pictures[picture["role"]] = picture["sha"] + ".png"
+            elif picture["role"] == "source":
+                pictures["source"] = picture["sha"] + (".mp4" if ask["video"] else ".png")
         try:
             return recipes.build(family["id"], recipes.Job(ask, name(main), parts, loras, pictures, family, whole=main["role"] == "model"))
         except recipes.CantMake as e:
@@ -109,7 +120,36 @@ class Work:
         return main, name(other) if other and half else None
 
     def picture(self, sha):
-        return self.pictures / (sha + ".png")
+        return self.pictures / (fingerprint(sha) + ".png")
+
+    def video(self, sha):
+        """A given video. When this computer made it itself, it needs no way from the phone."""
+        path = self.pictures / (fingerprint(sha) + ".mp4")
+        made = next((m for m in self.results if m.get("sha256") == sha and m["video"]), None)
+        if made and not path.exists():
+            shutil.copyfile(self.made / made["file"], path)
+        return path
+
+    def watch(self, sha, path):
+        """Looks at a video that arrived, before ComfyUI gets it."""
+        import av
+
+        try:
+            if digest(path) != sha:
+                raise Trouble("The video did not arrive whole. Try again.")
+            with av.open(str(path)) as file:
+                if not file.format.name.startswith(("mov", "matroska")) or not file.streams.video:
+                    raise Trouble("The computer can't open this video.")
+                # These marks say that it has the brightness of HDR, in numbers that other videos don't have.
+                if file.streams.video[0].codec_context.color_trc in (16, 18):
+                    raise Trouble("This is an HDR video. Hexposure can't keep its colours yet.")
+                if any(s.codec_context.codec.canonical_name not in SOUNDS for s in file.streams.audio[:1]):
+                    raise Trouble("Hexposure can't keep the kind of sound in this video.")
+            os.replace(path, self.pictures / (sha + ".mp4"))
+        except (av.error.FFmpegError, OSError):
+            raise Trouble("The computer can't open this video.") from None
+        finally:
+            path.unlink(missing_ok=True)
 
     def take(self, sha, data):
         """A given picture. It is written again as PNG, so nothing but a picture can arrive this way."""
@@ -156,7 +196,7 @@ class Work:
             for ending in (".json", ".jpg", Path(made["file"]).suffix):
                 (self.made / (made["id"] + ending)).unlink(missing_ok=True)
         used = {p["sha"] for a in self.queue for p in a["pictures"]}
-        for path in self.pictures.glob("*.png"):
+        for path in [*self.pictures.glob("*.png"), *self.pictures.glob("*.mp4")]:
             if path.stem not in used and path.stat().st_mtime < end:
                 path.unlink()
 
@@ -261,11 +301,23 @@ class Work:
         small.save(self.made / (ask["id"] + ".jpg"), quality=85)
         made = {
             "id": ask["id"], "file": to.name, "video": ask["video"], "width": width, "height": height, "frames": frames, "fps": fps, "sound": sound, "time": int(time.time() * 1000),
-            "seconds": round(seconds, 1), "model": ask["model"], "family": ask["family"], "wish": ask["wish"], "seed": ask["wish"]["seed"], "from": ask["from"],
-            "bytes": to.stat().st_size, "words": words[-1] if words else None,
+            "seconds": round(seconds, 1), "model": ask["model"], "family": ask["family"], "wish": ask.get("wish"), "seed": (ask.get("wish") or {}).get("seed", -1), "from": ask["from"],
+            "bytes": to.stat().st_size, "sha256": digest(to), "words": words[-1] if words else None,
         }
         keep(self.made / f"{ask['id']}.json", made)
         return made
+
+
+def fingerprint(sha):
+    """Names of files come from it, so it has to be one."""
+    if not SHA.fullmatch(sha):
+        raise ValueError("no fingerprint")
+    return sha
+
+
+def digest(path):
+    with open(path, "rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def name(item):

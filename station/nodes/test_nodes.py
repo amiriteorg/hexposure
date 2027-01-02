@@ -4,10 +4,13 @@ Not in tests/, because the station's comfy.py would hide ComfyUI's own "comfy"."
 
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import types
 import unittest
+from fractions import Fraction
 from pathlib import Path
 
 COMFY = os.environ.get("COMFY")
@@ -95,6 +98,84 @@ class Nodes(unittest.TestCase):
         safetensors.torch.save_file({"lora_unet_other.lora_up.weight": torch.ones(2, 2)}, Path(self.folder.name) / "other.safetensors")
         with self.assertRaisesRegex(ValueError, "made for another model"):
             self.node.add(self.model, json.dumps([["other.safetensors", 1.0]]))
+
+    # Videos
+
+    def film(self, name, count, sound=True, turn=0):
+        """A video whose pictures are all of another grey, with uneven times as from a phone."""
+        import av
+        import numpy as np
+        path, times = Path(self.folder.name) / name, []
+        with av.open(str(path), "w") as file:
+            stream = file.add_stream("libx264", rate=25, options={"crf": "1"})
+            coder = stream.codec_context
+            coder.width, coder.height, coder.pix_fmt = 64, 48, "yuv420p"
+            stream.time_base = coder.time_base = Fraction(1, 9000)
+            voice = file.add_stream("aac", rate=48000, layout="mono") if sound else None
+            for i in range(count):
+                picture = np.full((48, 64, 3), 20 + i * 3, np.uint8)
+                picture[:8, :8] = 250  # one corner, to see how it is turned
+                frame = av.VideoFrame.from_ndarray(picture, format="rgb24")
+                frame.pts, frame.time_base = i * 360 + i % 3 * 40, Fraction(1, 9000)
+                times.append(frame.pts)
+                file.mux(stream.encode(frame))
+            file.mux(stream.encode(None))
+            if voice:
+                noise = av.AudioFrame.from_ndarray((np.sin(np.arange(48000) / 20) * 0.2).astype(np.float32)[None], format="fltp", layout="mono")
+                noise.sample_rate, noise.pts = 48000, 0
+                file.mux(voice.encode(noise))
+                file.mux(voice.encode(None))
+        if turn:
+            flat = path.replace(path.with_name("flat.mp4"))
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-display_rotation:v:0", str(turn), "-i", str(flat), "-map", "0", "-c", "copy", "-video_track_timescale", "9000", str(path)], check=True)
+        return path, times
+
+    def redraw(self, count, together, change=lambda picture, piece: picture, **more):
+        """Enlarges a video without a model. Gives back how long the pieces were, the source and the result."""
+        import av
+        import numpy as np
+        from hexposure_nodes import enlarge
+        (source, times), to, pieces = self.film("in.mp4", count, **more), Path(self.folder.name) / "out.mp4", []
+
+        def draw(pictures):
+            pieces.append(len(pictures))
+            return [change(np.repeat(np.repeat(p, 2, 0), 2, 1), len(pieces) - 1).copy() for p in pictures]
+
+        high, wide = (64, 48) if more.get("turn") else (48, 64)
+        enlarge.redraw(source, to, wide * 2, high * 2, together, draw)
+        with av.open(str(to)) as file:
+            frames = [(f.pts * f.time_base, f.to_ndarray(format="rgb24")) for f in file.decode(video=0)]
+        with av.open(str(source)) as a, av.open(str(to)) as b:
+            voices = [[bytes(p) for p in f.demux(f.streams.audio[0]) if p.size] if f.streams.audio else None for f in (a, b)]
+        self.assertEqual(voices[0], voices[1], "the sound is the same")
+        self.assertEqual([t for t, _ in frames], [Fraction(t, 9000) for t in times], "each picture comes when it came before")
+        return pieces, [p for _, p in frames]
+
+    def test_a_video_keeps_all_pictures_their_times_and_its_sound(self):
+        for count, together, want in ((1, 9, [1]), (9, 9, [9]), (10, 9, [9, 9]), (14, 9, [9, 9]), (15, 9, [9, 9, 9]), (40, 21, [21, 21, 21])):
+            with self.subTest(count=count):
+                pieces, pictures = self.redraw(count, together)
+                self.assertEqual(pieces, want)
+                self.assertEqual(pictures[0].shape, (96, 128, 3))
+                for i, picture in enumerate(pictures):
+                    self.assertLess(abs(float(picture[40:, 40:].mean()) - (20 + i * 3)), 2.5, f"picture {i} of {count}")
+        self.redraw(5, 9, sound=False)
+
+    def test_pieces_go_over_into_each_other(self):
+        pieces, pictures = self.redraw(14, 9, lambda picture, piece: picture * 0 + 60 + 80 * piece)
+        self.assertEqual(pieces, [9, 9])
+        levels = [round(float(p.mean())) for p in pictures]
+        for level, want in zip(levels, [60] * 5 + [76, 92, 108, 124] + [140] * 5):
+            self.assertAlmostEqual(level, want, delta=2)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "only ffmpeg's own program can mark a video as turned")
+    def test_a_video_from_a_phone_is_upright(self):
+        for turn, corner in ((90, (slice(-10, None), slice(0, 10))), (-90, (slice(0, 10), slice(-10, None)))):
+            with self.subTest(turn=turn):
+                _, pictures = self.redraw(3, 9, turn=turn)
+                self.assertEqual(pictures[0].shape, (128, 96, 3))
+                self.assertGreater(float(pictures[0][corner].mean()), 200)
+                self.assertLess(float(pictures[0].mean()), 40)
 
 
 if __name__ == "__main__":

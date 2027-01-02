@@ -799,5 +799,73 @@
     }
    ]
   }
+ ],
+ "tools": [
+  {
+   "id": "enlarge",
+   "title": "SeedVR2",
+   "makes": "larger",
+   "line": "Draws a finished picture or video again, larger and with finer details.",
+   "engine": "SeedVR2",
+   "licence": {
+    "name": "Apache 2.0",
+    "url": "https://huggingface.co/ByteDance-Seed/SeedVR2-3B"
+   },
+   "variants": [
+    {
+     "id": "seedvr2-3b",
+     "title": "small",
+     "line": "Sharp and fast.",
+     "role": "diffusion",
+     "file": {
+      "repo": "Comfy-Org/SeedVR2",
+      "path": "diffusion_models/seedvr2_3b_int8_convrot.safetensors",
+      "rev": "a31b4bb015e3c4c5e0f518cfbe071c808e3929ce",
+      "size": 3458259704,
+      "sha256": "c3dec8bcc5916843a8a858572970597462e1f2dc598d6dfd818f6cd40f53a157"
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "vae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "Comfy-Org/SeedVR2",
+      "path": "vae/seedvr2_ema_vae_fp16.safetensors",
+      "rev": "a31b4bb015e3c4c5e0f518cfbe071c808e3929ce",
+      "size": 501324814,
+      "sha256": "20678548f420d98d26f11442d3528f8b8c94e57ee046ef93dbb7633da8612ca1"
+     }
+    }
+   ],
+   "recipe": {
+    "steps": 1,
+    "cfg": 1.0,
+    "sizeStep": 2
+   },
+   "qualities": [
+    {
+     "id": "hd",
+     "title": "Full HD",
+     "pixels": 2073600
+    },
+    {
+     "id": "2k",
+     "title": "1440p",
+     "pixels": 3686400
+    },
+    {
+     "id": "4k",
+     "title": "4K",
+     "pixels": 8294400
+    },
+    {
+     "id": "8k",
+     "title": "8K",
+     "pixels": 33177600
+    }
+   ]
+  }
  ]
 }

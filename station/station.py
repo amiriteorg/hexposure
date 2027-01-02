@@ -12,6 +12,7 @@ import logging
 import logging.handlers
 import platform
 import re
+import secrets
 import subprocess
 import sys
 from pathlib import Path
@@ -20,11 +21,12 @@ import psutil
 from aiohttp import web
 
 from comfy import QUIET, Comfy
-from shelf import FOLDERS, Downloads, Shelf, Trouble, header, kept
-from work import Work
+from shelf import FOLDERS, SPARE_AT_WORK, Downloads, Shelf, Trouble, header, kept
+from work import Work, fingerprint
 
-VERSION = "0.2.21"
+VERSION = "0.2.22"
 PORT = 4390
+VIDEO = 4_000_000_000  # Bytes that somebody's own video may have.
 HERE = Path(__file__).resolve().parent
 log = logging.getLogger("hexposure")
 
@@ -50,6 +52,7 @@ class Station:
         app.add_routes([
             web.get("/", self.page), web.get("/page.css", self.style), web.get("/v1/hello", self.hello), web.get("/v1/catalogue", self.models), web.get("/v1/library", self.library),
             web.delete("/v1/library", self.forget), web.get("/v1/follow", self.follow), web.post("/v1/jobs", self.add), web.put("/v1/pictures/{sha}", self.take),
+            web.get("/v1/videos/{sha}", self.seen), web.put("/v1/videos/{sha}", self.watch),
             web.get("/v1/pictures/{sha}", self.have), web.post("/v1/jobs/{id}/stop", self.stop), web.get("/v1/preview", self.preview), web.get("/v1/made/{id}/{what}", self.result),
             web.post("/v1/made/{id}/got", self.got), web.post("/v1/downloads", self.fetch), web.post("/v1/downloads/{what}", self.change), web.post("/v1/rest", self.rest),
             web.get("/v1/log", self.words), web.post("/v1/update", self.update),
@@ -171,14 +174,33 @@ class Station:
         return web.json_response({})
 
     async def have(self, request):
-        return web.json_response({"here": bool(re.fullmatch("[0-9a-f]{64}", request.match_info["sha"])) and self.work.picture(request.match_info["sha"]).is_file()})
+        return web.json_response({"here": self.work.picture(request.match_info["sha"]).is_file()})
+
+    async def seen(self, request):
+        return web.json_response({"here": (await asyncio.to_thread(self.work.video, request.match_info["sha"])).is_file()})
 
     async def take(self, request):
-        sha = request.match_info["sha"]
-        if not re.fullmatch("[0-9a-f]{64}", sha):
-            raise ValueError("sha")
+        sha = fingerprint(request.match_info["sha"])
         data = await request.read()
         await asyncio.get_running_loop().run_in_executor(None, self.work.take, sha, data)
+        return web.json_response({})
+
+    async def watch(self, request):
+        """A video can be large, so it goes to the disk as it comes."""
+        sha, free = fingerprint(request.match_info["sha"]), self.shelf.free() - SPARE_AT_WORK
+        size = request.content_length or 0
+        if not 0 < size <= VIDEO:
+            raise Trouble(f"This video is too large. The computer takes up to {VIDEO / 1e9:.0f} GB.")
+        if size > free:
+            raise Trouble("The computer's disk is too full for this video.")
+        part = self.work.pictures / f"{sha}.{secrets.token_hex(4)}.part"
+        try:
+            with open(part, "wb") as file:
+                async for block in request.content.iter_chunked(1024 * 1024):
+                    await asyncio.to_thread(file.write, block)
+            await asyncio.to_thread(self.work.watch, sha, part)
+        finally:
+            part.unlink(missing_ok=True)
         return web.json_response({})
 
     async def stop(self, request):

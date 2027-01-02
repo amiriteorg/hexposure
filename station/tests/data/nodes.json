@@ -336,6 +336,60 @@
   ],
   "end": false
  },
+ "HexposureEnlarge": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "vae": {
+    "type": "VAE",
+    "must": true
+   },
+   "video": {
+    "type": "STRING",
+    "must": true
+   },
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "seed": {
+    "type": "INT",
+    "must": true
+   },
+   "filename_prefix": {
+    "type": "STRING",
+    "must": true
+   },
+   "together": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [],
+  "end": true
+ },
+ "HexposureLoras": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "loras": {
+    "type": "STRING",
+    "must": true
+   }
+  },
+  "outputs": [
+   "MODEL"
+  ],
+  "end": false
+ },
  "ImageCropV2": {
   "inputs": {
    "image": {
@@ -345,6 +399,45 @@
    "crop_region": {
     "type": "BOUNDING_BOX",
     "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
+ "ImageScale": {
+  "inputs": {
+   "image": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "upscale_method": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "nearest-exact",
+     "bilinear",
+     "area",
+     "bicubic",
+     "lanczos"
+    ]
+   },
+   "width": {
+    "type": "INT",
+    "must": true
+   },
+   "height": {
+    "type": "INT",
+    "must": true
+   },
+   "crop": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "disabled",
+     "center"
+    ]
    }
   },
   "outputs": [
@@ -1484,6 +1577,61 @@
   ],
   "end": true
  },
+ "SeedVR2Conditioning": {
+  "inputs": {
+   "model": {
+    "type": "MODEL",
+    "must": true
+   },
+   "vae_conditioning": {
+    "type": "LATENT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "CONDITIONING",
+   "CONDITIONING"
+  ],
+  "end": false
+ },
+ "SeedVR2PostProcessing": {
+  "inputs": {
+   "images": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "original_resized_images": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "color_correction_method": {
+    "type": "COMBO",
+    "must": true,
+    "options": [
+     "lab",
+     "wavelet",
+     "adain",
+     "none"
+    ]
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
+ "SeedVR2Preprocess": {
+  "inputs": {
+   "resized_images": {
+    "type": "IMAGE",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
  "TextEncodeQwenImageEditPlus": {
   "inputs": {
    "clip": {
@@ -1863,22 +2011,6 @@
    "CONDITIONING",
    "CONDITIONING",
    "LATENT"
-  ],
-  "end": false
- },
- "HexposureLoras": {
-  "inputs": {
-   "model": {
-    "type": "MODEL",
-    "must": true
-   },
-   "loras": {
-    "type": "STRING",
-    "must": true
-   }
-  },
-  "outputs": [
-   "MODEL"
   ],
   "end": false
  }

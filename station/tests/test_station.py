@@ -39,6 +39,28 @@ def png():
     return out.getvalue()
 
 
+def film(sound="aac", mark=None):
+    """A short video as a phone would send it."""
+    import av
+    import numpy as np
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / ("a.mp4" if sound == "aac" else "a.mkv")
+        with av.open(str(path), "w") as file:
+            stream, voice = file.add_stream("libx264", rate=10), file.add_stream(sound, rate=48000, layout="mono")
+            coder = stream.codec_context
+            coder.width, coder.height, coder.pix_fmt = 64, 48, "yuv420p"
+            if mark:
+                coder.color_trc = mark
+            for _ in range(5):
+                file.mux(stream.encode(av.VideoFrame.from_ndarray(np.full((48, 64, 3), 90, np.uint8), format="rgb24")))
+            quiet = av.AudioFrame.from_ndarray(np.zeros((1, 4800), np.float32 if sound == "aac" else np.int16), format="fltp" if sound == "aac" else "s16", layout="mono")
+            quiet.sample_rate = 48000
+            for one in (stream.encode(None), voice.encode(quiet), voice.encode(None)):
+                file.mux(one)
+        return path.read_bytes()
+
+
 class Base(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -192,6 +214,55 @@ class Jobs(Base):
         await self.send(self.ask("v1", "wan14b_words", model, True))
         made = (await self.until(over("v1")))[-1]["ready"][0]
         self.assertEqual((made["file"], made["width"], made["height"], made["frames"], made["fps"], made["sound"]), ("v1.mp4", 64, 48, 5, 8, False))
+
+    async def test_a_picture_and_a_video_become_larger(self):
+        tool, drawer = self.family("enlarge"), self.family("wan14b_words")
+
+        def larger(number, sha, video=False, **more):
+            return {**self.ask(number, "enlarge", drawer, video, given=[{"role": "source", "sha": sha}]), "width": 3840, "height": 2160, "tool": tool, **more}
+
+        # A photo that somebody took has no wish.
+        sha = hashlib.sha256(png()).hexdigest()
+        self.assertIn("did not arrive", (await self.send(larger("p1", sha), 409))["error"])
+        await self.client.put(f"/v1/pictures/{sha}", data=png())
+        self.assertIn("too large", (await self.send(larger("p1", sha, height=8192, width=8192), 409))["error"])
+        await self.send(larger("p1", sha, wish=None))
+        made = (await self.until(over("p1")))[-1]["ready"][0]
+        self.assertEqual((made["wish"], made["seed"], made["family"]), (None, -1, "enlarge"))
+
+        # This computer made the video itself, so the phone doesn't send it. The result remembers how it was drawn.
+        await self.send(self.ask("v1", "wan14b_words", drawer, True))
+        await self.until(over("v1"))
+        data = await (await self.client.get("/v1/made/v1/file")).read()
+        sha = hashlib.sha256(data).hexdigest()
+        self.assertTrue((await (await self.client.get(f"/v1/videos/{sha}")).json())["here"])
+        await self.send(larger("v2", sha, True))
+        made = next(m for m in (await self.until(over("v2")))[-1]["ready"] if m["id"] == "v2")
+        self.assertEqual((made["video"], made["wish"]["prompt"], made["wish"]["model"]), (True, "a cat", drawer))
+
+        # Somebody's own video comes over the line.
+        data = film()
+        sha = hashlib.sha256(data).hexdigest()
+        self.assertFalse((await (await self.client.get(f"/v1/videos/{sha}")).json())["here"])
+        self.assertIn("The video did not arrive", (await self.send(larger("v3", sha, True), 409))["error"])
+        self.assertEqual((await self.client.put(f"/v1/videos/{sha}", data=data)).status, 200)
+        await self.send(larger("v3", sha, True, wish=None))
+        await self.until(over("v3"))
+        self.assertEqual([f.name for f in (self.home / "input").glob("*.part")], [])
+
+    async def test_videos_that_do_not_work_are_refused_at_once(self):
+        for data, said in (
+            (b"GIF89a nothing", "can't open"), (film("pcm_s16le"), "kind of sound"), (film(mark=16), "HDR"), (film()[:400], "can't open"),
+        ):
+            with self.subTest(said=said):
+                reply = await self.client.put("/v1/videos/" + hashlib.sha256(data).hexdigest(), data=data)
+                self.assertEqual(reply.status, 409)
+                self.assertIn(said, (await reply.json())["error"])
+        reply = await self.client.put("/v1/videos/" + "a" * 64, data=film())
+        self.assertIn("did not arrive whole", (await reply.json())["error"])
+        with patch.object(program, "VIDEO", 1000):
+            self.assertIn("too large", (await (await self.client.put("/v1/videos/" + "a" * 64, data=film())).json())["error"])
+        self.assertEqual(list((self.home / "input").iterdir()), [])
 
     async def test_stop_and_the_next_one_goes_on(self):
         model = self.family("zimage")

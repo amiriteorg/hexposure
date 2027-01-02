@@ -82,12 +82,23 @@ class Recipes(unittest.TestCase):
                             self.assertEqual(len(of(graph, "SaveVideo") + of(graph, "SaveImage")), 1)
 
     def test_every_family_has_a_recipe_and_its_files_are_fixed(self):
-        for family in CATALOGUE["families"]:
+        for family in CATALOGUE["families"] + CATALOGUE["tools"]:
             self.assertIn(family["id"], recipes.RECIPES)
             for file in [v["file"] for v in family.get("variants", [])] + [p["file"] for p in family["parts"]]:
                 self.assertRegex(file["sha256"], "^[0-9a-f]{64}$")
                 self.assertRegex(file["rev"], "^[0-9a-f]{40}$")
                 self.assertTrue(file["path"].endswith(".safetensors"))
+
+    def test_comfyui_enlarges_pictures_and_videos(self):
+        tool, = CATALOGUE["tools"]
+        parts = {p["role"]: p["role"] + ".safetensors" for p in tool["parts"]}
+        for video in (False, True):
+            one = {"id": "1", "video": video, "width": 3840, "height": 2160, "frames": 121 if video else 1, "fps": 24}  # A photo has no wish.
+            graph = recipes.build("enlarge", recipes.Job(one, "main.safetensors", parts, [], {"source": "x.mp4" if video else "x.png"}, tool))
+            with self.subTest(video=video):
+                self.assertEqual(faults(graph), [])
+                self.assertEqual(len(of(graph, "HexposureEnlarge")), video)
+                self.assertEqual({"LOADING", "DRAWING"} - set(graph.stages.values()), set())
 
     def test_halves_of_wan(self):
         names = {
