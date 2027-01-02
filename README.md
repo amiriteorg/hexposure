@@ -13,13 +13,14 @@ computer. Nothing you write or make goes to anybody else.
 - **Your computer's graphics card, from the app.** A Windows computer with an NVIDIA card does the same work faster, larger and
   with more LoRAs, also when you aren't at home. [How to set it up](station/README.md).
 
-**Status, 1 January 2027: early, but it runs on a phone.** The first video on a phone's AI processor was made that day, on a
+**Status, 2 January 2027: early, but it runs on a phone.** The first video on a phone's AI processor was made on 1 January, on a
 OnePlus 15: five seconds at 544 × 736 with Wan 2.2 5B, in less than three and a half minutes. It had lines through the middle,
 which version 0.1.1 repairs. Two such videos in a row made the phone very hot, because the AI processor stayed at its highest clock.
 Since version 0.1.2 it slows down, waits or stops before that,
 and since 0.1.5 the same video is about a third of the work. Neither has been tried on a phone yet. LTX-2.5 and Kandinsky 6 Lite haven't
 run on one either. The work on a computer is newer, and further: on a laptop with an RTX 5070 Ti (12 GB), LTX-2.5 makes five
-seconds with sound in 1:30 to 2:45, and in Full HD in six minutes.
+seconds with sound in 1:30 to 2:45, and in Full HD in six minutes. Wan 2.2 14B makes a picture move in 2:30 to 4:00, Z-Image draws in 20
+seconds, and Qwen Image Edit changes a picture in 45. That is with an old graphics driver, which turns ComfyUI's fast code off.
 There is a [test build](https://github.com/amiriteorg/hexposure/releases) for people who don't mind problems.
 
 It is made for the Snapdragon 8 Elite Gen 5 with 16 GB memory (OnePlus 15). Phones with the 8 Elite, 8 Gen 3 and 8 Gen 2

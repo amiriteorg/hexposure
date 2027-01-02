@@ -153,12 +153,36 @@ The runs for Quick, Good and Best had a description that was read already, so 7 
 - **Full HD needs a cut.** The model draws in steps of 32, so 1088 lines, and the first two are often wrong: a thin line along the top. We cut it to 1080.
 - **Quick means smaller, not fewer passes.** One pass at the full size took as long as two passes at half and full size.
 - **The swap file grows by 10 to 14 GB** while the model works, and shrinks again within minutes after ComfyUI ends. With less free space on the disk than that, the job fails.
-- PyTorch for CUDA 12.6 has no code for the RTX 50 cards. Drivers from 570 to 579 need the version for CUDA 12.8, and drivers from 580 on the one for
-  CUDA 13.0, which ComfyUI calls much faster. We haven't measured the second one.
+- **An old graphics driver turns the fast code off.** Compressed models need Comfy Kitchen, ComfyUI's library with its own code for the graphics card.
+  ComfyUI uses that code only when PyTorch is made for CUDA 13, and that needs a driver from 580 on. With an older one everything here was
+  calculated by ordinary PyTorch operations (ComfyUI's log: `backend cuda: 'available': True, 'disabled': True`). All times in this chapter are from that
+  slower way. We haven't measured the other one. PyTorch for CUDA 12.6 has no code for the RTX 50 cards at all.
 - On Windows, Python's `truncate` fills a new 12 GB file with zeros first. Nothing else moved for a minute and a half. Downloads now grow as they
   arrive.
+- Civitai's search lists the same address for several files of one version, and that address sends the first of them. `?fileId=` with the file's own
+  number gives the right one. It answered 404 for a decoder that a version only borrows from another one, and there the listed address works.
 - Civitai has still pictures of its videos at `/anim=false,transcode=true,width=450/`. Without `transcode`, each of them is the whole video,
   about 10 MB.
+
+### The other models on the same laptop
+
+**Measured** on 2 January 2027, also with the slower code:
+
+| | Size | Time | One step |
+| --- | --- | --- | --- |
+| Z-Image Turbo, 8-bit, 8 steps | 1184 × 880 | 19 s, and 34 s when nothing is loaded yet | 2.1 s |
+| Z-Image Turbo | 1776 × 1328 | 43 s | 5.1 s |
+| Qwen Image Edit 2511, 4-bit, 4 steps | 1184 × 880 | 45 s, and 64 s when nothing is loaded yet | 9.9 s |
+| Qwen Image Edit 2511 with one LoRA more | 1184 × 880 | 47 s | 10.2 s |
+| Wan 2.2 14B from a picture, 4-bit, 4 steps | 592 × 448, 5 s | 157 s when nothing is loaded yet | 28 s |
+| Wan 2.2 14B | 736 × 544, 5 s | 238 s | 47 s |
+| Wan 2.2 14B with a LoRA in two halves | 592 × 448, 5 s | 144 s | 29.5 s |
+
+- **We found no 4-bit Wan 2.2 14B that starts from a picture in ComfyUI's format, so we made it** with `tools/w4a8.py`, from the distilled version that lightx2v trained on
+  720p videos in April 2026. It is at [Apostate-Research/Wan2.2-I2V-A14B-4step-w4a8-ComfyUI](https://huggingface.co/Apostate-Research/Wan2.2-I2V-A14B-4step-w4a8-ComfyUI).
+  Everything for it has 23 GB instead of 37. Judged by eye in three videos: writing on a sign stays readable while it moves, also when somebody passes in front of it.
+- Qwen Image Edit in 4 bits changed a sign's words, the weather and the style of a picture as asked, and left the rest in its place. Judged by eye, three changes.
+- While Wan works, the swap file grows by about 8 GB.
 
 ## Files that the AI processor can read
 

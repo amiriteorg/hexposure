@@ -262,6 +262,13 @@
     "fps": 16,
     "needs": "start"
    },
+   "speed": {
+    "pixels": 399360,
+    "frames": 81,
+    "steps": 4,
+    "seconds": 225,
+    "from": "RTX 5070 Ti Laptop"
+   },
    "qualities": [
     {
      "id": "quick",
@@ -684,6 +691,13 @@
     "cfg": 1.0,
     "sizeStep": 16,
     "needs": "reference"
+   },
+   "speed": {
+    "pixels": 1048576,
+    "frames": 1,
+    "steps": 4,
+    "seconds": 46,
+    "from": "RTX 5070 Ti Laptop"
    },
    "qualities": [
     {
