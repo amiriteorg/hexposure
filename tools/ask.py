@@ -198,7 +198,7 @@ def main():
         one.add_argument("--" + name, type=int, default=value)
     one.add_argument("--reference", action="append", default=[])
     one.add_argument("--lora", action="append", default=[], metavar="NAME=WEIGHT")
-    one.add_argument("--improve", action="store_true")
+    one.add_argument("--plain", dest="improve", action="store_false", help="draw from exactly these words")
     one.add_argument("--steps-too", action="store_true", help="a line for each step")
     one = what.add_parser("larger")
     one.add_argument("source")

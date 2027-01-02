@@ -30,7 +30,7 @@ class Work:
     def __init__(self, home, catalogue, shelf, comfy, changed=lambda: None, keys=lambda site: None):
         self.home, self.shelf, self.comfy, self.changed = home, shelf, comfy, changed
         self.lore, self.writer, self.written, self.card = Lore(home, shelf, keys), catalogue["writer"]["file"], {}, asyncio.Lock()
-        self.families = {f["id"]: f for f in catalogue["families"] + catalogue.get("tools", [])}
+        self.families = {f["id"]: f for f in catalogue["families"] + catalogue.get("tools", []) + catalogue.get("trials", [])}
         self.made, self.pictures, self.list = home / "made", home / "input", home / "queue.json"
         self.made.mkdir(parents=True, exist_ok=True)
         self.queue, self.now, self.task = kept(self.list, []), None, None

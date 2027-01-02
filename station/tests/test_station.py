@@ -614,6 +614,19 @@ class Lists(Base):
         self.assertEqual(len(self.station.shelf.items()), 20)
 
 
+    async def test_a_file_with_the_wrong_role_finds_its_place(self):
+        sha, here = "ab" * 32, self.station.shelf
+        self.own("somebody/found.safetensors", "model", None, sha)
+        family = {"id": "new", "title": "New", "makes": "video", "variants": [{"title": "4-bit", "role": "diffusion", "file": {"sha256": sha}}], "parts": []}
+        here.settle([family])
+        item = here.get("somebody/found.safetensors")
+        self.assertEqual((item["role"], item["kind"], item["family"], item["title"], item["at"].split("/")[0]), ("diffusion", "MODEL", "new", "New", "diffusion_models"))
+        self.assertTrue((here.models / item["at"]).is_file())
+        before = here.turn
+        here.settle([family])
+        self.assertEqual(here.turn, before)
+
+
 class Take(Base):
     async def test_a_file_that_is_here_already_is_used_without_a_copy(self):
         file = self.home / "mine" / "Illustrious.safetensors"

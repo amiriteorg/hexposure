@@ -962,5 +962,103 @@
     "from": "RTX 5070 Ti Laptop"
    }
   }
+ ],
+ "trials": [
+  {
+   "id": "bernini",
+   "title": "Bernini",
+   "makes": "video",
+   "takes": "video",
+   "line": "Changes your own videos by a sentence: takes things away, adds and swaps them, dresses people anew. The rest stays as you filmed it.",
+   "engine": "Wan 2.x",
+   "licence": {
+    "name": "Apache 2.0",
+    "url": "https://huggingface.co/ByteDance/Bernini-R"
+   },
+   "variants": [
+    {
+     "id": "bernini-w4",
+     "title": "4-bit",
+     "line": "Two models of 8.4 GB take turns.",
+     "role": "diffusion",
+     "file": {
+      "repo": "Apostate-Research/Bernini-R-w4a8-ComfyUI",
+      "path": "wan2.2_bernini_r_low_noise_w4a8.safetensors",
+      "rev": "f5672eefe5b586aa090687bbc8d0af702ccdc2cb",
+      "size": 8389475592,
+      "sha256": "ece12ce87b0680644969f8d657e0c6060e9940110377c14143995d1da0087b23"
+     }
+    }
+   ],
+   "parts": [
+    {
+     "role": "high_noise",
+     "title": "First half of the model",
+     "file": {
+      "repo": "Apostate-Research/Bernini-R-w4a8-ComfyUI",
+      "path": "wan2.2_bernini_r_high_noise_w4a8.safetensors",
+      "rev": "f5672eefe5b586aa090687bbc8d0af702ccdc2cb",
+      "size": 8389475592,
+      "sha256": "1603e9927b64b27bd2e955703d138a98ad1a2558ebe866be5d52d64a37f4f163"
+     }
+    },
+    {
+     "role": "t5xxl",
+     "title": "Text model",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/text_encoders/umt5_xxl_int8_convrot.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 5690749617,
+      "sha256": "79e9ab4946df522669350682a59efd9d9cf4f5db84b2e6f7e4e56d3647247c57"
+     }
+    },
+    {
+     "role": "vae",
+     "title": "Picture decoder",
+     "file": {
+      "repo": "Comfy-Org/Wan_2.2_ComfyUI_Repackaged",
+      "path": "split_files/vae/wan_2.1_vae.safetensors",
+      "rev": "5df3a4a3ed0628002308022198249dbbbd045d09",
+      "size": 253815318,
+      "sha256": "2fc39d31359a4b0a64f55876d8ff7fa8d780956ae2cb13463b0223e15148976b"
+     }
+    },
+    {
+     "role": "between",
+     "title": "Smooth movement",
+     "file": {
+      "repo": "Comfy-Org/frame_interpolation",
+      "path": "frame_interpolation/rife_v4.26.safetensors",
+      "rev": "aa7009be4d1471ea0bac91d6fe4d7e4b637cbbfc",
+      "size": 22674688,
+      "sha256": "151874592c877740e5db11522f4514df569eeafb0a0fcb2696f16e9e8d317c94"
+     }
+    }
+   ],
+   "recipe": {
+    "steps": 6,
+    "cfg": 1.0,
+    "sizeStep": 16,
+    "frameStep": 4,
+    "fps": 16,
+    "needs": "source"
+   },
+   "qualities": [
+    {
+     "id": "good",
+     "title": "Good",
+     "pixels": 407040
+    }
+   ],
+   "seconds": [],
+   "abilities": [
+    "source",
+    "reference",
+    "lora",
+    "improve"
+   ],
+   "guide": "edit-video"
+  }
  ]
 }

@@ -24,7 +24,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, SPARE_AT_WORK, Downloads, Shelf, Trouble, header, kept
 from work import Work, fingerprint
 
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 PORT = 4390
 VIDEO = 4_000_000_000  # Bytes that somebody's own video may have.
 HERE = Path(__file__).resolve().parent
@@ -37,6 +37,8 @@ class Station:
         self.catalogue = json.loads((HERE / "catalogue.json").read_text(encoding="utf-8"))
         self.news, self.card = asyncio.Event(), None
         self.shelf = Shelf(home, self.changed)
+        # "trials" are models that are still being tried here. No app shows them.
+        self.shelf.settle(self.catalogue["families"] + self.catalogue.get("tools", []) + self.catalogue.get("trials", []))
         self.downloads = Downloads(home, self.shelf, self.changed)
         self.comfy = Comfy(home, config["python"], config["comfy"], config.get("comfyPort", PORT + 1), config.get("more", []))
         self.work = Work(home, self.catalogue, self.shelf, self.comfy, self.changed, self.downloads.keys.get)

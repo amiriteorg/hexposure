@@ -106,6 +106,28 @@ class Shelf:
             os.replace(source, to)
         self.save([i for i in self.items() if i["file"] != item["file"]] + [{**item, "size": to.stat().st_size, "at": at}])
 
+    def settle(self, families):
+        """What somebody found on a site can turn out to be a model of our list, or become one later. Then it gets the place and the name that it has there."""
+        known = {}
+        for family in families:
+            many = len(family.get("variants", [])) > 1
+            for v in family.get("variants", []):
+                known[v["file"]["sha256"]] = {
+                    "role": v["role"], "kind": "UPSCALER" if family["makes"] == "larger" else "MODEL", "family": family["id"], "title": family["title"] + (", " + v["title"] if many else ""),
+                }
+            for part in family.get("parts", []):
+                known.setdefault(part["file"]["sha256"], {"role": part["role"], "kind": "PART", "family": None, "title": f"{part['title']} · {family['title']}"})
+        items, moved = [], False
+        for item in self.items():
+            right = known.get(item.get("sha256"))
+            if right and FOLDERS[right["role"]] != item["at"].split("/")[0]:
+                at = f"{FOLDERS[right['role']]}/{item['at'].split('/')[1]}"
+                os.replace(self.models / item["at"], self.models / at)
+                item, moved = {**item, **right, "at": at}, True
+            items.append(item)
+        if moved:
+            self.save(items)
+
     def remove(self, file):
         item = self.get(file)
         if item:
