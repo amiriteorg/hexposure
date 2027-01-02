@@ -202,7 +202,7 @@ fun CreateScreen(studio: Studio) {
                                     val time = remember(model, family, form, all, reach) { studio.plan(model, family, trial = true).getOrNull()?.let(studio::expect) }
                                     Chip("Try one picture" + (time?.let { ", $it" } ?: ""), icon = Icons.gallery) { studio.make(trial = true) }
                                 }
-                                Chip(family.title.substringBefore(",").substringBefore(" Turbo")) { pick = Pick.MODEL }
+                                Chip(studio.name(model, family)) { pick = Pick.MODEL }
                                 for (one in slots(family, form)) Chip(one.title, icon = if (one.path == null) Icons.add else null, picture = one.path) { if (one.path == null && (studio.canvas == null || one.role == "end")) photo(one.role) else slot = one }
                                 // A video that is changed keeps its shape and its length.
                                 if (!family.changes) Chip(like(form, family)?.shape ?: form.shape.title) { pick = Pick.SHAPE }
@@ -252,7 +252,7 @@ fun CreateScreen(studio: Studio) {
             val models = all.filter { it.kind == Kind.MODEL && (family == null || studio.family(it)?.mode == family.mode) }
             for (item in models) {
                 val its = studio.family(item)
-                Choice(item.title, item.file == model?.file, listOfNotNull(its?.line, if (!studio.ready(item)) "Parts are missing. Open Models." else null).joinToString(" "), enabled = its != null && studio.ready(item)) {
+                Choice(item.title, item.file == model?.file, listOfNotNull(its?.let { if (studio.ours(item, it)) it.line else "Made from ${it.title}." }, if (!studio.ready(item)) "Parts are missing. Open Models." else null).joinToString(" "), enabled = its != null && studio.ready(item)) {
                     studio.pick(item)
                     close()
                 }
@@ -353,10 +353,11 @@ private fun Written(studio: Studio, family: Family?, job: JobState?, open: () ->
     if (family == null || studio.wanted != null || !family.can("improve") || studio.place.catalogue.writer == null) return
     val form = studio.form
     val used = form.loras.filter { use -> studio.place.models.value.any { it.file == use.file && it.family == family.id } }
-    val whom = family.title.substringBefore(",") + when (used.size) { 0 -> ""; 1 -> " and ${used.first().title}"; else -> " and ${used.size} LoRAs" }
+    val name = studio.name(studio.model(studio.place.models.value), family)
+    val whom = name + when (used.size) { 0 -> ""; 1 -> " and ${used.first().title}"; else -> " and ${used.size} LoRAs" }
     val line = when {
         studio.writer == null -> "Get help with the words"
-        job?.words != null && !studio.composing -> "What ${family.title.substringBefore(",")} reads"
+        job?.words != null && !studio.composing -> "What $name reads"
         !form.improve -> "$whom reads it as it is"
         form.words != null -> "Your own version for $whom"
         else -> "Written out for $whom"
@@ -370,7 +371,7 @@ private fun Written(studio: Studio, family: Family?, job: JobState?, open: () ->
 
 /** What the model reads. Somebody can change it, ask for another one, or send their own words as they are. */
 @Composable
-private fun Words(studio: Studio, form: Form, family: Family, close: () -> Unit) = Sheet("What ${family.title.substringBefore(",")} reads", close) {
+private fun Words(studio: Studio, form: Form, family: Family, close: () -> Unit) = Sheet("What ${studio.name(studio.model(studio.place.models.value), family)} reads", close) {
     val place = studio.place
     val writer = place.catalogue.writer
     val downloads by place.downloads.collectAsStateWithLifecycle()

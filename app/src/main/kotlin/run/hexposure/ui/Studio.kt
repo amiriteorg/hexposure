@@ -313,6 +313,11 @@ class Studio(application: Application) : AndroidViewModel(application) {
     fun model(all: List<Installed>): Installed? = all.firstOrNull { it.file == form.model && it.kind == Kind.MODEL } ?: all.firstOrNull { it.kind == Kind.MODEL && ready(it) }
     fun family(model: Installed?): Family? = place.catalogue.family(model?.family)
 
+    /** One of ours, and not one that somebody found, which has a name of its own. */
+    fun ours(model: Installed, family: Family): Boolean = family.variants.any { place.stock.of(it.file)?.file == model.file }
+    fun name(model: Installed?, family: Family): String =
+        if (model == null || ours(model, family)) family.title.substringBefore(",").substringBefore(" Turbo") else model.title.let { if (it.length <= 26) it else it.take(25).substringBeforeLast(' ').trimEnd(' ', '·', '-', ',') + "…" }
+
     /** The result that the first screen shows: the one that was just made or opened, or else the last one. */
     val canvas: Made? get() = shown ?: app.gallery.items.value.firstOrNull()
 
