@@ -129,7 +129,8 @@
      "id": "most",
      "title": "Full HD",
      "pixels": 2073600,
-     "secondPass": true
+     "secondPass": true,
+     "slower": 1.4
     }
    ],
    "seconds": [
@@ -866,7 +867,14 @@
      "pixels": 33177600
     }
    ],
-   "takes": "picture"
+   "takes": "picture",
+   "speed": {
+    "pixels": 8294400,
+    "frames": 1,
+    "steps": 1,
+    "seconds": 40,
+    "from": "RTX 5070 Ti Laptop"
+   }
   },
   {
    "id": "enlarge_video",
@@ -928,7 +936,14 @@
      "title": "4K",
      "pixels": 8294400
     }
-   ]
+   ],
+   "speed": {
+    "pixels": 2073600,
+    "frames": 121,
+    "steps": 1,
+    "seconds": 65,
+    "from": "RTX 5070 Ti Laptop"
+   }
   }
  ]
 }

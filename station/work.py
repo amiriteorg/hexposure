@@ -7,6 +7,7 @@ import io
 import os
 import re
 import shutil
+import statistics
 import sys
 import time
 from pathlib import Path
@@ -235,7 +236,7 @@ class Work:
 
     async def one(self, ask):
         began, now = time.monotonic(), self.now
-        mark = {"step": None, "began": began}
+        mark, last = {"step": None, "began": began}, []
 
         def set(**values):
             now.update(values, seconds=round(time.monotonic() - began, 1))
@@ -262,10 +263,13 @@ class Work:
                 elif kind == "step" and graph.stages.get(data[0]) in ("DRAWING", "REFINING"):
                     _, step, steps = data
                     clock = time.monotonic()
-                    # The first step of a stage also loads the model, so it says little about the others.
-                    each = (clock - mark["began"]) / (step - mark["step"]) if mark["step"] is not None and step > mark["step"] else now["stepSeconds"]
+                    # The first step of a stage also loads the model, so it says little about the others. Nor does a single slow one.
+                    if mark["step"] is None or step <= mark["step"]:
+                        last.clear()
+                    else:
+                        last.append((clock - mark["began"]) / (step - mark["step"]))
                     mark.update(step=step, began=clock)
-                    set(stage=graph.stages[data[0]], step=step, steps=steps, stepSeconds=round(each, 2))
+                    set(stage=graph.stages[data[0]], step=step, steps=steps, stepSeconds=round(statistics.median(last[-5:]), 2) if last else 0.0)
 
             for more in (2, 1, 0):
                 try:

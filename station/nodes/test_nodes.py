@@ -189,8 +189,8 @@ class Nodes(unittest.TestCase):
         relay = Relay(None, vae, 224, 160, 1)
         relay.device = torch.device("cpu")
         latent = torch.randn(1, 48, 4, *relay_latent_size(40, 56, net.latent_stride))
-        relay.begin([relay.small(film[k].numpy()) for k in keys])
         relay.draw = lambda numbers: latent[:, :, numbers]
+        relay.begin([relay.small(film[k].numpy()) for k in keys])
         whole = vae.decode(latent, {"lq_images": film.float() / 255})[0]
         whole = torch.stack([(colours(a, b / 255) * 255).round().byte() for a, b in zip(whole, film.float())])
         parts = []
@@ -204,8 +204,8 @@ class Nodes(unittest.TestCase):
         import torch
         from hexposure_nodes.enlarge import BEFORE, TOGETHER, Relay
         relay, asked = Relay(None, types.SimpleNamespace(first_stage_model=types.SimpleNamespace(upscale_factor=4)), 64, 64, 1), []
-        relay.begin([None] * 100)
         relay.draw = lambda numbers: asked.append((numbers[0], numbers[-1])) or torch.tensor(numbers).reshape(1, 1, -1, 1, 1)
+        relay.begin([None] * 100)
         for i in range(99):
             self.assertEqual([relay.large(n).item() for n in (i, i + 1)], [i, i + 1])
         self.assertEqual(asked, [(0, TOGETHER - 1), (TOGETHER - BEFORE, 2 * TOGETHER - 1), (2 * TOGETHER - BEFORE, 99)])

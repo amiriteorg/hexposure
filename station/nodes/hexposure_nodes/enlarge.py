@@ -70,6 +70,7 @@ class Relay:
 
     def begin(self, pictures):
         self.few, self.drawn = pictures, {}
+        self.large(0)
 
     def large(self, number):
         """What the large model makes of one of its pictures, in numbers for the small one. It draws some of them together."""
