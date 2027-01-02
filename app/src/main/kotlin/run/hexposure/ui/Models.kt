@@ -103,7 +103,7 @@ private fun Room(place: Place, models: List<Installed>, downloads: List<Download
             if (coming > 0) Box(Modifier.padding(start = 2.dp).fillMaxHeight().weight((coming / all).coerceIn(0.004f, 0.99f)).background(Ink.light.copy(alpha = 0.45f)))
             Spacer(Modifier.weight(maxOf(0.001f, 1 - (used + coming) / all)))
         }
-        Soft("${Downloader.bytes(used.toLong())} for models, ${Downloader.bytes(place.free)} free")
+        Soft("${if (used < 1e6) "Nothing" else Downloader.bytes(used.toLong())} for models, ${Downloader.bytes(place.free)} free")
     }
 }
 
@@ -120,7 +120,10 @@ private fun Ready(studio: Studio) {
     if (place.catalogue.families.isEmpty()) return Soft("Its list of models appears when ${place.name} answers.", Modifier.padding(20.dp), MaterialTheme.typography.bodyMedium)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 20.dp)) {
         item(key = "room") { Room(place, all, downloads, Modifier.padding(horizontal = 20.dp).padding(top = 18.dp)) }
-        val groups = listOf("Video" to place.catalogue.families.filter { it.video }, "Pictures" to place.catalogue.families.filter { !it.video }, "Larger and sharper" to place.catalogue.tools)
+        // Who came here for a certain kind of model sees those first.
+        val still = studio.film == null && (studio.wanted ?: Mode.PICTURE.takeIf { all.isEmpty() }).let { it == Mode.PICTURE || it == Mode.EDIT }
+        val groups = listOf("Video" to place.catalogue.families.filter { it.video }, "Pictures" to place.catalogue.families.filter { !it.video }).let { if (still) it.reversed() else it } +
+            ("Larger and sharper" to place.catalogue.tools)
         for ((title, some) in groups) if (some.isNotEmpty()) {
             item(key = title) { Heading(title) }
             items(some.filter { it.variants.isNotEmpty() }, key = { it.id }) { family ->
