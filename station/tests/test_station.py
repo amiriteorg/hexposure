@@ -88,7 +88,7 @@ class Base(unittest.IsolatedAsyncioTestCase):
         for variant in family.get("variants", []):
             self.own("cat/" + variant["id"] + ".safetensors", "diffusion", name, variant["file"]["sha256"])
         for part in family["parts"]:
-            self.own(f"cat/{name}-{part['role']}{part.get('times', '')}.safetensors", part["role"], None, part["file"]["sha256"])
+            self.own(f"cat/{name}-{part['role']}.safetensors", part["role"], None, part["file"]["sha256"])
         return "cat/" + family["variants"][0]["id"] + ".safetensors"
 
     def ask(self, number, family, model, video=False, **wish):
@@ -248,20 +248,10 @@ class Jobs(Base):
         self.assertFalse((await (await self.client.get(f"/v1/videos/{sha}")).json())["here"])
         self.assertIn("The video did not arrive", (await self.send(larger("v3", sha, True), 409))["error"])
         self.assertEqual((await self.client.put(f"/v1/videos/{sha}", data=data)).status, 200)
+        self.assertIn("too long", (await self.send(larger("v3", sha, True, frames=10_001), 409))["error"])
         await self.send(larger("v3", sha, True, wish=None))
         await self.until(over("v3"))
         self.assertEqual([f.name for f in (self.home / "input").glob("*.part")], [])
-
-        # It has 64 x 48 pixels. The two files go together, and the one that comes closest is taken.
-        for width, height, times in ((96, 72, 2), (128, 96, 2), (192, 144, 4), (640, 480, 4)):
-            nodes = self.station.work.prepare(larger("v4", sha, True, width=width, height=height)).nodes.values()
-            files = {n["class_type"]: [v for v in n["inputs"].values() if str(v).endswith(".safetensors")] for n in nodes}
-            with self.subTest(width=width):
-                self.assertIn(f"relayvsr-x{times}-", files["UNETLoader"][0])
-                self.assertIn(f"vae{times}-", files["VAELoader"][0])
-        # With one of them on the computer, this one does all.
-        self.station.shelf.remove("cat/relayvsr-x2.safetensors")
-        self.assertIn("relayvsr-x4-", str(self.station.work.prepare(larger("v5", sha, True, width=96, height=72)).nodes))
 
     async def test_videos_that_do_not_work_are_refused_at_once(self):
         for data, said in (
@@ -295,6 +285,13 @@ class Jobs(Base):
             self.assertIn(said, (await self.until(over(prompt, "FAILED")))[-1]["now"]["error"])
         await self.send(self.ask("after", "zimage", model))
         await self.until(over("after"))
+
+    async def test_a_known_hiccup_of_comfyui_is_tried_again(self):
+        model = self.family("zimage")
+        await self.send(self.ask("a", "zimage", model, prompt="hiccup"))
+        await self.until(over("a"))
+        await self.send(self.ask("b", "zimage", model, prompt="hiccups"))
+        self.assertIn("device not ready", (await self.until(over("b", "FAILED")))[-1]["now"]["error"])
 
     async def test_missing_parts_and_halves(self):
         self.assertIn("no longer on the computer", (await self.send(self.ask("1", "ltx25", "cat/x.safetensors", True), 409))["error"])

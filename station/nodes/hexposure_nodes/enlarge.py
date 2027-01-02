@@ -17,6 +17,9 @@ from comfy.ldm.wan.model_vsr import RELAY_KEYFRAME_INTERVAL as APART
 from comfy.ldm.wan.model_vsr import relay_latent_size
 from PIL import Image
 
+MOST = 700_000  # Dots of a picture that the models get, where the result doesn't need more.
+TOGETHER, BEFORE = 40, 4  # How many pictures the large model draws at once, and how many of those before it sees again. 40 are 25 seconds.
+
 
 class Enlarge:
     """RelayVSR for videos of any length.
@@ -50,31 +53,47 @@ class Enlarge:
 
 
 class Relay:
-    """The two models. Each pair of them enlarges by two or by four, so what is missing or too much is done before or after."""
+    """The two models of RelayVSR."""
 
     def __init__(self, model, vae, width, height, seed):
         self.model, self.vae, self.size, self.seed = model, vae, (height, width), seed
         self.times = vae.first_stage_model.upscale_factor
         self.device = comfy.model_management.get_torch_device()
+        self.few, self.drawn = [], {}
 
-    def given(self, pictures):
-        """As the models want to have it. A picture that is too small for them is made larger in the ordinary way before."""
-        return torch.stack([fit(p, tuple(max(n, math.ceil(want / self.times)) for n, want in zip(p.shape, self.size)), self.device).cpu() for p in pictures])
+    def small(self, picture):
+        """A picture as the models get it. They always make it four times as large. From a large one they would draw more than anybody asked for, and a
+        smaller one gives them more to do: lines come out cleaner, and faults of the source go away."""
+        high, wide = picture.shape[:2]
+        much = max(self.size[0] / self.times / high, self.size[1] / self.times / wide, min(1, math.sqrt(MOST / (high * wide))))
+        return fit(picture, (math.ceil(high * much - 0.01), math.ceil(wide * much - 0.01)), self.device).cpu()
 
     def begin(self, pictures):
-        """The large model draws all of its pictures at once. Those are small here: a picture in 4K has 6 MB."""
-        few = self.given(pictures)
+        self.few, self.drawn = pictures, {}
+
+    def large(self, number):
+        """What the large model makes of one of its pictures, in numbers for the small one. It draws some of them together."""
+        if number not in self.drawn:
+            first, end = max(0, number - BEFORE), min(number + TOGETHER, len(self.few))
+            made = self.draw(list(range(first, end)))
+            self.drawn = {k: v for k, v in self.drawn.items() if k == number - 1} | {k: made[:, :, k - first : k - first + 1] for k in range(number, end)}
+        return self.drawn[number]
+
+    def draw(self, numbers):
+        few = torch.stack([self.few[n] for n in numbers])
         net = self.model.model.diffusion_model
         yes = [[net.positive_conditioning.unsqueeze(0).clone(), {"lq_images": few}]]
         latent = torch.zeros([1, self.model.model.latent_format.latent_channels, len(few), *relay_latent_size(*few.shape[1:3], net.latent_stride)])
-        noise = comfy.sample.prepare_noise(latent, self.seed)
+        # Each picture has its own noise, so that it is the same when it is drawn a second time, for those after it.
+        noise = torch.cat([comfy.sample.prepare_noise(latent[:, :, :1], self.seed + n) for n in numbers], 2)
         with silence():
-            self.drawn = comfy.sample.sample(self.model, noise, 1, 1.0, "euler", "simple", yes, yes, latent, disable_pbar=True, seed=self.seed)
+            return comfy.sample.sample(self.model, noise, 1, 1.0, "euler", "simple", yes, yes, latent, disable_pbar=True, seed=self.seed)
 
     def between(self, number, pictures):
         """All pictures from one that the large model drew to the next one, with both of them."""
+        ends = torch.cat([self.large(n) for n in range(number, min(number + 2, len(self.few)))], 2)
         with silence():
-            out = self.vae.decode(self.drawn[:, :, number : number + 2], vae_options={"lq_images": self.given(pictures)})
+            out = self.vae.decode(ends, vae_options={"lq_images": torch.stack([self.small(p) for p in pictures])})
         return [
             (colours(fit(one, self.size, self.device), fit(source, source.shape[:2], self.device)) * 255).round_().byte().cpu().numpy()
             for one, source in zip(out.reshape(-1, *out.shape[-3:]), pictures, strict=True)
@@ -82,7 +101,7 @@ class Relay:
 
 
 def fit(picture, size, device):
-    """A picture in numbers from 0 to 1 and in another size."""
+    """A picture in numbers from 0 to 1, in the size that it shall have."""
     picture = (torch.from_numpy(picture).to(device).float() / 255) if isinstance(picture, np.ndarray) else picture.to(device).float()
     if picture.shape[:2] == size:
         return picture
@@ -115,12 +134,12 @@ def redraw(source, to, width, height, relay):
         last = None
         for last in given.decode(video=0):
             if count % APART == 0:
-                few.append(upright(last))
+                few.append(relay.small(upright(last)))
             count += 1
         if not count:
             raise ValueError("There are no pictures in this video.")
         if (count - 1) % APART:
-            few.append(upright(last))
+            few.append(relay.small(upright(last)))
     parts = max(1, len(few) - 1)
     bar = comfy.utils.ProgressBar(parts + 1)
     relay.begin(few)

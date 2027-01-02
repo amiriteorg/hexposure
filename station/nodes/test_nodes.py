@@ -141,6 +141,9 @@ class Nodes(unittest.TestCase):
             return [round((float(p[40:, 40:].mean()) - 20) / 3) for p in pictures]
 
         class Relay:
+            def small(self, picture):
+                return picture
+
             def begin(self, pictures):
                 got.append(level(pictures))
 
@@ -178,24 +181,48 @@ class Nodes(unittest.TestCase):
         from hexposure_nodes.enlarge import Relay, colours
         torch.set_default_dtype(torch.float32)
         self.enterContext(torch.inference_mode())
-        for times in (2, 4):
-            net = RelayFlash(times, dim=64, depth=2, num_heads=1, kv_groups=1, hidden_dim=64, head_dim=64)
-            for p in net.parameters():
-                p.data = torch.randn_like(p) * 0.1
-            vae = types.SimpleNamespace(first_stage_model=net, decode=lambda x, vae_options, net=net: net.decode(x, **vae_options).movedim(1, -1))
-            film = (torch.rand(33, 40, 56, 3) * 255).byte()
-            relay = Relay(None, vae, 56 * times, 40 * times, 1)
+        net = RelayFlash(4, dim=64, depth=2, num_heads=1, kv_groups=1, hidden_dim=64, head_dim=64)
+        for p in net.parameters():
+            p.data = torch.randn_like(p) * 0.1
+        vae = types.SimpleNamespace(first_stage_model=net, decode=lambda x, vae_options: net.decode(x, **vae_options).movedim(1, -1))
+        film, keys = (torch.rand(33, 40, 56, 3) * 255).byte(), relay_keyframes(33)
+        relay = Relay(None, vae, 224, 160, 1)
+        relay.device = torch.device("cpu")
+        latent = torch.randn(1, 48, 4, *relay_latent_size(40, 56, net.latent_stride))
+        relay.begin([relay.small(film[k].numpy()) for k in keys])
+        relay.draw = lambda numbers: latent[:, :, numbers]
+        whole = vae.decode(latent, {"lq_images": film.float() / 255})[0]
+        whole = torch.stack([(colours(a, b / 255) * 255).round().byte() for a, b in zip(whole, film.float())])
+        parts = []
+        for i, (a, b) in enumerate(zip(keys, keys[1:])):
+            parts += relay.between(i, list(film[a : b + 1].numpy()))[i > 0 :]
+        self.assertEqual(len(parts), 33)
+        self.assertGreater(whole.float().std().item(), 5)
+        self.assertTrue(torch.equal(torch.stack([torch.from_numpy(p) for p in parts]), whole))
+
+    def test_a_long_video_is_drawn_in_sections(self):
+        import torch
+        from hexposure_nodes.enlarge import BEFORE, TOGETHER, Relay
+        relay, asked = Relay(None, types.SimpleNamespace(first_stage_model=types.SimpleNamespace(upscale_factor=4)), 64, 64, 1), []
+        relay.begin([None] * 100)
+        relay.draw = lambda numbers: asked.append((numbers[0], numbers[-1])) or torch.tensor(numbers).reshape(1, 1, -1, 1, 1)
+        for i in range(99):
+            self.assertEqual([relay.large(n).item() for n in (i, i + 1)], [i, i + 1])
+        self.assertEqual(asked, [(0, TOGETHER - 1), (TOGETHER - BEFORE, 2 * TOGETHER - 1), (2 * TOGETHER - BEFORE, 99)])
+
+    def test_the_models_get_pictures_of_a_useful_size(self):
+        import numpy as np
+        import torch
+        from hexposure_nodes.enlarge import Relay
+        vae = types.SimpleNamespace(first_stage_model=types.SimpleNamespace(upscale_factor=4))
+        for (wide, high), (to_wide, to_high), want in (
+            ((1024, 576), (1920, 1080), (1024, 576)), ((1024, 576), (3840, 2160), (1024, 576)), ((1920, 1080), (3840, 2160), (1116, 628)), ((320, 180), (3840, 2160), (960, 540)),
+            ((1080, 1920), (1080, 1920), (628, 1116)), ((854, 480), (1920, 1080), (854, 480)),
+        ):
+            relay = Relay(None, vae, to_wide, to_high, 1)
             relay.device = torch.device("cpu")
-            relay.drawn = torch.randn(1, 48, 4, *relay_latent_size(40, 56, net.latent_stride))
-            whole = vae.decode(relay.drawn, {"lq_images": film.float() / 255})[0]
-            whole = torch.stack([(colours(a, b / 255) * 255).round().byte() for a, b in zip(whole, film.float())])
-            keys, parts = relay_keyframes(33), []
-            for i, (a, b) in enumerate(zip(keys, keys[1:])):
-                parts += relay.between(i, list(film[a : b + 1].numpy()))[i > 0 :]
-            with self.subTest(times=times):
-                self.assertEqual(len(parts), 33)
-                self.assertGreater(whole.float().std().item(), 5)
-                self.assertTrue(torch.equal(torch.stack([torch.from_numpy(p) for p in parts]), whole))
+            with self.subTest(source=(wide, high), to=(to_wide, to_high)):
+                self.assertEqual(tuple(relay.small(np.zeros((high, wide, 3), np.uint8)).shape[1::-1]), want)
 
     def test_the_colours_stay(self):
         import torch

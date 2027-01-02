@@ -15,7 +15,7 @@ ask = argparse.ArgumentParser()
 ask.add_argument("--port", type=int)
 ask.add_argument("--base-directory", type=Path)
 settings, _ = ask.parse_known_args()
-lines, running = {}, {}
+lines, running, hiccups = {}, {}, []
 
 
 async def line(request):
@@ -52,6 +52,9 @@ async def draw(socket, number, nodes):
                     if text in ("full", "break"):
                         kind, said = ("torch.OutOfMemoryError", "CUDA out of memory") if text == "full" else ("ValueError", "no")
                         return await say("execution_error", node_type=node["class_type"], exception_type=kind, exception_message=said)
+                    if text == "hiccup" and len(hiccups) < 2 or text == "hiccups":
+                        hiccups.append(number)
+                        return await say("execution_error", node_type=node["class_type"], exception_type="torch.AcceleratorError", exception_message="CUDA error: device not ready")
                     for step in range(1, 5):
                         await asyncio.sleep(0.25 if text != "slow" else 5)
                         await say("progress", node=name, value=step, max=4)
