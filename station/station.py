@@ -24,7 +24,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, SPARE_AT_WORK, Downloads, Shelf, Trouble, header, kept
 from work import Work, fingerprint
 
-VERSION = "0.2.26"
+VERSION = "0.3.0"
 PORT = 4390
 VIDEO = 4_000_000_000  # Bytes that somebody's own video may have.
 HERE = Path(__file__).resolve().parent
@@ -39,7 +39,7 @@ class Station:
         self.shelf = Shelf(home, self.changed)
         self.downloads = Downloads(home, self.shelf, self.changed)
         self.comfy = Comfy(home, config["python"], config["comfy"], config.get("comfyPort", PORT + 1), config.get("more", []))
-        self.work = Work(home, self.catalogue, self.shelf, self.comfy, self.changed)
+        self.work = Work(home, self.catalogue, self.shelf, self.comfy, self.changed, self.downloads.keys.get)
         self.downloads.busy = lambda: self.work.task is not None
 
     def changed(self):
@@ -51,7 +51,7 @@ class Station:
         app = web.Application(middlewares=[self.guard], client_max_size=64 * 1024 * 1024)
         app.add_routes([
             web.get("/", self.page), web.get("/page.css", self.style), web.get("/v1/hello", self.hello), web.get("/v1/catalogue", self.models), web.get("/v1/library", self.library),
-            web.delete("/v1/library", self.forget), web.get("/v1/follow", self.follow), web.post("/v1/jobs", self.add), web.put("/v1/pictures/{sha}", self.take),
+            web.delete("/v1/library", self.forget), web.get("/v1/follow", self.follow), web.post("/v1/jobs", self.add), web.post("/v1/words", self.write), web.put("/v1/pictures/{sha}", self.take),
             web.get("/v1/videos/{sha}", self.seen), web.put("/v1/videos/{sha}", self.watch),
             web.get("/v1/pictures/{sha}", self.have), web.post("/v1/jobs/{id}/stop", self.stop), web.get("/v1/preview", self.preview), web.get("/v1/made/{id}/{what}", self.result),
             web.post("/v1/made/{id}/got", self.got), web.post("/v1/downloads", self.fetch), web.post("/v1/downloads/{what}", self.change), web.post("/v1/rest", self.rest),
@@ -172,6 +172,10 @@ class Station:
         log.info("job %s, %s, %sx%s, %s pictures", ask["id"], ask["family"], ask["width"], ask["height"], ask["frames"])
         self.work.add(ask)
         return web.json_response({})
+
+    async def write(self, request):
+        ask = await request.json()
+        return web.json_response({"words": await self.work.words(ask), "helper": self.shelf.part(self.work.writer) is not None})
 
     async def have(self, request):
         return web.json_response({"here": self.work.picture(request.match_info["sha"]).is_file()})

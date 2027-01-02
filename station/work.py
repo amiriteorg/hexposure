@@ -13,7 +13,9 @@ import time
 from pathlib import Path
 
 import recipes
+import writer
 from comfy import Stopped
+from lore import Lore
 from shelf import Trouble, keep, kept
 
 OVER = ("DONE", "STOPPED", "FAILED")
@@ -25,8 +27,9 @@ SOUNDS = ("aac", "mp3", "ac3", "eac3", "alac", "opus")  # What an MP4 file takes
 
 
 class Work:
-    def __init__(self, home, catalogue, shelf, comfy, changed=lambda: None):
+    def __init__(self, home, catalogue, shelf, comfy, changed=lambda: None, keys=lambda site: None):
         self.home, self.shelf, self.comfy, self.changed = home, shelf, comfy, changed
+        self.lore, self.writer, self.written, self.card = Lore(home, shelf, keys), catalogue["writer"]["file"], {}, asyncio.Lock()
         self.families = {f["id"]: f for f in catalogue["families"] + catalogue.get("tools", [])}
         self.made, self.pictures, self.list = home / "made", home / "input", home / "queue.json"
         self.made.mkdir(parents=True, exist_ok=True)
@@ -60,7 +63,7 @@ class Work:
             raise Trouble("This video is too long. Up to 5 minutes work.")
         if not (64 <= ask["width"] <= side and 64 <= ask["height"] <= side and ask["width"] * ask["height"] <= pixels and 1 <= ask["frames"] <= frames and 1 <= ask["fps"] <= 240):
             raise Trouble("This size is too large for the computer.")
-        if len(wish.get("prompt") or "") > 10_000 or len(wish.get("negative") or "") > 10_000 or not 1 <= (wish.get("steps") or 1) <= 150:
+        if any(len(wish.get(k) or "") > 10_000 for k in ("prompt", "negative", "words")) or not 1 <= (wish.get("steps") or 1) <= 150:
             raise Trouble("This description is too long.")
         for picture in ask["pictures"]:
             video = ask["video"] and picture["role"] == "source"
@@ -68,8 +71,8 @@ class Work:
                 raise Trouble(f"{'The video' if video else 'A picture'} did not arrive on the computer. Try again.")
         self.prepare(ask)
 
-    def prepare(self, ask):
-        """Finds the files for a job, and builds its workflow."""
+    def prepare(self, ask, text=None):
+        """Finds the files for a job, and builds its workflow. `text` is the description that it draws from."""
         if ask.get("graph"):
             try:
                 return recipes.own(ask["graph"])
@@ -107,9 +110,65 @@ class Work:
             elif picture["role"] == "source":
                 pictures["source"] = picture["sha"] + (".mp4" if ask["video"] else ".png")
         try:
-            return recipes.build(family["id"], recipes.Job(ask, name(main), parts, loras, pictures, family, whole=main["role"] == "model"))
+            avoid = writer.BAD.get(writer.guide(family, main), "") if helps(wish) else ""
+            return recipes.build(family["id"], recipes.Job(ask, name(main), parts, loras, pictures, family, whole=main["role"] == "model", text=text, avoid=avoid))
         except recipes.CantMake as e:
             raise Trouble(str(e)) from None
+
+    async def write(self, ask, begin=lambda: None):
+        """The wish as its model wants to read it, with the words that start the LoRAs. Somebody's own text, or one that they read and approved, stays as it is."""
+        family, wish = self.families[ask["family"]], ask.get("wish") or {}
+        if ask.get("graph") or family["makes"] == "larger":
+            return None
+        if (wish.get("words") or "").strip() or not helps(wish):
+            return (wish.get("words") or "").strip() or None
+        plain, main = (wish.get("prompt") or "").strip(), self.shelf.get(wish["model"])
+        given = {p["role"]: p["sha"] + ".png" for p in ask["pictures"] if p["role"] in ("start", "end")}
+        kind = writer.guide(family, main, start="start" in given)
+        uses = [(self.shelf.get(use["file"]), float(use["weight"])) for use in wish.get("loras") or []]
+        loras = [(await self.lore.of(item), weight) for item, weight in uses if item]
+        if writer.long(plain, kind):
+            return writer.start(plain, loras, kind)
+        model = self.shelf.part(self.writer)
+        if not model:
+            return writer.finish("", plain, loras, kind)
+        # Ours is described by the guide. Somebody's own version can want other words, and its page says which.
+        ours = any(variant["file"]["sha256"] == main.get("sha256") for variant in family.get("variants", []))
+        about = {"title": family["title"]} if ours else await self.lore.of(main)
+        pictures, said = self.look(ask, given)
+        what = writer.user(
+            plain or "Nothing was written. Look at the picture, and describe what would naturally happen.", loras, (ask["frames"] - 1) / ask["fps"] if ask["video"] else None,
+            "wide" if ask["width"] > ask["height"] else "tall" if ask["width"] < ask["height"] else "square", said, about,
+        )
+        key = hashlib.sha256("\n".join([kind, what, *pictures, str(wish.get("again") or 0)]).encode()).hexdigest()
+        if key not in self.written:
+            begin()
+            await self.comfy.ready()
+            graph = recipes.write(name(model), writer.system(kind), what, pictures, int(wish.get("again") or 0))
+            _, words = await self.comfy.draw(graph.nodes, lambda *_: None)
+            self.written = dict([*self.written.items()][-50:])
+            self.written[key] = writer.finish(words[-1] if words else "", plain, loras, kind)
+        return self.written[key]
+
+    def look(self, ask, given):
+        """The pictures that the writer sees, and what they are."""
+        if ask["video"]:
+            if "start" not in given:
+                return [], ""
+            return ([given["start"], given["end"]], "the first and the last picture of the video") if "end" in given else ([given["start"]], "the first picture of the video")
+        references = [p["sha"] + ".png" for p in ask["pictures"] if p["role"] == "reference"][:3]
+        if references:
+            return references, "the picture to change" + "".join(f", and image {i}" for i in range(2, len(references) + 1))
+        return ([given["start"]], "a picture that the new one is drawn over") if "start" in given else ([], "")
+
+    async def words(self, ask):
+        """Only the writing, for somebody who wants to read it first."""
+        self.check(ask)
+        if self.card.locked():
+            raise Trouble("The computer is drawing. Your words are written out when it's their turn.")
+        async with self.card:
+            self.wake.set()  # The time until it rests begins again.
+            return await self.write(ask)
 
     def halves(self, main):
         """Wan 2.2 comes in two files. Of somebody's own version, the other half is the one from the same page."""
@@ -220,7 +279,7 @@ class Work:
                 continue
             ask = self.queue[0]
             self.now, self.preview = state(ask, "LOADING"), None
-            self.task = asyncio.create_task(self.one(ask))
+            self.task = asyncio.create_task(self.alone(ask))
             awake(True)
             self.changed()
             try:
@@ -233,6 +292,10 @@ class Work:
             self.task = None
             self.queue = [a for a in self.queue if a["id"] != ask["id"]]
             self.save()
+
+    async def alone(self, ask):
+        async with self.card:
+            await self.one(ask)
 
     async def one(self, ask):
         began, now = time.monotonic(), self.now
@@ -248,7 +311,14 @@ class Work:
             self.save()
             if ask["tries"] > 2:
                 raise Trouble("The computer ended twice while it made this.")
-            graph = self.prepare(ask)
+            try:
+                text = await self.write(ask, lambda: set(stage="READING"))
+            except Trouble as e:
+                # Help is good to have, and no reason to give up.
+                print(f"The writer did not work: {e}", flush=True)
+                text = None
+            set(stage="LOADING", words=text)
+            graph = self.prepare(ask, text)
             await self.comfy.ready()
 
             def tell(kind, data):
@@ -282,7 +352,7 @@ class Work:
             if not files:
                 raise Trouble("ComfyUI finished, but made no file.")
             set(stage="SAVING", step=0, steps=0)
-            made = await asyncio.get_running_loop().run_in_executor(None, self.put, ask, files[-1], words, time.monotonic() - began)
+            made = await asyncio.get_running_loop().run_in_executor(None, self.put, ask, files[-1], text or (words[-1] if words else None), time.monotonic() - began)
             self.results.append(made)
             set(stage="DONE", result=made["file"])
         except (Stopped, asyncio.CancelledError):
@@ -317,10 +387,15 @@ class Work:
         made = {
             "id": ask["id"], "file": to.name, "video": ask["video"], "width": width, "height": height, "frames": frames, "fps": fps, "sound": sound, "time": int(time.time() * 1000),
             "seconds": round(seconds, 1), "model": ask["model"], "family": ask["family"], "wish": ask.get("wish"), "seed": (ask.get("wish") or {}).get("seed", -1), "from": ask["from"],
-            "bytes": to.stat().st_size, "sha256": digest(to), "words": words[-1] if words else None,
+            "bytes": to.stat().st_size, "sha256": digest(to), "words": words,
         }
         keep(self.made / f"{ask['id']}.json", made)
         return made
+
+
+def helps(wish):
+    """Whether somebody wants the help. An app that doesn't know about it yet gets it."""
+    return wish.get("improve") is not False
 
 
 def fingerprint(sha):
@@ -342,7 +417,7 @@ def name(item):
 def state(ask, stage):
     return {
         "id": ask["id"], "title": ask["title"][:80], "video": ask["video"], "stage": stage, "step": 0, "steps": 0, "seconds": 0.0, "stepSeconds": 0.0,
-        "family": ask["family"], "expected": ask.get("expected") or 0.0,
+        "family": ask["family"], "expected": ask.get("expected") or 0.0, "words": None,
     }
 
 

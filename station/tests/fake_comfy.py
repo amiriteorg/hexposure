@@ -39,6 +39,13 @@ async def draw(socket, number, nodes):
 
     image = Image.new("RGB", (64, 48), (200, 120, 40))
     text = next((n["inputs"]["text"] for n in nodes.values() if "text" in n["inputs"]), "")
+    writer = next((n["inputs"] for n in nodes.values() if n["class_type"] == "TextGenerateV2"), None)
+    if writer:
+        wish = next(line[6:] for line in writer["prompt"].split("\n") if line.startswith("WISH: "))
+        if "broken" in wish:
+            return await say("execution_error", node_type="TextGenerateV2", exception_type="ValueError", exception_message="no")
+        await say("executed", node="1", output={"text": [f"Here is the prompt: A photo of {wish}, seen by {len([k for k in writer if k.startswith('images')])} eyes, try {writer['sampling_mode.seed']}."]})
+        return await say("execution_success")
     order = ["Loader", "Encode", "KSampler", "Decode", "Save", "Enlarge"]
     try:
         for mark in order:

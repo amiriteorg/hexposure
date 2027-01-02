@@ -48,18 +48,18 @@ class Node:
 class Job:
     """What the app asks for, with the files that the station has for it."""
 
-    def __init__(self, ask, model, parts, loras, pictures, family, whole=False):
+    def __init__(self, ask, model, parts, loras, pictures, family, whole=False, text=None, avoid=""):
+        """`text` is the description that the writing model made of the wish, and `avoid` what to keep away from when the wish doesn't say it."""
         wish = ask.get("wish") or {}  # There is none for a photo that somebody took.
         self.id, self.video = ask["id"], ask["video"]
         self.width, self.height, self.frames, self.fps = ask["width"], ask["height"], ask["frames"], ask["fps"]
-        self.prompt, self.negative = (wish.get("prompt") or "").strip(), (wish.get("negative") or "").strip()
+        self.prompt, self.negative = text or (wish.get("prompt") or "").strip(), (wish.get("negative") or "").strip() or avoid
         self.seed, self.strength = wish.get("seed", 0) % 2**63, wish.get("strength", 0.6)
         self.recipe = family["recipe"]
         quality = next((q for q in family["qualities"] if q["id"] == wish.get("quality")), family["qualities"][0])
         self.two_passes = quality.get("secondPass", False)
         self.steps = wish.get("steps") or quality.get("steps") or self.recipe["steps"]
         self.cfg = wish["cfg"] if wish.get("cfg") is not None else self.recipe.get("cfg", 1.0)
-        self.improve = bool(wish.get("improve")) and "improve" in family.get("abilities", [])
         # `whole` is a file that holds the text model and the picture decoder too. A LoRA is its file, its weight and the name that its maker gave it.
         self.model, self.parts, self.loras, self.whole = model, parts, loras, whole
         self.start, self.end, self.source = pictures.get("start"), pictures.get("end"), pictures.get("source")
@@ -139,15 +139,18 @@ def save_video(g, job, images, fps, audio=None):
     )
 
 
-def words(g, job, clip, kind, **more):
-    """Lets a language model write the description out, and shows what it wrote."""
+def write(model, system, user, pictures, seed):
+    """Lets a language model write. It answers in words, and makes no file."""
+    g = Graph()
+    clip = g.add("CLIPLoader", "READING", clip_name=model, type="stable_diffusion", device="default")
+    seen = {f"images__image{i}": g.add("ImageScaleToTotalPixels", image=picture(g, None, name)[0], upscale_method="area", megapixels=0.4, resolution_steps=1)[0] for i, name in enumerate(pictures, 1)}
     text = g.add(
-        kind, "READING", clip=clip, prompt=job.prompt, sampling_mode="on", sampling_mode__temperature=0.7, sampling_mode__top_k=64,
-        sampling_mode__top_p=0.95, sampling_mode__min_p=0.05, sampling_mode__seed=job.seed % 2**32, sampling_mode__presence_penalty=0.0,
-        thinking=False, use_default_template=True, mtp="auto", **more,
+        "TextGenerateV2", "READING", clip=clip[0], prompt=user, system_prompt=system, max_length=700, thinking=False, use_default_template=True, mtp="auto", sampling_mode="on",
+        sampling_mode__temperature=0.7, sampling_mode__top_k=40, sampling_mode__top_p=0.9, sampling_mode__min_p=0.05, sampling_mode__repetition_penalty=1.05,
+        sampling_mode__presence_penalty=0.0, sampling_mode__seed=seed, **seen,
     )
     g.add("PreviewAny", source=text[0])
-    return text[0]
+    return g
 
 
 # Video
@@ -163,13 +166,7 @@ def ltx25(g, job):
         return g.add("LTXVPreprocess", image=picture(g, job, name)[0], img_compression=18)
 
     start, end = job.start and given(job.start), job.end and given(job.end)
-    text = job.prompt
-    if job.improve and "helper" in job.parts:
-        helper = g.add("CLIPLoader", "LOADING", clip_name=job.part("helper"), type="ltxv", device="default")
-        text = words(
-            g, job, helper[0], "TextGenerateLTX2Prompt", max_length=600, sampling_mode__repetition_penalty=1.15, image=start[0] if start else None,
-        )
-    yes = g.add("CLIPTextEncode", "READING", clip=clip[0], text=text)
+    yes = g.add("CLIPTextEncode", "READING", clip=clip[0], text=job.prompt)
     no = g.add("CLIPTextEncode", "READING", clip=clip[0], text=SHAKY)
     both = g.add("LTXVConditioning", positive=yes[0], negative=no[0], frame_rate=float(job.fps))
     silence = g.add("LTXVEmptyLatentAudio", audio_vae=sound[0], frames_number=job.frames, frame_rate=float(job.fps), batch_size=1)

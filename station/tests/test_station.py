@@ -339,6 +339,96 @@ class Jobs(Base):
         self.assertIn("ended twice", seen[-1]["now"]["error"])
 
 
+class Words(Base):
+    """A short wish becomes the text that its model wants to read."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.model = self.family("zimage")
+        self.pages, self.asked = {}, []
+        site = web.Application()
+        site.router.add_get("/{path:.*}", self.page)
+        self.site = TestServer(site, host="127.0.0.1")
+        await self.site.start_server()
+        self.station.work.lore.sites, self.station.work.lore.scheme = {"127.0.0.1": "civitai"}, "http"
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        await self.site.close()
+
+    async def page(self, request):
+        self.asked.append(request.path)
+        return web.json_response(self.pages[request.path]) if request.path in self.pages else web.Response(status=404)
+
+    def helper(self):
+        self.own("cat/writer.safetensors", "helper", None, self.station.work.writer["sha256"])
+
+    def lora(self, name="ink", adult=False, **about):
+        sha = hashlib.sha256(name.encode()).hexdigest()
+        self.own(f"civitai_9/{name}.safetensors", "lora", "zimage", sha, page=f"http://127.0.0.1:{self.site.port}/models/9")
+        self.pages[f"/api/v1/model-versions/by-hash/{sha}"] = {
+            "modelId": 9, "trainedWords": ["inkdraw"], "description": "<p>Ink <b>drawings</b></p>", "images": [{"nsfwLevel": 1, "meta": {"prompt": "a dog, inkdraw"}}, {"nsfwLevel": 8, "meta": {"prompt": "not for all"}}], **about,
+        }
+        self.pages["/api/v1/models/9"] = {"nsfw": adult, "tags": ["style"], "description": "Use it at 0.7."}
+        return {"file": f"civitai_9/{name}.safetensors", "title": name, "weight": 0.7}
+
+    async def words(self, status=200, **wish):
+        reply = await self.client.post("/v1/words", json=self.ask("w1", "zimage", self.model, **wish))
+        self.assertEqual(reply.status, status, await reply.text())
+        return await reply.json()
+
+    async def test_a_wish_is_written_out_and_drawn_from(self):
+        self.helper()
+        await self.send(self.ask("j1", "zimage", self.model))
+        made = (await self.until(over("j1")))[-1]["ready"][0]
+        self.assertEqual(made["words"], "A photo of a cat, seen by 0 eyes, try 0.")
+        self.assertEqual(made["wish"]["prompt"], "a cat")
+
+    async def test_somebody_reads_it_first(self):
+        self.helper()
+        self.assertEqual(await self.words(), {"words": "A photo of a cat, seen by 0 eyes, try 0.", "helper": True})
+        self.assertEqual((await self.words(again=3))["words"], "A photo of a cat, seen by 0 eyes, try 3.")
+        await self.send(self.ask("j1", "zimage", self.model, words="A black cat on a wall."))
+        self.assertEqual((await self.until(over("j1")))[-1]["ready"][0]["words"], "A black cat on a wall.")
+
+    async def test_what_the_page_of_a_lora_says_is_used(self):
+        self.helper()
+        use = self.lora()
+        with patch.object(recipes, "write", wraps=recipes.write) as write:
+            words = (await self.words(loras=[use]))["words"]
+        self.assertEqual(words, "inkdraw. A photo of a cat, seen by 0 eyes, try 0.")
+        told = write.call_args.args[2]
+        for line in ("Words that start it: inkdraw", "It is about: style", "Its page says: Ink drawings Use it at 0.7.", "Somebody wrote for it: a dog, inkdraw"):
+            self.assertIn(line, told)
+        self.assertNotIn("not for all", told)
+        before = len(self.asked)
+        await self.words(loras=[use], again=1)
+        self.assertEqual(len(self.asked), before, "a page is read once")
+
+    async def test_pages_for_grown_ups_give_only_their_words(self):
+        self.helper()
+        with patch.object(recipes, "write", wraps=recipes.write) as write:
+            self.assertTrue((await self.words(loras=[self.lora(adult=True)]))["words"].startswith("inkdraw"))
+        self.assertNotIn("Its page says: Ink", write.call_args.args[2])
+        self.assertNotIn("a dog", write.call_args.args[2])
+
+    async def test_it_also_goes_without_the_helper(self):
+        self.assertEqual((await self.words(loras=[self.lora()]))["words"], "inkdraw. a cat")
+        self.pages.clear()
+        self.assertEqual((await self.words(loras=[{**self.lora("other"), "weight": 1.0}]))["words"], "inkdraw. a cat")
+
+    async def test_own_texts_stay(self):
+        self.helper()
+        text = "A cat sits on a wall. " * 30
+        self.assertEqual((await self.words(prompt=text))["words"], text.strip())
+        self.assertEqual(await self.words(improve=False), {"words": None, "helper": True})
+
+    async def test_trouble_with_the_helper_never_stops_a_picture(self):
+        self.helper()
+        await self.send(self.ask("j1", "zimage", self.model, prompt="a broken cup"))
+        self.assertIsNone((await self.until(over("j1")))[-1]["ready"][0]["words"])
+
+
 class Loads(Base):
     """Downloads from a site that sends on to another machine for the file itself."""
 
