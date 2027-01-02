@@ -253,7 +253,7 @@ fun CreateScreen(studio: Studio) {
             for (item in models) {
                 val its = studio.family(item)
                 Choice(item.title, item.file == model?.file, listOfNotNull(its?.line, if (!studio.ready(item)) "Parts are missing. Open Models." else null).joinToString(" "), enabled = its != null && studio.ready(item)) {
-                    studio.change(form.copy(model = item.file, steps = null, cfg = null))
+                    studio.pick(item)
                     close()
                 }
             }

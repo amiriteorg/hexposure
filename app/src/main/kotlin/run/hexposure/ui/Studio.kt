@@ -112,7 +112,14 @@ data class Form(
     val film: Clip? = null,
     /** One picture that was tried out first. The video follows it. */
     val first: Tried? = null,
+    /** Making something and changing something have a form each, with words and pictures of its own. This is the one for changing. */
+    val edits: Boolean = false,
+    /** The other form, and what the first screen showed when it was left. */
+    val other: Form? = null,
+    val seen: String? = null,
 ) {
+    /** What somebody wrote and chose to see in another form. The model and its settings stay. */
+    fun with(now: Form) = copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references, given = now.given, follow = now.follow, film = now.film, seen = now.seen)
     /** What the written text depends on. */
     val source: List<Any?> get() = listOf(model, prompt, loras, start, end, references, film, seconds.takeIf { words != null })
     /** What the picture that was tried out depends on. The piece may still become longer or shorter. */
@@ -244,7 +251,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
         app.settings.place = next.key
         wanted = null
         composing = false
-        change(draft(next).copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references, given = now.given, follow = now.follow, film = now.film))
+        val there = draft(next).let { if (it.edits == now.edits) it else (it.other ?: Form()).copy(edits = now.edits, models = it.models, other = it.copy(other = null)) }
+        change(there.with(now).copy(other = now.other?.let { (there.other ?: Form(edits = it.edits)).with(it) } ?: there.other))
         hunt.leave()
     }
 
@@ -275,7 +283,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val mode = next.model?.let { file -> place.models.value.firstOrNull { it.file == file } }?.let(::family)?.mode
         form = next.copy(
             prompt = next.prompt.take(WORDS), negative = next.negative.take(WORDS), words = next.words.takeIf { same || next.words != form.words },
-            models = if (mode != null) next.models + (mode to next.model) else next.models,
+            models = if (mode != null) next.models + (mode to next.model) else next.models, edits = if (mode != null) mode == Mode.EDIT else next.edits,
         ).let { it.copy(first = it.first.takeIf { _ -> next.first != form.first || it.trial == form.trial }) }
         app.settings.setDraft(place.key, Catalogue.json.encodeToString(Form.serializer(), form))
     }
@@ -315,19 +323,45 @@ class Studio(application: Application) : AndroidViewModel(application) {
         return all.firstOrNull { it.file == model(place.models.value)?.file } ?: all.firstOrNull { it.file == form.models[mode] } ?: all.firstOrNull()
     }
 
+    /** The form for changing things, or the one for making them. The one in use is put aside as it is. */
+    private fun side(edits: Boolean): Form =
+        if (edits == form.edits) form
+        else (form.other ?: Form(shape = form.shape)).copy(edits = edits, improve = form.improve, models = form.models, other = form.copy(other = null, seen = shown?.id))
+
     fun choose(mode: Mode) {
         if (mode == Mode.LARGER) { result?.let(::larger) ?: given(); return }
-        if (mode == Mode.EDIT && films) {
-            form.film?.let { return edit(it) }
-            canvas?.takeIf { it.video && form.references.isEmpty() }?.let { return edit(clip(it)) }
+        if (mode == Mode.EDIT) {
+            val next = side(true)
+            // Somebody who looks at something new and wants to change it means this one. Otherwise it goes on where it was.
+            val new = shown?.takeIf { !form.edits && it.id != next.seen }
+            val empty = next.film == null && next.references.isEmpty()
+            if (new != null || empty) (new ?: result)?.takeIf { films || !it.video }?.let { return if (it.video) edit(it) else edit(app.gallery.file(it).path, Size(it.width, it.height)) }
+            if (empty) form.start?.let { return edit(it, form.given ?: Size(1, 1)) }
+            next.film?.takeIf { films }?.let { return edit(it) }
         }
-        val now = model(place.models.value)
-        val next = best(mode) { !it.changes || form.film != null } ?: best(mode)
+        val next = best(mode) { !it.changes } ?: best(mode)
         wanted = mode.takeIf { next == null }
         if (next == null) return
-        if (next.file != now?.file) change(form.copy(model = next.file, steps = null, cfg = null))
-        // Somebody who looks at a picture and wants to change something means this one.
-        canvas?.takeIf { mode == Mode.EDIT && form.references.isEmpty() && !it.video }?.let { give("reference", app.gallery.file(it).path, Size(it.width, it.height)) }
+        val base = side(mode == Mode.EDIT)
+        // The screen shows what the form is about.
+        if (base.edits != form.edits && (base.start != null || base.end != null || base.references.isNotEmpty())) shown = null
+        change(base.on(next))
+    }
+
+    private fun Form.on(next: Installed?) = if (next == null || next.file == model) this else copy(model = next.file, steps = null, cfg = null)
+
+    /** Uses this model from now on. */
+    fun pick(next: Installed) {
+        wanted = null
+        change(side(family(next)?.mode == Mode.EDIT).on(next))
+    }
+
+    /** A picture to change. */
+    private fun edit(path: String, size: Size) {
+        val model = best(Mode.EDIT) { !it.changes }
+        wanted = Mode.EDIT.takeIf { model == null }
+        change(side(true).on(model).copy(prompt = "", film = null, references = emptyList(), given = null, first = null))
+        give("reference", path, size)
     }
 
     private fun clip(made: Made): Clip {
@@ -339,7 +373,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
     fun edit(made: Made) {
         open = null
         screen = Screen.CREATE
-        change(form.copy(prompt = ""))
+        change(side(true).copy(prompt = ""))
         edit(clip(made))
     }
 
@@ -347,8 +381,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
         shown = null
         val model = best(Mode.EDIT) { it.changes }
         wanted = Mode.EDIT.takeIf { model == null }
-        val now = form.takeIf { it.film?.path == clip.path } ?: form.copy(film = clip, references = emptyList(), given = null, follow = true, first = null)
-        change(if (model == null || model.file == now.model) now else now.copy(model = model.file, steps = null, cfg = null))
+        val now = side(true).let { if (it.film?.path == clip.path) it else it.copy(film = clip, references = emptyList(), given = null, follow = true, first = null) }
+        change(now.on(model))
     }
 
     /** A photo or a video to change. Each has its own model. */
@@ -362,7 +396,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         }
         val model = best(Mode.EDIT) { !it.changes }
         wanted = Mode.EDIT.takeIf { model == null }
-        val now = if (model == null || model.file == form.model) form else form.copy(model = model.file, steps = null, cfg = null)
+        val now = side(true).on(model)
         change(if (now.film != null) now.copy(film = null, references = emptyList(), given = null) else now)
         instead = form.references.firstOrNull()
         give("reference", uri)
@@ -528,7 +562,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val quality = place.catalogue.family(model.family)!!.qualities.let { q -> q.firstOrNull { it.id == form.quality } ?: q.first() }.id
         wanted = null
         open = null
-        change(form.copy(model = model.file, prompt = if (made.video) made.wish?.prompt.orEmpty() else "", start = null, end = null, references = emptyList(), quality = quality))
+        change(side(place.catalogue.family(model.family)!!.mode == Mode.EDIT).copy(model = model.file, prompt = if (made.video) made.wish?.prompt.orEmpty() else "", start = null, end = null, references = emptyList(), film = null, first = null, quality = quality))
         give(role, path, Size(made.width, made.height))
         screen = Screen.CREATE
     }
@@ -540,10 +574,12 @@ class Studio(application: Application) : AndroidViewModel(application) {
         fun path(role: String) = wish.pictures.firstOrNull { it.role == role }?.path?.takeIf { File(it).isFile }
         val clip = wish.film?.let { film -> path("source")?.let { Clip(it, film, wish.begin, wish.length) } }
         val first = if (wish.trial) Tried(app.gallery.file(made).path, made.words) else path("first")?.let { Tried(it, wish.words) }
+        val edits = place.catalogue.family(place.models.value.firstOrNull { it.file == wish.model }?.family)?.mode == Mode.EDIT
         change(
             Form(
                 wish.model, wish.prompt, wish.negative, wish.shape, wish.quality, wish.seconds, made.seed.takeIf { it >= 0 }, wish.steps, wish.cfg, wish.strength, wish.loras,
                 path("start"), path("end"), wish.pictures.filter { it.role == "reference" && File(it.path).isFile }.map { it.path }, given = wish.like, follow = wish.like != null, film = clip, first = first.takeIf { clip != null },
+                models = form.models, edits = edits, other = side(!edits).copy(other = null),
             ),
         )
         shown = made

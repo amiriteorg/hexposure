@@ -254,7 +254,7 @@ private fun About(studio: Studio, family: Family, gigabytes: Double, close: () -
         when {
             missing.isEmpty() && family.larger -> MainButton("Open Gallery") { studio.screen = Screen.GALLERY; close() }
             missing.isEmpty() -> MainButton("Use it") {
-                library.of(variant.file)?.let { studio.change(studio.form.copy(model = it.file, steps = null, cfg = null)) }
+                library.of(variant.file)?.let(studio::pick)
                 studio.screen = Screen.CREATE
                 close()
             }
