@@ -7,3 +7,4 @@
     public void onFrame(int, int, int, int, byte[]);
     public void onSound(int, int, float[]);
 }
+-keep class run.hexposure.engine.WordsNative { *; }

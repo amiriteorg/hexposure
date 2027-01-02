@@ -32,6 +32,16 @@ class Settings(context: Context) {
         get() = store.getBoolean("photos", false)
         set(value) = store.edit().putBoolean("photos", value).apply()
 
+    /** Shows how a wish could go on while somebody types, when the small language model is on the phone. */
+    var guess: Boolean
+        get() = store.getBoolean("guess", true)
+        set(value) = store.edit().putBoolean("guess", value).apply()
+
+    /** How often a suggestion was taken. Somebody who knows how needs no hint. */
+    var taken: Int
+        get() = store.getInt("taken", 0)
+        set(value) = store.edit().putInt("taken", value).apply()
+
     /** Whether the question about work in the background was shown. */
     var askedToStay: Boolean
         get() = store.getBoolean("asked_to_stay", false)

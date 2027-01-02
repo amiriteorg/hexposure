@@ -138,6 +138,7 @@ class Library(val folder: File) : Stock {
         /** What the catalogue says about a file at this place. Null when it isn't from the catalogue, or isn't complete. */
         fun listed(catalogue: Catalogue, path: String, size: Long): Installed? {
             fun here(file: RemoteFile) = place(file) == path && file.size == size
+            catalogue.writer?.takeIf { here(it.file) }?.let { return item(it) }
             return catalogue.families.firstNotNullOfOrNull { family ->
                 family.variants.firstOrNull { here(it.file) }?.let { item(family, it) } ?: family.parts.firstOrNull { here(it.file) }?.let { item(family, it) }
             }

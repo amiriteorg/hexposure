@@ -47,6 +47,7 @@ import run.hexposure.core.Plan
 import run.hexposure.core.Shape
 import run.hexposure.core.Size
 import run.hexposure.core.Wish
+import run.hexposure.core.Writing
 import run.hexposure.data.Clip
 import run.hexposure.data.Gallery
 import run.hexposure.data.Pictures
@@ -315,6 +316,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         // It keeps the line open until everything is here. Android may refuse that, and then the results come the next time.
         if (app.computers.value.any { it.busy }) runCatching { app.startForegroundService(Intent(app, ComputerService::class.java)) }
         app.engine.unbind()
+        app.words.rest()
         app.computers.value.forEach { it.quiet() }
     }
 
@@ -449,6 +451,20 @@ class Studio(application: Application) : AndroidViewModel(application) {
             loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve, given.takeIf { follow && pictures.isNotEmpty() && !family.changes }, words ?: like?.words,
             film = clip?.film, begin = clip?.begin ?: 0.0, length = clip?.length ?: 0.0, trial = trial && clip != null,
         )
+    }
+
+    /** How a half-typed wish could go on, from the small language model on this phone. Null when there is no good guess. */
+    suspend fun goOn(text: String): String? {
+        if (!app.settings.guess || !app.words.ready || text.trim().length < 3 || text.length > 300) return null
+        // While the phone draws, it needs all its memory for that.
+        if (app.engine.state.value.now?.over == false) return null
+        val model = model(place.models.value)
+        val family = family(model)
+        val changes = (wanted ?: family?.mode) == Mode.EDIT
+        val guide = if (changes) (if (film != null || family?.video == true) "edit-video" else "edit-picture") else Writing.guide(family?.guide, model, form.start != null)
+        val loras = form.loras.mapNotNull { use -> place.models.value.firstOrNull { it.file == use.file && it.family == family?.id }?.let { Writing.Known(it.title, it.triggers) to use.weight } }
+        val about = if (model == null || family == null) null else if (ours(model, family)) Writing.Known(family.title) else Writing.Known(model.title)
+        return app.words.ask(Writing.goOn(guide, text, Writing.strong(loras), about), 14, sure = 0.06f)?.let { Writing.guess(it, text) }
     }
 
     /** What the model read for the picture on the screen, while the wish is still the same one. Nobody has to wait for another text then. */

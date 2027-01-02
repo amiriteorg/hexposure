@@ -1,11 +1,25 @@
 {
  "format": 1,
+ "writer": {
+  "title": "Writer",
+  "line": "Shows how your sentence could go on while you type, and writes it out for the models on this phone. Everything stays here.",
+  "licence": {"name": "Apache 2.0", "url": "https://huggingface.co/Apostate-Research/graven-writer"},
+  "role": "helper",
+  "file": {
+   "repo": "Apostate-Research/graven-writer",
+   "path": "graven-writer-q4.gguf",
+   "rev": "main",
+   "size": 435899328,
+   "sha256": "93e96ee4b63148437c931457a4c95ac3552984f1eaeff0c0ab2c3fe8b8331e91"
+  }
+ },
  "families": [
   {
    "id": "ltx25",
    "title": "LTX-2.5",
    "makes": "video",
    "line": "Video with sound, from words or a picture. The best quality here.",
+   "guide": "ltx",
    "engine": "LTXAV",
    "licence": {
     "name": "LTX-2.x Community",
@@ -111,7 +125,7 @@
     {"id": "best", "title": "Best", "pixels": 901120, "secondPass": true}
    ],
    "seconds": [2, 3, 5, 10],
-   "abilities": ["start", "end", "sound", "lora"],
+   "abilities": ["improve", "start", "end", "sound", "lora"],
    "speed": {"pixels": 399360, "frames": 121, "steps": 8, "seconds": 190, "from": "guess"},
    "civitai": ["LTXV 2.5"],
    "hub": ["Lightricks/LTX-2.5"]
@@ -121,6 +135,7 @@
    "title": "Kandinsky 6 Lite",
    "makes": "video",
    "line": "Video with sound and speech, from words or a picture. The smallest files of the good video models.",
+   "guide": "ltx",
    "engine": "Kandinsky 6",
    "licence": {"name": "MIT", "url": "https://huggingface.co/kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers"},
    "variants": [
@@ -209,7 +224,7 @@
     {"id": "best", "title": "Best", "pixels": 552960, "steps": 8, "secondPass": true}
    ],
    "seconds": [2, 3, 5],
-   "abilities": ["start", "sound"],
+   "abilities": ["improve", "start", "sound"],
    "speed": {"pixels": 163840, "frames": 121, "steps": 6, "seconds": 350, "from": "guess"},
    "civitai": [],
    "hub": ["kandinskylab/Kandinsky-6.0-Lite-distill-5s-Diffusers", "kandinskylab/Kandinsky-6.0-Lite-5s-Diffusers"]
@@ -219,6 +234,7 @@
    "title": "FLUX.2 Klein 4B",
    "makes": "picture",
    "line": "The fastest pictures, and editing: change a photo by describing it.",
+   "guide": "picture",
    "engine": "Flux.2 klein",
    "licence": {"name": "Apache 2.0", "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B"},
    "variants": [
@@ -285,7 +301,7 @@
     {"id": "good", "title": "Good", "pixels": 589824},
     {"id": "best", "title": "Best", "pixels": 1048576}
    ],
-   "abilities": ["reference", "lora"],
+   "abilities": ["improve", "reference", "lora"],
    "speed": {"pixels": 1048576, "frames": 1, "steps": 4, "seconds": 37, "from": "Snapdragon 8 Elite, measured by others"},
    "civitai": ["Flux.2 Klein 4B", "Flux.2 Klein 4B-base"],
    "hub": ["black-forest-labs/FLUX.2-klein-4B", "black-forest-labs/FLUX.2-klein-base-4B"]
@@ -295,6 +311,7 @@
    "title": "Z-Image Turbo",
    "makes": "picture",
    "line": "Real-looking photos, and text in pictures.",
+   "guide": "picture",
    "engine": "Z-Image",
    "licence": {"name": "Apache 2.0", "url": "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo"},
    "variants": [
@@ -361,7 +378,7 @@
     {"id": "good", "title": "Good", "pixels": 589824},
     {"id": "best", "title": "Best", "pixels": 1048576}
    ],
-   "abilities": ["start", "lora"],
+   "abilities": ["improve", "start", "lora"],
    "speed": {"pixels": 1048576, "frames": 1, "steps": 8, "seconds": 82, "from": "Snapdragon 8 Elite, measured by others"},
    "civitai": ["ZImageTurbo", "ZImageBase"],
    "hub": ["Tongyi-MAI/Z-Image-Turbo", "Tongyi-MAI/Z-Image"]
@@ -371,6 +388,7 @@
    "title": "FLUX.3 Image Klein",
    "makes": "picture",
    "line": "The newest small picture model from Black Forest Labs.",
+   "guide": "picture",
    "engine": "Flux.3 Image Klein",
    "licence": {
     "name": "FLUX Kommunity",
@@ -426,7 +444,7 @@
     {"id": "good", "title": "Good", "pixels": 589824},
     {"id": "best", "title": "Best", "pixels": 1048576}
    ],
-   "abilities": ["lora"],
+   "abilities": ["improve", "lora"],
    "speed": {"pixels": 1048576, "frames": 1, "steps": 4, "seconds": 45, "from": "guess"},
    "civitai": ["Flux.3 Klein", "Flux.3 Klein-base"],
    "hub": ["black-forest-labs/flux-3-image-klein"]
@@ -436,6 +454,7 @@
    "title": "Qwen Image 2.1 Turbo",
    "makes": "picture",
    "line": "Follows long descriptions well, and writes text in pictures.",
+   "guide": "picture",
    "engine": "Qwen Image 2.1",
    "licence": {"name": "Qwen Research", "url": "https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo", "note": "For research and private use only, not for business."},
    "variants": [
@@ -502,7 +521,7 @@
     {"id": "good", "title": "Good", "pixels": 589824},
     {"id": "best", "title": "Best", "pixels": 1048576}
    ],
-   "abilities": ["lora"],
+   "abilities": ["improve", "lora"],
    "speed": {"pixels": 1048576, "frames": 1, "steps": 8, "seconds": 110, "from": "guess"},
    "civitai": ["Qwen 2.1", "Qwen 2.1 Turbo"],
    "hub": ["Qwen/Qwen-Image-2.1", "Qwen/Qwen-Image-2.1-Turbo"]
@@ -512,6 +531,7 @@
    "title": "Krea 2 Turbo",
    "makes": "picture",
    "line": "A natural, less artificial look. Large and slow.",
+   "guide": "picture",
    "engine": "Krea2",
    "licence": {
     "name": "Krea 2 Community",
@@ -567,7 +587,7 @@
     {"id": "good", "title": "Good", "pixels": 589824},
     {"id": "best", "title": "Best", "pixels": 1048576}
    ],
-   "abilities": ["lora"],
+   "abilities": ["improve", "lora"],
    "speed": {"pixels": 1048576, "frames": 1, "steps": 8, "seconds": 165, "from": "Snapdragon 8 Elite, measured by others"},
    "civitai": ["Krea 2", "Krea 2 Turbo"],
    "hub": ["krea/Krea-2-Raw", "krea/Krea-2-Turbo"]
@@ -577,6 +597,7 @@
    "title": "Wan 2.2 5B, fast",
    "makes": "video",
    "line": "Smaller video model without sound. Three steps.",
+   "guide": "wan",
    "engine": "Wan 2.2 TI2V",
    "licence": {"name": "Apache 2.0", "url": "https://huggingface.co/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers"},
    "variants": [
@@ -653,7 +674,7 @@
     {"id": "best", "title": "Best", "pixels": 901120}
    ],
    "seconds": [2, 3, 5],
-   "abilities": ["start", "lora"],
+   "abilities": ["improve", "start", "lora"],
    "speed": {"pixels": 399360, "frames": 121, "steps": 3, "seconds": 110, "from": "guess"},
    "civitai": ["Wan Video 2.2 TI2V-5B"],
    "hub": ["Wan-AI/Wan2.2-TI2V-5B"]
@@ -663,6 +684,7 @@
    "title": "Wan 2.2 14B, picture to video",
    "makes": "video",
    "line": "Strong movement from a start picture, without sound. Two large models, so it is slow.",
+   "guide": "wan",
    "engine": "Wan 2.2 I2V",
    "licence": {"name": "Apache 2.0", "url": "https://huggingface.co/Wan-AI/Wan2.2-I2V-A14B"},
    "variants": [
@@ -723,7 +745,7 @@
    "recipe": {"steps": 4, "cfg": 1, "sampler": "euler", "shift": 5, "decode": 4000, "decodeStep": 1, "sizeStep": 16, "frameStep": 4, "fps": 16, "needs": "start"},
    "qualities": [{"id": "quick", "title": "Quick", "pixels": 147456}, {"id": "good", "title": "Good", "pixels": 399360}],
    "seconds": [2, 3, 5],
-   "abilities": ["start", "lora"],
+   "abilities": ["improve", "start", "lora"],
    "speed": {"pixels": 399360, "frames": 81, "steps": 4, "seconds": 900, "from": "guess"},
    "civitai": ["Wan Video 2.2 I2V-A14B", "Wan Video 14B i2v 480p", "Wan Video 14B i2v 720p"],
    "hub": ["Wan-AI/Wan2.2-I2V-A14B"]
@@ -733,11 +755,12 @@
    "title": "SDXL",
    "makes": "picture",
    "line": "Thousands of looks on Civitai. Choose a model there.",
+   "guide": "sdxl",
    "engine": "SDXL",
    "licence": {"name": "Set by each model", "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0"},
    "recipe": {"steps": 24, "cfg": 6, "sampler": "dpm++2m", "scheduler": "karras", "sizeStep": 64, "weightType": "q8_0"},
    "qualities": [{"id": "quick", "title": "Quick", "pixels": 589824}, {"id": "good", "title": "Good", "pixels": 1048576}],
-   "abilities": ["start", "mask", "negative", "lora"],
+   "abilities": ["improve", "start", "mask", "negative", "lora"],
    "speed": {"pixels": 1048576, "frames": 1, "steps": 24, "seconds": 150, "from": "guess"},
    "faster": [
     {"match": ["SDXL Lightning", "SDXL Hyper", "lightning", "hyper"], "steps": 8, "cfg": 1.5, "sampler": "euler", "scheduler": "sgm_uniform"},
@@ -752,11 +775,12 @@
    "title": "Stable Diffusion 1.5",
    "makes": "picture",
    "line": "Old, small and quick, with the largest choice of looks on Civitai.",
+   "guide": "sdxl",
    "engine": "SD 1.x",
    "licence": {"name": "Set by each model", "url": "https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5"},
    "recipe": {"steps": 20, "cfg": 7, "sampler": "dpm++2m", "scheduler": "karras", "sizeStep": 64, "weightType": "q8_0"},
    "qualities": [{"id": "quick", "title": "Quick", "pixels": 262144}, {"id": "good", "title": "Good", "pixels": 393216}],
-   "abilities": ["start", "mask", "negative", "lora"],
+   "abilities": ["improve", "start", "mask", "negative", "lora"],
    "speed": {"pixels": 262144, "frames": 1, "steps": 20, "seconds": 25, "from": "guess"},
    "faster": [
     {"match": ["SD 1.5 LCM", "lcm"], "steps": 6, "cfg": 1.5, "sampler": "lcm", "scheduler": "sgm_uniform"},

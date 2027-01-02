@@ -15,6 +15,7 @@ if [ -n "$HOST" ]; then
   rsync -a "$HOST:/opt/hexposure/src/$(ssh "$HOST" "cd /opt/hexposure/src && find . -type d -name $ABI -path '*out*' | head -1")/" "out/$ABI/"
 fi
 ls out/$ABI/libhexposure.so > /dev/null
+[ "$ABI" != arm64-v8a ] || [ -f out/$ABI/libgravenwords.so ] || tools/build-words.sh android
 mkdir -p app/src/$FLAVOR/jniLibs/$ABI
 rsync -a --delete out/$ABI/ app/src/$FLAVOR/jniLibs/$ABI/
 ./gradlew -q :core:test :app:$TASK

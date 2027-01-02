@@ -27,6 +27,7 @@ BAD = {
 # What tells that it talks about the task instead of doing it.
 TALK = re.compile(r"^(i('m| am) (sorry|unable|not able)|i (can('|no)t|won't)|as an ai|sorry|unfortunately)", re.I)
 LABEL = re.compile(r"^\W*(here('s| is)[^:\n]{0,80}|(final |rewritten |enhanced |video |image |edit(ing)? )*(prompt|description|caption|instruction|output))\W*:\W*", re.I)
+STUCK = re.compile(r"(?<!\w)((?:[\w'’-]+[\s,.;]+){1,12}?)\1{3}", re.I)
 QUOTED = re.compile(r'"([^"\n]{1,200})"|“([^”\n]{1,200})”')
 
 
@@ -81,7 +82,7 @@ def user(wish, loras=(), seconds=None, shape=None, pictures="", model=None):
 
 def finish(text, wish, loras=(), name="picture"):
     """What may go to the drawing model, whatever the language model wrote. Without a usable text it is the wish itself."""
-    text, wish = clean(text, name in LISTS), wish.strip()
+    text, wish = whole(clean(text, name in LISTS)), wish.strip()
     if len(text) < min(12, len(wish)) or TALK.match(text):
         text = wish
     if name in LISTS:
@@ -111,6 +112,15 @@ def clean(text, listed=False):
     if len(text) > 1 and (text[0], text[-1]) in (('"', '"'), ("“", "”"), ("'", "'")) and text.count(text[0]) <= 2:
         text = text[1:-1].strip()
     return text
+
+
+def whole(text):
+    """Small models can get stuck and say the same few words without end. What stands before that is kept, to the end of its last sentence or tag."""
+    stuck = STUCK.search(text)
+    if not stuck:
+        return text
+    before = text[: stuck.start()]
+    return before[: max(before.rfind(". ") + 1, before.rfind(", "), 0)].rstrip(" ,")
 
 
 def agree(text, wish):

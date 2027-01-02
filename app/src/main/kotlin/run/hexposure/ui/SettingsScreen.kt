@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.long
 import run.hexposure.BuildConfig
 import run.hexposure.core.Civitai
+import run.hexposure.core.Downloader
 import run.hexposure.data.Chip
 import run.hexposure.data.Settings
 
@@ -68,8 +69,10 @@ fun SettingsScreen(studio: Studio) {
                     else -> "Graven has no programs for this phone's AI processor. Everything runs on the main processor, which is very slow."
                 },
             )
-            if (Chip.npu != null) Toggle("Use the AI processor", "Much faster. Turn it off only to find out where a problem comes from.", npu) { npu = it; settings.npu = it; studio.app.engine.rest() }
+            if (Chip.npu != null) Toggle("Use the AI processor", "Much faster. Turn it off only to find out where a problem comes from.", npu) { npu = it; settings.npu = it; studio.app.engine.rest() } else Gap(12.dp)
             Line()
+
+            Suggestions(studio)
 
             val stays = remember { mutableStateOf(mayStay(context)) }
             LifecycleResumeEffect(Unit) { stays.value = mayStay(context); onPauseOrDispose {} }
@@ -106,7 +109,7 @@ fun SettingsScreen(studio: Studio) {
                 QuietButton("Free the memory") { studio.app.engine.rest(); studio.message = "The model is put away." }
             }
             Soft(
-                "Graven ${BuildConfig.VERSION_NAME}. Free software under the GPL 3. Built on stable-diffusion.cpp and ggml, with the Hexagon work of happyyzy and others, under the MIT licence. The letters are Mona Sans by GitHub, under the Open Font License. Each model has its own licence, shown before you download it.",
+                "Graven ${BuildConfig.VERSION_NAME}. Free software under the GPL 3. Built on stable-diffusion.cpp, llama.cpp and ggml, with the Hexagon work of happyyzy and others, under the MIT licence. The letters are Mona Sans by GitHub, under the Open Font License. Each model has its own licence, shown before you download it.",
                 Modifier.padding(top = 28.dp, bottom = 20.dp),
             )
         }
@@ -118,6 +121,27 @@ fun SettingsScreen(studio: Studio) {
             QuietButton("No", Modifier.fillMaxWidth()) { age = false }
         }
     }
+}
+
+/** The small language model on this phone: the way to get it, or whether it makes suggestions while somebody types. */
+@Composable
+private fun Suggestions(studio: Studio) {
+    val app = studio.app
+    val writer = app.catalogue.writer ?: return
+    val items by app.models.collectAsStateWithLifecycle()
+    val downloads by app.downloads.items.collectAsStateWithLifecycle()
+    var guess by remember { mutableStateOf(app.settings.guess) }
+    val here = remember(items) { app.library.of(writer.file) != null }
+    if (here) Toggle("Suggest words while you type", "In grey, after what you wrote. Tap them to take them. They come from this phone, also when your computer draws.", guess) { guess = it; app.settings.guess = it; if (!it) app.words.rest() }
+    else Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text("Suggest words while you type", style = MaterialTheme.typography.titleMedium)
+            Soft("A small language model on this phone. It also writes your sentence out for the models here. Nothing you type leaves the phone.")
+        }
+        if (downloads.any { it.waits && it.sha256 == writer.file.sha256 }) Soft("Coming")
+        else QuietButton("Get ${Downloader.bytes(writer.file.size)}") { app.downloads.add(writer) }
+    }
+    Line()
 }
 
 @Composable

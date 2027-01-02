@@ -1,5 +1,6 @@
 """What happens to a wish before and after the language model. Nothing here needs one."""
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import lore  # noqa: E402
 import writer  # noqa: E402
+from tests import examples  # noqa: E402
 
 FILM = ({"title": "Film grain", "words": ["35mm film grain", "old film"]}, 0.8)
 
@@ -37,6 +39,12 @@ class Before(unittest.TestCase):
         self.assertNotIn("Somebody wrote for it: c", text)
         self.assertEqual(text.split("\n")[-1], "Now write for this, and for nothing else: a cat")
         self.assertEqual(writer.user("a cat").split("\n"), ["WISH: a cat"])
+
+
+class Same(unittest.TestCase):
+    def test_the_app_is_checked_with_what_is_true_here(self):
+        """When this fails, run tests/examples.py, and then the app's own tests."""
+        self.assertEqual(json.loads(examples.FILE.read_text(encoding="utf-8")), json.loads(json.dumps(examples.made())))
 
 
 class After(unittest.TestCase):
@@ -69,8 +77,14 @@ class After(unittest.TestCase):
         self.assertEqual(writer.agree(said, "a fox on a white background"), "fox, outdoors, night, white background, snow")
         self.assertEqual(writer.finish("A fox at night, with daylight from a window, and a fox.", "fox"), "A fox at night, with daylight from a window, and a fox.")
 
+    def test_a_text_that_got_stuck_ends_before_that(self):
+        self.assertEqual(writer.finish("A fox sleeps in the snow. Around it are glowing" + " mushrooms, glowing" * 40, "a fox"), "A fox sleeps in the snow.")
+        self.assertEqual(writer.finish("very " * 50, "a fox in the snow"), "a fox in the snow")
+        said = "Rows and rows of chairs. Rows of tables. A very, very long hall."
+        self.assertEqual(writer.finish(said, "a hall"), said)
+
     def test_too_long_ends_with_a_sentence(self):
-        text = writer.finish("A tram waits in the snow. " * 200, "tram", name="edit-picture")
+        text = writer.finish(" ".join(f"Tram {n} waits in the snow." for n in range(200)), "tram", name="edit-picture")
         self.assertLessEqual(len(text), 900)
         self.assertTrue(text.endswith("snow."))
 

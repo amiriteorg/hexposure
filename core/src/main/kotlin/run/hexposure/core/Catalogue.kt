@@ -62,6 +62,8 @@ data class Family(
     val hub: List<String> = emptyList(),
     /** For a tool, and for a model that changes videos: "picture" or "video". */
     val takes: String? = null,
+    /** The kind of text that its models read, see Writing.kt. */
+    val guide: String? = null,
 ) {
     val video: Boolean get() = makes == "video"
     val larger: Boolean get() = makes == "larger"

@@ -25,6 +25,7 @@ import run.hexposure.data.Notes
 import run.hexposure.data.Pictures
 import run.hexposure.data.Settings
 import run.hexposure.engine.EngineLink
+import run.hexposure.engine.WordsLink
 import run.hexposure.place.Computer
 import run.hexposure.place.Known
 import run.hexposure.place.PhonePlace
@@ -33,7 +34,7 @@ import java.io.File
 /** Holds the few things that live as long as the app. The engine process makes its own App, but uses nothing of it. */
 class App : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val catalogue by lazy { Catalogue.builtIn() }
+    val catalogue by lazy { Catalogue.builtIn().let { if (WordsLink.able) it else it.copy(writer = null) } }
     val settings by lazy { Settings(this) }
     val http by lazy { WebHttp { settings.keys() } }
     val library by lazy { Library(File(getExternalFilesDir(null) ?: filesDir, "models").apply { mkdirs() }) }
@@ -41,6 +42,8 @@ class App : Application() {
     val gallery by lazy { Gallery(this) }
     val pictures by lazy { Pictures(this, http) }
     val engine by lazy { EngineLink(this) }
+    /** The small language model on this phone. It also helps with wishes that a computer draws. */
+    val words by lazy { WordsLink(this, scope) { catalogue.writer?.let { library.of(it.file) }?.let { File(library.folder, it.file) }?.takeIf { it.isFile } } }
     val downloads by lazy { Downloads(this, scope, library, catalogue, http) { refresh() } }
 
     private val _models by lazy { MutableStateFlow(library.all()) }

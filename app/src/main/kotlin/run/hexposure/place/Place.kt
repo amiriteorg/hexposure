@@ -50,8 +50,8 @@ interface Place {
     fun get(family: Family, part: Part)
     /** The language model that helps with the words. */
     fun get(writer: Writer) {}
-    /** What the model would read for this wish. Null where nothing helps with the words. */
-    suspend fun write(wish: Wish, model: Installed, family: Family): String? = null
+    /** What the model would read for this wish. Null where nothing helps with the words. `seen` gets the text while it is being written, where that can be seen. */
+    suspend fun write(wish: Wish, model: Installed, family: Family, seen: ((String) -> Unit)? = null): String? = null
     /** `role` is what the file turned out to be. */
     fun get(find: Find, file: FindFile, role: String? = null)
     fun pause(name: String? = null)

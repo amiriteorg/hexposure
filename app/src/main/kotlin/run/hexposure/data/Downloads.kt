@@ -30,6 +30,7 @@ import run.hexposure.core.RemoteFile
 import run.hexposure.core.Site
 import run.hexposure.core.Upscaler
 import run.hexposure.core.Variant
+import run.hexposure.core.Writer
 import java.io.BufferedInputStream
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -113,6 +114,11 @@ class Downloads(
     /** An extra of a catalogue model. */
     fun add(family: Family, part: Part) {
         add(part.file, Library.item(family, part))
+        start()
+    }
+
+    fun add(writer: Writer) {
+        add(writer.file, Library.item(writer))
         start()
     }
 

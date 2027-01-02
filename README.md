@@ -46,7 +46,7 @@ have the needed processor too, but less memory and speed.
 
 | Part | What it does |
 | --- | --- |
-| `native/` | The engine: [stable-diffusion.cpp for Qualcomm devices](https://github.com/happyyzy/stable-diffusion.cpp), our changes as patches in `native/patches`, and `bridge.cpp` between it and Kotlin |
+| `native/` | The engine: [stable-diffusion.cpp for Qualcomm devices](https://github.com/happyyzy/stable-diffusion.cpp), our changes as patches in `native/patches`, and `bridge.cpp` between it and Kotlin. `native/words` is the small prompt helper on [llama.cpp](https://github.com/ggml-org/llama.cpp) |
 | `core/` | The model list, file headers, Hugging Face and Civitai, downloads, and the plan for each job. Plain Kotlin with tests |
 | `app/` | The Android app. The engine runs in a process of its own, so a model that is too large can't close the app |
 | `station/` | The server for your own computer: models, downloads, the queue, and the workflows for ComfyUI. Python with tests |
@@ -77,6 +77,7 @@ With `HOST=root@server tools/apk.sh phone`, the engine is built on a server and 
 ./gradlew :app:connectedPhoneDebugAndroidTest   # on a phone or emulator: writes videos and reads them back, and the download list
 sh tools/test-native.sh                     # how large pictures are cut into pieces, with the real engine code
 HEXPOSURE_ONLINE=1 ./gradlew :core:test     # also asks Hugging Face and Civitai, and reads every model's header
+sh tools/build-words.sh test [FILE.gguf]     # the small prompt helper, with a model if there is one
 python3 tools/testlog.py
 (cd station && python -m unittest discover -s tests)   # the computer's server, with a stand-in for ComfyUI. Needs aiohttp
 ```
@@ -86,5 +87,5 @@ Samples and the model list are also on [Hugging Face](https://huggingface.co/Apo
 
 ## Licence
 
-GPL-3.0-or-later for the app. stable-diffusion.cpp and ggml are MIT. Every model has its own licence, which the app shows
+GPL-3.0-or-later for the app. stable-diffusion.cpp, llama.cpp and ggml are MIT. Every model has its own licence, which the app shows
 before the download. See `NOTICE`.

@@ -1,3 +1,6 @@
 [submodule "native/sdcpp"]
 	path = native/sdcpp
 	url = https://github.com/happyyzy/stable-diffusion.cpp.git
+[submodule "native/llama"]
+	path = native/llama
+	url = https://github.com/ggml-org/llama.cpp

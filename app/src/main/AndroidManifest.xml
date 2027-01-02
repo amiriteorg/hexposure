@@ -76,6 +76,11 @@
         </service>
 
         <service
+            android:name=".engine.WordsService"
+            android:exported="false"
+            android:process=":words" />
+
+        <service
             android:name=".place.ComputerService"
             android:exported="false"
             android:foregroundServiceType="specialUse">

@@ -131,7 +131,7 @@ class EngineService : Service() {
         Process.killProcess(Process.myPid())
     }
 
-    private fun waiting() = synchronized(queue) { queue.map { JobState(it.id, it.title, it.video, Stage.WAITING, family = it.family, expected = it.expected) } }
+    private fun waiting() = synchronized(queue) { queue.map { JobState(it.id, it.title, it.video, Stage.WAITING, family = it.family, expected = it.expected, words = it.words) } }
 
     /** Sent inside the lock, so that an older state can't arrive after a newer one. The calls don't wait for the app. */
     private fun tell(change: (EngineState) -> EngineState) = synchronized(this) {
@@ -232,7 +232,7 @@ class EngineService : Service() {
     private inner class Run(private val job: Job) : Native.Target {
         private val begin = SystemClock.elapsedRealtime()
         private var stepBegin = begin
-        @Volatile var now = JobState(job.id, job.title, job.video, Stage.LOADING, family = job.family, expected = job.expected)
+        @Volatile var now = JobState(job.id, job.title, job.video, Stage.LOADING, family = job.family, expected = job.expected, words = job.words)
         private var passes = 0
         private var writer: VideoWriter? = null
         private var sound: Sound? = null
@@ -319,7 +319,7 @@ class EngineService : Service() {
             writer = null
             val made = Made(
                 job.id, file.name, job.video, width, height, count, if (job.video) job.fps else 0, sound != null, System.currentTimeMillis(),
-                seconds(), job.model, job.family, job.wish, job.wish?.seed ?: -1,
+                seconds(), job.model, job.family, job.wish, job.wish?.seed ?: -1, words = job.words,
             )
             File(job.out + ".json").writeText(json.encodeToString(Made.serializer(), made))
             return file.path

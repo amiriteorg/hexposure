@@ -17,6 +17,9 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -62,23 +65,34 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.util.Locale
@@ -86,9 +100,11 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.long
+import run.hexposure.App
 import run.hexposure.core.Downloader
 import run.hexposure.core.Family
 import run.hexposure.core.Find
@@ -146,6 +162,8 @@ fun CreateScreen(studio: Studio) {
         photos.launch(PickVisualMediaRequest(if (whole) ActivityResultContracts.PickVisualMedia.ImageAndVideo else ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
     val words = remember { FocusRequester() }
+    /** A suggestion is on the screen, and nobody has taken one yet. */
+    var hint by remember { mutableStateOf(false) }
     LaunchedEffect(studio.ask) {
         when (val ask = studio.ask) { null -> return@LaunchedEffect; Ask.Words -> words.requestFocus(); is Ask.Picture -> photo(ask.role) }
         studio.ask = null
@@ -189,8 +207,9 @@ fun CreateScreen(studio: Studio) {
 
         Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().onSizeChanged { deep = it.height }) {
             if (film != null && studio.shown == null && !busy && !typing) Cut(film, longest, { studio.at.floatValue }, Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), studio::cut)
-            Sentence(form.prompt, if (studio.wanted == Mode.EDIT || family?.mode == Mode.EDIT) "What should change?" else if (family?.video == true) "What happens?" else "What do you want to see?", typing, words, { typing = it; if (it && job != null) studio.composing = true }) { studio.change(studio.form.copy(prompt = it)) }
-            if (form.prompt.isBlank() && !busy && (studio.wanted ?: family?.mode) == Mode.EDIT) Starts { studio.change(studio.form.copy(prompt = it)); words.requestFocus() }
+            Sentence(form.prompt, if (studio.wanted == Mode.EDIT || family?.mode == Mode.EDIT) "What should change?" else if (family?.video == true) "What happens?" else "What do you want to see?", typing, words, { typing = it; if (it && job != null) studio.composing = true }, studio::goOn, { hint = it }) { studio.change(studio.form.copy(prompt = it)) }
+            if (hint && typing) Soft("Tap the grey words to take them.", Modifier.padding(horizontal = 20.dp, vertical = 14.dp))
+            else if (form.prompt.isBlank() && !busy && (studio.wanted ?: family?.mode) == Mode.EDIT) Starts { studio.change(studio.form.copy(prompt = it)); words.requestFocus() }
             else Written(studio, family, job) { pick = Pick.WORDS }
             val face = if (job != null && !studio.composing) Face.WORK else if (failed != null) Face.FAILED else if (reach == Computer.Reach.AWAY) Face.AWAY else if (studio.trial != null && !typing) Face.TRIED else Face.SETTINGS
             AnimatedContent(face, Modifier.heightIn(min = 108.dp), { (fadeIn(tween(200, 100)) togetherWith fadeOut(tween(90))).using(SizeTransform(false) { _, _ -> snap() }) }, Alignment.BottomCenter, label = "face") { now ->
@@ -338,22 +357,64 @@ private fun slots(family: Family, form: Form): List<Slot> = buildList {
     }
 }
 
-/** What somebody wants, in their own words. It is the largest thing on the screen, and can be changed right there. */
+/** What somebody wants, in their own words. It is the largest thing on the screen, and can be changed right there. Grey words behind it say how it could go on. */
 @Composable
-private fun Sentence(text: String, hint: String, typing: Boolean, words: FocusRequester, onTyping: (Boolean) -> Unit, onChange: (String) -> Unit) {
+private fun Sentence(
+    text: String, hint: String, typing: Boolean, words: FocusRequester, onTyping: (Boolean) -> Unit, goOn: suspend (String) -> String?, onHint: (Boolean) -> Unit, onChange: (String) -> Unit,
+) {
     val style = sentence(text.length)
+    val settings = (LocalContext.current.applicationContext as App).settings
     // Words that come from elsewhere are gone on with at their end.
     var value by remember { mutableStateOf(TextFieldValue(text, TextRange(text.length))) }
     if (value.text != text) value = TextFieldValue(text, TextRange(text.length))
+    // For which words, and how they could go on. Who types just that keeps what is left of it.
+    var guess by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val atEnd = value.selection.collapsed && value.selection.end == text.length
+    val more = guess?.let { (of, next) -> (of + next).takeIf { text.length >= of.length && it.length > text.length && it.startsWith(text) }?.drop(text.length) }?.takeIf { typing && atEnd }
+    LaunchedEffect(text, typing, atEnd) {
+        if (!typing || !atEnd || more != null) return@LaunchedEffect
+        delay(140)
+        guess = goOn(text)?.let { text to it }
+    }
+    LaunchedEffect(more != null) { onHint(more != null && settings.taken < 2) }
+    fun take() { if (more != null) { settings.taken++; onChange(text + more) } }
     BasicTextField(
-        value, { value = it; if (it.text != text) onChange(it.text) }, Modifier.fillMaxWidth().focusRequester(words).onFocusChanged { onTyping(it.isFocused) }.semantics { contentDescription = hint },
+        value, { value = it; if (it.text != text) onChange(it.text) },
+        Modifier.fillMaxWidth().focusRequester(words).onFocusChanged { onTyping(it.isFocused) }.semantics {
+            contentDescription = hint
+            if (more != null) customActions = listOf(CustomAccessibilityAction("Go on with $more") { take(); true })
+        },
         textStyle = style.copy(color = Ink.text), cursorBrush = SolidColor(Ink.light), maxLines = if (typing) 9 else 4, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         decorationBox = { inner ->
             Box(Modifier.heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 8.dp), Alignment.BottomStart) {
                 if (text.isEmpty()) Text(hint, color = Ink.soft, style = style)
-                inner()
+                Box {
+                    if (more != null) Ghost(text, more, style, ::take)
+                    inner()
+                }
             }
         },
+    )
+}
+
+/** Lies under the typed words, in the same places, and shows only what could follow them. A tap on that takes it. */
+@Composable
+private fun Ghost(text: String, more: String, style: TextStyle, take: () -> Unit) {
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        buildAnnotatedString { withStyle(SpanStyle(Color.Transparent)) { append(text) }; append(more) },
+        Modifier.clearAndSetSemantics {}.pointerInput(text, more) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val seen = layout ?: return@awaitEachGesture
+                // A finger is wider than a letter.
+                val near = (text.length until text.length + more.length).any { it < seen.layoutInput.text.length && seen.getBoundingBox(it).inflate(10.dp.toPx()).contains(down.position) }
+                if (!near) return@awaitEachGesture
+                down.consume()
+                if (waitForUpOrCancellation(PointerEventPass.Initial) != null) take()
+            }
+        },
+        color = Ink.soft, style = style, onTextLayout = { layout = it },
     )
 }
 
@@ -403,8 +464,9 @@ private fun Words(studio: Studio, form: Form, family: Family, close: () -> Unit)
         if (model == null) return
         busy = true
         error = null
+        if (!place.far) text = ""
         scope.launch {
-            try { text = place.write(studio.wish(model, family).copy(words = null, again = again), model, family) ?: form.prompt } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "That did not work." }
+            try { text = place.write(studio.wish(model, family).copy(words = null, again = again), model, family) { if (busy && it.isNotEmpty()) text = it } ?: form.prompt } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "That did not work." }
             busy = false
         }
     }
@@ -419,6 +481,7 @@ private fun Words(studio: Studio, form: Form, family: Family, close: () -> Unit)
     LaunchedEffect(Unit) { if (text.isEmpty() && form.improve && form.prompt.isNotBlank() && job == null) write(0) }
     Column(inside, Arrangement.spacedBy(10.dp)) {
         when {
+            busy && !place.far -> Text(text.ifEmpty { "Writing." }, Modifier.heightIn(min = 96.dp), Ink.soft, style = MaterialTheme.typography.bodyLarge)
             busy -> Text("Writing. The first time takes half a minute, and then a few seconds.", Modifier.heightIn(min = 96.dp), Ink.soft, style = MaterialTheme.typography.bodyLarge)
             form.prompt.isBlank() -> Text("Write what you want to see, and read here what becomes of it.", color = Ink.soft, style = MaterialTheme.typography.bodyLarge)
             text.isNotEmpty() -> Field(text, "What the model reads", lines = 40, minLines = 3) { text = it }

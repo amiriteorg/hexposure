@@ -1,0 +1,299 @@
+{
+ "told": [
+  {
+   "wish": " a cat ",
+   "loras": [
+    [
+     {
+      "title": "Ink",
+      "words": [
+       "inkdraw",
+       "ink wash, grey"
+      ],
+      "tags": [
+       "style",
+       "ink"
+      ],
+      "about": "Use it at 0.7.",
+      "examples": [
+       "a dog, inkdraw",
+       "b",
+       "c"
+      ]
+     },
+     0.7
+    ],
+    [
+     {
+      "title": "Film grain",
+      "words": [
+       "35mm film grain"
+      ]
+     },
+     1.0
+    ]
+   ],
+   "seconds": 5.0,
+   "shape": "3:4",
+   "pictures": "the first picture",
+   "model": {
+    "title": "My Mix",
+    "about": "Short sentences.",
+    "words": [
+     "x",
+     "y"
+    ]
+   },
+   "text": "MODEL: My Mix\n  Words it knows: x | y\n  Its page says: Short sentences.\nWISH: a cat\nLENGTH: 5 seconds\nSHAPE: 3:4\nPICTURES: the first picture\nADD-ON 1: Ink, strength 0.7\n  Words that start it: inkdraw | ink wash, grey\n  It is about: style, ink\n  Its page says: Use it at 0.7.\n  Somebody wrote for it: a dog, inkdraw\n  Somebody wrote for it: b\nADD-ON 2: Film grain, strength 1\n  Words that start it: 35mm film grain\nNow write for this, and for nothing else: a cat"
+  },
+  {
+   "wish": "a cat",
+   "loras": [],
+   "seconds": null,
+   "shape": null,
+   "pictures": "",
+   "model": null,
+   "text": "WISH: a cat"
+  },
+  {
+   "wish": "en kat på et tag",
+   "loras": [
+    [
+     {
+      "title": "Film grain",
+      "words": [
+       "35mm film grain"
+      ]
+     },
+     -0.25
+    ]
+   ],
+   "seconds": 2.04,
+   "shape": "16:9",
+   "pictures": "",
+   "model": {
+    "title": "LTX"
+   },
+   "text": "MODEL: LTX\nWISH: en kat på et tag\nLENGTH: 2.04 seconds\nSHAPE: 16:9\nADD-ON 1: Film grain, strength -0.25\n  Words that start it: 35mm film grain\nNow write for this, and for nothing else: en kat på et tag"
+  }
+ ],
+ "said": [
+  {
+   "said": "A red bus waits.",
+   "wish": "bus",
+   "guide": "picture",
+   "loras": [],
+   "text": "A red bus waits."
+  },
+  {
+   "said": "\"A red bus waits.\"",
+   "wish": "bus",
+   "guide": "picture",
+   "loras": [],
+   "text": "A red bus waits."
+  },
+  {
+   "said": "**Prompt:** A red bus waits.",
+   "wish": "bus",
+   "guide": "picture",
+   "loras": [],
+   "text": "A red bus waits."
+  },
+  {
+   "said": "<think>a bus?</think>\nA red bus waits.",
+   "wish": "bus",
+   "guide": "picture",
+   "loras": [],
+   "text": "A red bus waits."
+  },
+  {
+   "said": "```text\nA red bus waits.\n```",
+   "wish": "bus",
+   "guide": "picture",
+   "loras": [],
+   "text": "A red bus waits."
+  },
+  {
+   "said": "",
+   "wish": "a red bus in the rain",
+   "guide": "picture",
+   "loras": [],
+   "text": "a red bus in the rain"
+  },
+  {
+   "said": "I'm sorry, I can't help with that.",
+   "wish": "a red bus in the rain",
+   "guide": "picture",
+   "loras": [],
+   "text": "a red bus in the rain"
+  },
+  {
+   "said": "A small shop with a sign above the door.",
+   "wish": "a shop with a sign \"OPEN\"",
+   "guide": "picture",
+   "loras": [],
+   "text": "a shop with a sign \"OPEN\". A small shop with a sign above the door."
+  },
+  {
+   "said": "shop, sign, street",
+   "wish": "a shop with a sign \"OPEN\"",
+   "guide": "sdxl",
+   "loras": [],
+   "text": "a shop with a sign \"OPEN\", shop, sign, street"
+  },
+  {
+   "said": "A tram in the snow.",
+   "wish": "tram",
+   "guide": "picture",
+   "loras": [
+    [
+     {
+      "title": "Film grain",
+      "words": [
+       "35mm film grain"
+      ]
+     },
+     0.8
+    ]
+   ],
+   "text": "35mm film grain. A tram in the snow."
+  },
+  {
+   "said": "A tram in the snow, 35MM Film grain.",
+   "wish": "tram",
+   "guide": "picture",
+   "loras": [
+    [
+     {
+      "title": "Film grain",
+      "words": [
+       "35mm film grain"
+      ]
+     },
+     0.8
+    ],
+    [
+     {
+      "title": "Ink",
+      "words": [
+       "inkdraw",
+       "ink wash, grey"
+      ],
+      "tags": [
+       "style",
+       "ink"
+      ],
+      "about": "Use it at 0.7.",
+      "examples": [
+       "a dog, inkdraw",
+       "b",
+       "c"
+      ]
+     },
+     1.0
+    ]
+   ],
+   "text": "inkdraw. A tram in the snow, 35MM Film grain."
+  },
+  {
+   "said": "tram, snow, night, daylight, tram",
+   "wish": "tram",
+   "guide": "tags",
+   "loras": [
+    [
+     {
+      "title": "Film grain",
+      "words": [
+       "35mm film grain"
+      ]
+     },
+     0.8
+    ]
+   ],
+   "text": "masterpiece, best quality, 35mm film grain, tram, snow, night"
+  },
+  {
+   "said": "A red fox asleep\nfox, sleeping,\nsnow",
+   "wish": "fox",
+   "guide": "tags",
+   "loras": [],
+   "text": "masterpiece, best quality, A red fox asleep, fox, sleeping, snow"
+  },
+  {
+   "said": "fox, outdoors, white background",
+   "wish": "a fox on a white background",
+   "guide": "pony",
+   "loras": [],
+   "text": "score_9, score_8_up, score_7_up, score_6_up, score_5_up, score_4_up, fox, outdoors, white background"
+  },
+  {
+   "said": "A tram waits at stop 0. A tram waits at stop 1. A tram waits at stop 2. A tram waits at stop 3. A tram waits at stop 4. A tram waits at stop 5. A tram waits at stop 6. A tram waits at stop 7. A tram waits at stop 8. A tram waits at stop 9. A tram waits at stop 10. A tram waits at stop 11. A tram waits at stop 12. A tram waits at stop 13. A tram waits at stop 14. A tram waits at stop 15. A tram waits at stop 16. A tram waits at stop 17. A tram waits at stop 18. A tram waits at stop 19. A tram waits at stop 20. A tram waits at stop 21. A tram waits at stop 22. A tram waits at stop 23. A tram waits at stop 24. A tram waits at stop 25. A tram waits at stop 26. A tram waits at stop 27. A tram waits at stop 28. A tram waits at stop 29. A tram waits at stop 30. A tram waits at stop 31. A tram waits at stop 32. A tram waits at stop 33. A tram waits at stop 34. A tram waits at stop 35. A tram waits at stop 36. A tram waits at stop 37. A tram waits at stop 38. A tram waits at stop 39. A tram waits at stop 40. A tram waits at stop 41. A tram waits at stop 42. A tram waits at stop 43. A tram waits at stop 44. A tram waits at stop 45. A tram waits at stop 46. A tram waits at stop 47. A tram waits at stop 48. A tram waits at stop 49. A tram waits at stop 50. A tram waits at stop 51. A tram waits at stop 52. A tram waits at stop 53. A tram waits at stop 54. A tram waits at stop 55. A tram waits at stop 56. A tram waits at stop 57. A tram waits at stop 58. A tram waits at stop 59. A tram waits at stop 60. A tram waits at stop 61. A tram waits at stop 62. A tram waits at stop 63. A tram waits at stop 64. A tram waits at stop 65. A tram waits at stop 66. A tram waits at stop 67. A tram waits at stop 68. A tram waits at stop 69. A tram waits at stop 70. A tram waits at stop 71. A tram waits at stop 72. A tram waits at stop 73. A tram waits at stop 74. A tram waits at stop 75. A tram waits at stop 76. A tram waits at stop 77. A tram waits at stop 78. A tram waits at stop 79. A tram waits at stop 80. A tram waits at stop 81. A tram waits at stop 82. A tram waits at stop 83. A tram waits at stop 84. A tram waits at stop 85. A tram waits at stop 86. A tram waits at stop 87. A tram waits at stop 88. A tram waits at stop 89. A tram waits at stop 90. A tram waits at stop 91. A tram waits at stop 92. A tram waits at stop 93. A tram waits at stop 94. A tram waits at stop 95. A tram waits at stop 96. A tram waits at stop 97. A tram waits at stop 98. A tram waits at stop 99. A tram waits at stop 100. A tram waits at stop 101. A tram waits at stop 102. A tram waits at stop 103. A tram waits at stop 104. A tram waits at stop 105. A tram waits at stop 106. A tram waits at stop 107. A tram waits at stop 108. A tram waits at stop 109. A tram waits at stop 110. A tram waits at stop 111. A tram waits at stop 112. A tram waits at stop 113. A tram waits at stop 114. A tram waits at stop 115. A tram waits at stop 116. A tram waits at stop 117. A tram waits at stop 118. A tram waits at stop 119. A tram waits at stop 120. A tram waits at stop 121. A tram waits at stop 122. A tram waits at stop 123. A tram waits at stop 124. A tram waits at stop 125. A tram waits at stop 126. A tram waits at stop 127. A tram waits at stop 128. A tram waits at stop 129. A tram waits at stop 130. A tram waits at stop 131. A tram waits at stop 132. A tram waits at stop 133. A tram waits at stop 134. A tram waits at stop 135. A tram waits at stop 136. A tram waits at stop 137. A tram waits at stop 138. A tram waits at stop 139. A tram waits at stop 140. A tram waits at stop 141. A tram waits at stop 142. A tram waits at stop 143. A tram waits at stop 144. A tram waits at stop 145. A tram waits at stop 146. A tram waits at stop 147. A tram waits at stop 148. A tram waits at stop 149. A tram waits at stop 150. A tram waits at stop 151. A tram waits at stop 152. A tram waits at stop 153. A tram waits at stop 154. A tram waits at stop 155. A tram waits at stop 156. A tram waits at stop 157. A tram waits at stop 158. A tram waits at stop 159. A tram waits at stop 160. A tram waits at stop 161. A tram waits at stop 162. A tram waits at stop 163. A tram waits at stop 164. A tram waits at stop 165. A tram waits at stop 166. A tram waits at stop 167. A tram waits at stop 168. A tram waits at stop 169. A tram waits at stop 170. A tram waits at stop 171. A tram waits at stop 172. A tram waits at stop 173. A tram waits at stop 174. A tram waits at stop 175. A tram waits at stop 176. A tram waits at stop 177. A tram waits at stop 178. A tram waits at stop 179. A tram waits at stop 180. A tram waits at stop 181. A tram waits at stop 182. A tram waits at stop 183. A tram waits at stop 184. A tram waits at stop 185. A tram waits at stop 186. A tram waits at stop 187. A tram waits at stop 188. A tram waits at stop 189. A tram waits at stop 190. A tram waits at stop 191. A tram waits at stop 192. A tram waits at stop 193. A tram waits at stop 194. A tram waits at stop 195. A tram waits at stop 196. A tram waits at stop 197. A tram waits at stop 198. A tram waits at stop 199.",
+   "wish": "tram",
+   "guide": "edit-picture",
+   "loras": [],
+   "text": "A tram waits at stop 0. A tram waits at stop 1. A tram waits at stop 2. A tram waits at stop 3. A tram waits at stop 4. A tram waits at stop 5. A tram waits at stop 6. A tram waits at stop 7. A tram waits at stop 8. A tram waits at stop 9. A tram waits at stop 10. A tram waits at stop 11. A tram waits at stop 12. A tram waits at stop 13. A tram waits at stop 14. A tram waits at stop 15. A tram waits at stop 16. A tram waits at stop 17. A tram waits at stop 18. A tram waits at stop 19. A tram waits at stop 20. A tram waits at stop 21. A tram waits at stop 22. A tram waits at stop 23. A tram waits at stop 24. A tram waits at stop 25. A tram waits at stop 26. A tram waits at stop 27. A tram waits at stop 28. A tram waits at stop 29. A tram waits at stop 30. A tram waits at stop 31. A tram waits at stop 32. A tram waits at stop 33. A tram waits at stop 34. A tram waits at stop 35."
+  },
+  {
+   "said": "stop 0 stop 1 stop 2 stop 3 stop 4 stop 5 stop 6 stop 7 stop 8 stop 9 stop 10 stop 11 stop 12 stop 13 stop 14 stop 15 stop 16 stop 17 stop 18 stop 19 stop 20 stop 21 stop 22 stop 23 stop 24 stop 25 stop 26 stop 27 stop 28 stop 29 stop 30 stop 31 stop 32 stop 33 stop 34 stop 35 stop 36 stop 37 stop 38 stop 39 stop 40 stop 41 stop 42 stop 43 stop 44 stop 45 stop 46 stop 47 stop 48 stop 49 stop 50 stop 51 stop 52 stop 53 stop 54 stop 55 stop 56 stop 57 stop 58 stop 59 stop 60 stop 61 stop 62 stop 63 stop 64 stop 65 stop 66 stop 67 stop 68 stop 69 stop 70 stop 71 stop 72 stop 73 stop 74 stop 75 stop 76 stop 77 stop 78 stop 79 stop 80 stop 81 stop 82 stop 83 stop 84 stop 85 stop 86 stop 87 stop 88 stop 89 stop 90 stop 91 stop 92 stop 93 stop 94 stop 95 stop 96 stop 97 stop 98 stop 99 stop 100 stop 101 stop 102 stop 103 stop 104 stop 105 stop 106 stop 107 stop 108 stop 109 stop 110 stop 111 stop 112 stop 113 stop 114 stop 115 stop 116 stop 117 stop 118 stop 119 stop 120 stop 121 stop 122 stop 123 stop 124 stop 125 stop 126 stop 127 stop 128 stop 129 stop 130 stop 131 stop 132 stop 133 stop 134 stop 135 stop 136 stop 137 stop 138 stop 139 stop 140 stop 141 stop 142 stop 143 stop 144 stop 145 stop 146 stop 147 stop 148 stop 149 stop 150 stop 151 stop 152 stop 153 stop 154 stop 155 stop 156 stop 157 stop 158 stop 159 stop 160 stop 161 stop 162 stop 163 stop 164 stop 165 stop 166 stop 167 stop 168 stop 169 stop 170 stop 171 stop 172 stop 173 stop 174 stop 175 stop 176 stop 177 stop 178 stop 179 stop 180 stop 181 stop 182 stop 183 stop 184 stop 185 stop 186 stop 187 stop 188 stop 189 stop 190 stop 191 stop 192 stop 193 stop 194 stop 195 stop 196 stop 197 stop 198 stop 199 stop 200 stop 201 stop 202 stop 203 stop 204 stop 205 stop 206 stop 207 stop 208 stop 209 stop 210 stop 211 stop 212 stop 213 stop 214 stop 215 stop 216 stop 217 stop 218 stop 219 stop 220 stop 221 stop 222 stop 223 stop 224 stop 225 stop 226 stop 227 stop 228 stop 229 stop 230 stop 231 stop 232 stop 233 stop 234 stop 235 stop 236 stop 237 stop 238 stop 239 stop 240 stop 241 stop 242 stop 243 stop 244 stop 245 stop 246 stop 247 stop 248 stop 249 stop 250 stop 251 stop 252 stop 253 stop 254 stop 255 stop 256 stop 257 stop 258 stop 259 stop 260 stop 261 stop 262 stop 263 stop 264 stop 265 stop 266 stop 267 stop 268 stop 269 stop 270 stop 271 stop 272 stop 273 stop 274 stop 275 stop 276 stop 277 stop 278 stop 279 stop 280 stop 281 stop 282 stop 283 stop 284 stop 285 stop 286 stop 287 stop 288 stop 289 stop 290 stop 291 stop 292 stop 293 stop 294 stop 295 stop 296 stop 297 stop 298 stop 299",
+   "wish": "tram",
+   "guide": "sdxl",
+   "loras": [],
+   "text": "stop 0 stop 1 stop 2 stop 3 stop 4 stop 5 stop 6 stop 7 stop 8 stop 9 stop 10 stop 11 stop 12 stop 13 stop 14 stop 15 stop 16 stop 17 stop 18 stop 19 stop 20 stop 21 stop 22 stop 23 stop 24 stop 25 stop 26 stop 27 stop 28 stop 29 stop 30 stop 31 stop 32 stop 33 stop 34 stop 35 stop 36 stop 37 stop 38 stop 39 stop 40 stop 41 stop 42 stop 43 stop 44 stop 45 stop 46 stop 47 stop 48 stop 49 stop 50 stop 51 stop 52 stop 53 stop 54 stop 55 stop 56 stop 57 stop 58 stop 59 stop 60 stop 61 stop 62 stop"
+  },
+  {
+   "said": "A fox sleeps in the snow. Around it are glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing mushrooms, glowing",
+   "wish": "a fox",
+   "guide": "picture",
+   "loras": [],
+   "text": "A fox sleeps in the snow."
+  },
+  {
+   "said": "fox, snow, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, night, tree, ",
+   "wish": "a fox",
+   "guide": "sdxl",
+   "loras": [],
+   "text": "fox, snow"
+  },
+  {
+   "said": "very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very very ",
+   "wish": "a fox in the snow",
+   "guide": "picture",
+   "loras": [],
+   "text": "a fox in the snow"
+  },
+  {
+   "said": "A tram <lora:film:0.8> in the snow.",
+   "wish": "tram",
+   "guide": "picture",
+   "loras": [
+    [
+     {
+      "title": "Film grain",
+      "words": [
+       "35mm film grain"
+      ]
+     },
+     0.0
+    ]
+   ],
+   "text": "A tram in the snow."
+  },
+  {
+   "said": "Eine rote Füchsin schläft im Schnee, müde.",
+   "wish": "Füchsin",
+   "guide": "tags",
+   "loras": [
+    [
+     {
+      "title": "Müde",
+      "words": [
+       "müde"
+      ]
+     },
+     1.0
+    ]
+   ],
+   "text": "masterpiece, best quality, Eine rote Füchsin schläft im Schnee, müde."
+  }
+ ]
+}

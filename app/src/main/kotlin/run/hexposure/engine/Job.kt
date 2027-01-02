@@ -27,6 +27,8 @@ data class Job(
     val model: String = "",
     val family: String = "",
     val expected: Double = 0.0,
+    /** What a language model made of the wish. It is in `run` already, and is kept so that somebody can read it. */
+    val words: String? = null,
 )
 
 @Serializable

@@ -391,7 +391,7 @@ class Computer(
         }
     }
 
-    override suspend fun write(wish: Wish, model: Installed, family: Family): String? = withContext(Dispatchers.IO) {
+    override suspend fun write(wish: Wish, model: Installed, family: Family, seen: ((String) -> Unit)?): String? = withContext(Dispatchers.IO) {
         val order = json.encodeToString(Order.serializer(), order("words", wish, model, family))
         // The first time, the language model has to be read from the disk.
         val said = ask("POST", "/v1/words", 180_000, Parcel("application/json", order.toByteArray())).use { it.text(256 * 1024) }

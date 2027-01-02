@@ -330,7 +330,7 @@ class Planner(catalogue: Catalogue, private val library: Library) : Outline(cata
 
     /** Some models want marks around speech and sound. People write quotation marks, and a line that begins with "Sound:". */
     private fun prompt(wish: Wish, recipe: Recipe): String {
-        var text = wish.prompt.trim()
+        var text = (wish.words ?: wish.prompt).trim()
         recipe.speech?.takeIf { (open, close) -> open.trim() !in text && close.trim() !in text }?.let { (open, close) ->
             text = QUOTE.replace(text) { open + it.groupValues[1].trim() + close }
         }
