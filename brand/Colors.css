@@ -1,8 +1,6 @@
 :root {
-  --graven-black: #000000;
-  --graven-white: #FFFFFF;
-  --graven-accent: #FF2E63;
-  --graven-text-on-white: #C4003C;
-  --graven-text-on-black: #FF6E92;
-  --graven-deep: #16000A;
+  --graven-ink: #0B0B0C;
+  --graven-bone: #F2EFEA;
+  --graven-soft: #B6B1A9;
+  --graven-alarm: #FF705C;
 }

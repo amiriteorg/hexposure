@@ -1,4 +1,4 @@
-<picture><source media="(prefers-color-scheme: dark)" srcset="brand/Horizontal-Reverse.svg"><img src="brand/Horizontal-Accent.svg" alt="Graven" width="320"></picture>
+<picture><source media="(prefers-color-scheme: dark)" srcset="brand/Horizontal-Bone.svg"><img src="brand/Horizontal.svg" alt="Graven" width="320"></picture>
 
 # Graven
 
