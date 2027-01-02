@@ -68,4 +68,5 @@ class PhonePlace(private val app: App) : Place {
     override fun clock(family: Family, quality: String) = family.id
 }
 
-internal fun title(wish: Wish): String = wish.prompt.trim().lineSequence().first().take(60)
+/** The beginning of what somebody wrote, without half a word at its end. */
+internal fun title(wish: Wish): String = wish.prompt.trim().lineSequence().first().let { if (it.length <= 60) it else it.take(60).substringBeforeLast(' ').trimEnd(',', '.', ' ') + "…" }

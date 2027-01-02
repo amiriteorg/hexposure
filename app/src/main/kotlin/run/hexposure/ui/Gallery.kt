@@ -23,6 +23,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -113,7 +114,7 @@ fun GalleryScreen(studio: Studio) {
             Gap(20.dp)
             Text(if (all.isEmpty()) "What you make appears here" else "Nothing found", style = MaterialTheme.typography.titleMedium)
             if (all.isEmpty()) Soft("It stays on this phone until you share or save it.", Modifier.padding(top = 4.dp))
-        } else LazyVerticalStaggeredGrid(StaggeredGridCells.Adaptive(160.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalItemSpacing = 3.dp) {
+        } else LazyVerticalStaggeredGrid(StaggeredGridCells.Adaptive(160.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 68.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalItemSpacing = 3.dp) {
             items(items, key = { it.id }) { item ->
                 Box(Modifier.fillMaxWidth().aspectRatio((item.width.toFloat() / item.height).coerceIn(0.5f, 2.2f)).clickable(role = Role.Button, onClickLabel = "Open") { studio.open = item }) {
                     Photo(studio.app.gallery.small(item).path, Modifier.fillMaxSize(), 450, label = item.wish?.prompt ?: if (item.video) "A video" else "A picture")
@@ -278,7 +279,8 @@ fun Film(
     DisposableEffect(Unit) { onDispose { player.release() } }
     LaunchedEffect(prepared, piece, on) {
         if (!prepared) return@LaunchedEffect
-        if (!on) { runCatching { player.pause() }; view?.alpha = 0f; return@LaunchedEffect }
+        // One that never played can't be stopped, and would be broken afterwards.
+        if (!on) { runCatching { if (player.isPlaying) player.pause() }; view?.alpha = 0f; return@LaunchedEffect }
         val (begin, end) = ((piece?.first ?: 0.0) * 1000).toLong() to ((piece?.second ?: Double.MAX_VALUE) * 1000).toLong()
         runCatching {
             if (piece != null || from != null) player.seekTo(from?.let { (it() * 1000).toLong() } ?: begin, MediaPlayer.SEEK_CLOSEST)
@@ -294,7 +296,7 @@ fun Film(
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
-    LifecycleResumeEffect(Unit) { if (prepared && live) player.start(); onPauseOrDispose { if (prepared) player.pause() } }
+    LifecycleResumeEffect(Unit) { if (prepared && live) player.start(); onPauseOrDispose { runCatching { if (player.isPlaying) player.pause() } } }
     AndroidView(
         factory = { context ->
             TextureView(context).apply {
