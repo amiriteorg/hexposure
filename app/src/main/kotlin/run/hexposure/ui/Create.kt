@@ -8,6 +8,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -29,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -55,17 +57,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -98,6 +104,7 @@ import run.hexposure.data.Chip
 import run.hexposure.data.Download
 import run.hexposure.data.Settings
 import run.hexposure.engine.JobState
+import run.hexposure.engine.Made
 import run.hexposure.engine.Stage
 import run.hexposure.place.Computer
 import run.hexposure.place.Place
@@ -154,11 +161,20 @@ fun CreateScreen(studio: Studio) {
         // The picture keeps its place while somebody types or something is drawn.
         var deep by remember { mutableIntStateOf(0) }
         var floor by remember { mutableStateOf(maxHeight * 0.62f) }
-        val still = typing || busy
+        // The keyboard is still on its way out when the typing is over.
+        val keyboard = WindowInsets.ime.getBottom(density) > 0
+        val still = typing || busy || keyboard
+        // Who puts the keyboard away has finished typing. Without one on the screen there is nothing to put away.
+        val focus = LocalFocusManager.current
+        var came by remember { mutableStateOf(false) }
+        LaunchedEffect(keyboard) { if (came && !keyboard) focus.clearFocus(); came = keyboard }
         val longest = film?.let { clip -> family?.takeIf { it.changes }?.let { place.outline.longest(it, clip.film) } ?: clip.film.seconds } ?: 0.0
         LaunchedEffect(deep, still, maxHeight) { if (deep > 0 && !still) floor = maxHeight - with(density) { deep.toDp() } }
         Easel(studio, head, floor, busy || job == null && studio.due != null, job?.step ?: 8, job?.video ?: (family?.video == true), !sound, preview?.takeIf { it.first == (job?.id ?: studio.due) }?.second, longest) { studio.open = it }
-        if (typing) Box(Modifier.fillMaxSize().background(LocalGround.current.copy(alpha = 0.72f)))
+        val veil by animateFloatAsState(if (typing) 1f else 0f, tween(180), label = "veil")
+        val ground = LocalGround.current
+        // Words and buttons lie on the picture now, so it steps back further behind them than above.
+        if (veil > 0f) Box(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0.5f * veil), 0.3f to ground.copy(alpha = 0.84f * veil), 1f to ground.copy(alpha = 0.9f * veil))) })
 
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             PlaceChip(studio, over = true)
