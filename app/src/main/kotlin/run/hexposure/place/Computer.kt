@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -21,6 +22,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.SetSerializer
@@ -200,9 +202,14 @@ class Computer(
                 // A short gap, such as from Wi-Fi to the mobile network, is not worth a word.
                 if (++tries > 1 || _reach.value != Reach.THERE) away(e)
             }
-            delay(minOf(20_000L, 1000L shl minOf(tries, 4)))
+            if (withTimeoutOrNull(minOf(20_000L, 1000L shl minOf(tries, 4))) { nudge.receive() } != null) tries = 0
         }
     }
+
+    private val nudge = Channel<Unit>(Channel.CONFLATED)
+
+    /** The phone is online again, so it is worth trying at once. */
+    fun hurry() { if (_reach.value != Reach.THERE) nudge.trySend(Unit) }
 
     private fun away(e: Exception) {
         _trouble.value = why(e)
@@ -210,7 +217,7 @@ class Computer(
     }
 
     private fun why(e: Exception): String = when (e) {
-        is UnknownHostException -> "$name can't be found. Is Tailscale switched on, on this phone?"
+        is UnknownHostException -> "$name can't be found. Check that this phone is online, with Tailscale turned on."
         is SocketTimeoutException, is java.net.ConnectException -> "$name doesn't answer. Is it switched on and awake?"
         is Refused -> e.message.orEmpty()
         is kotlinx.serialization.SerializationException -> "$name says something that this app doesn't understand. Get the newest Graven for your phone."

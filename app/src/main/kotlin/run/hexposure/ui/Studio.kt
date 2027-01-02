@@ -3,6 +3,8 @@ package run.hexposure.ui
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -294,6 +296,12 @@ class Studio(application: Application) : AndroidViewModel(application) {
         ).let { it.copy(first = it.first.takeIf { _ -> next.first != form.first || it.trial == form.trial }) }
         app.settings.setDraft(place.key, Catalogue.json.encodeToString(Form.serializer(), form))
     }
+
+    private val online = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { app.computers.value.forEach { it.hurry() } }
+    }
+    init { runCatching { app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(online) } }
+    override fun onCleared() { runCatching { app.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(online) } }
 
     /** When the app comes to the screen: what was going on without it is shown, and waiting downloads go on. */
     fun wake() {
