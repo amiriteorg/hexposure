@@ -81,8 +81,10 @@ class Pictures(context: Context, private val http: Http) {
     }
 
     companion object {
+        const val LONGEST = 2048
+
         /** Opens a photo upright and not larger than the models can use. `tell` hears how large it really is. */
-        fun open(context: Context, uri: Uri, longest: Int = 2048, tell: (Size) -> Unit = {}): Bitmap =
+        fun open(context: Context, uri: Uri, longest: Int = LONGEST, tell: (Size) -> Unit = {}): Bitmap =
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 tell(Size(info.size.width, info.size.height))

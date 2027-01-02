@@ -2,6 +2,7 @@ package run.hexposure.data
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -29,10 +30,24 @@ object Sources {
     private const val KEPT = 5
     private const val BYTES = 4_000_000_000L
 
-    fun open(context: Context, uri: Uri, name: String): Source {
-        val folder = File(context.cacheDir, "larger").apply { mkdirs() }
+    /** A copy of something that was given before, because what becomes larger is deleted afterwards. */
+    fun again(context: Context, from: File, clip: Clip?, name: String): Source {
+        val to = File(folder(context), "$name.${from.extension}")
+        from.copyTo(to, true)
+        if (clip != null) return Source(to, true, clip.film.width, clip.film.height, (clip.film.seconds * clip.film.rate).roundToInt(), clip.film.rate)
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(to.path, it) }
+        if (size.outWidth <= 0) throw IOException("The picture could not be read.")
+        return Source(to, false, size.outWidth, size.outHeight)
+    }
+
+    private fun folder(context: Context) = File(context.cacheDir, "larger").apply {
+        mkdirs()
         // Copies of earlier ones, which something kept from being deleted.
-        folder.listFiles().orEmpty().filter { it.lastModified() < System.currentTimeMillis() - HOURS }.forEach { it.delete() }
+        listFiles().orEmpty().filter { it.lastModified() < System.currentTimeMillis() - HOURS }.forEach { it.delete() }
+    }
+
+    fun open(context: Context, uri: Uri, name: String): Source {
+        val folder = folder(context)
         return if (isVideo(context, uri)) video(context, uri, File(folder, "$name.mp4")) else picture(context, uri, File(folder, "$name.jpg"))
     }
 

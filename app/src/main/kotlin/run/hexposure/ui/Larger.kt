@@ -38,7 +38,7 @@ fun Larger(studio: Studio) {
     Sheet("Make it larger", studio::leaveLarger) {
         Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                source.made?.let { Photo(studio.app.gallery.small(it).path, Modifier.size(56.dp).clip(Round), 200) }
+                (source.made?.let { studio.app.gallery.small(it) } ?: source.file.takeIf { !source.video })?.let { Photo(it.path, Modifier.size(56.dp).clip(Round), 200) }
                 Soft("Now ${source.width} × ${source.height}" + if (source.video) ", ${Math.round(source.frames.toFloat() / source.fps)} seconds" else "", Modifier.weight(1f), MaterialTheme.typography.bodyMedium)
                 QuietButton("Another one") { studio.leaveLarger(); studio.picking = true; studio.screen = Screen.CREATE }
             }

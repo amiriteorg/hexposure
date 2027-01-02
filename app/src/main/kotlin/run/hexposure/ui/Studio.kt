@@ -316,7 +316,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
     }
 
     fun choose(mode: Mode) {
-        if (mode == Mode.LARGER) { canvas?.let(::larger) ?: run { picking = true }; return }
+        if (mode == Mode.LARGER) { result?.let(::larger) ?: given(); return }
         if (mode == Mode.EDIT && films) {
             form.film?.let { return edit(it) }
             canvas?.takeIf { it.video && form.references.isEmpty() }?.let { return edit(clip(it)) }
@@ -554,10 +554,20 @@ class Studio(application: Application) : AndroidViewModel(application) {
 
     fun larger(made: Made) { source = Source(app.gallery.file(made), made.video, made.width, made.height, made.frames, maxOf(1, made.fps), made) }
 
+    /** What somebody gave for the next one, while the first screen shows that. */
+    private fun given() {
+        val clip = film
+        val path = clip?.path ?: form.start ?: form.references.firstOrNull() ?: form.end
+        // Of a larger photo only a smaller copy is kept, and nobody wants to enlarge that.
+        if (path == null || clip == null && (form.given?.let { maxOf(it.width, it.height) } ?: 0) > Pictures.LONGEST) picking = true else larger { Sources.again(app, File(path), clip, name()) }
+    }
+
     /** A photo or video from the phone. */
-    fun larger(uri: Uri) = viewModelScope.launch {
+    fun larger(uri: Uri) = larger { Sources.open(app, uri, name()) }
+
+    private fun larger(open: () -> Source) = viewModelScope.launch {
         try {
-            source = withContext(Dispatchers.IO) { Sources.open(app, uri, name()) }
+            source = withContext(Dispatchers.IO) { open() }
         } catch (e: CantPlan) {
             message = e.message
         } catch (_: Exception) {
