@@ -111,6 +111,8 @@ data class Form(
     val given: Size? = null,
     /** Whether the result gets the shape of that picture. */
     val follow: Boolean = true,
+    /** A size that somebody typed. It goes before every shape. */
+    val size: Size? = null,
     /** The model that was used last for each of the modes. */
     val models: Map<Mode, String> = emptyMap(),
     /** What the model reads, once somebody has read or changed it. Any change of what it was made from takes it away. */
@@ -126,7 +128,9 @@ data class Form(
     val seen: String? = null,
 ) {
     /** What somebody wrote and chose to see in another form. The model and its settings stay. */
-    fun with(now: Form) = copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references, given = now.given, follow = now.follow, film = now.film, seen = now.seen)
+    fun with(now: Form) = copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references, given = now.given, follow = now.follow, size = now.size, film = now.film, seen = now.seen)
+    /** A picture that is changed keeps its own shape. */
+    fun typed(family: Family): Boolean = size != null && !(family.can("reference") && references.isNotEmpty()) && !family.changes
     /** What the written text depends on. */
     val source: List<Any?> get() = listOf(model, prompt, loras, start, end, references, film, seconds.takeIf { words != null })
     /** What the picture that was tried out depends on. The piece may still become longer or shorter. */
@@ -148,6 +152,14 @@ class Studio(application: Application) : AndroidViewModel(application) {
     var shown by mutableStateOf<Made?>(null)
     /** A result that is open over everything else. */
     var open by mutableStateOf<Made?>(null)
+    /** A picture or video that isn't a result, over the whole screen. */
+    var glass by mutableStateOf<Look?>(null)
+    /** How close the one on the whole screen is. */
+    val near = Near()
+    fun look(made: Made) { near.begin(spot(made.id), made.width.toFloat() / made.height); open = made }
+    fun look(one: Look) { near.begin(spot(one.path), one.ratio); glass = one }
+    /** Where a picture is on this screen. */
+    fun spot(id: String) = near.spots[screen.name + id]
     /** A mode that has no model yet. */
     var wanted by mutableStateOf<Mode?>(null)
     /** Somebody writes the next wish while something is drawn. */
@@ -177,6 +189,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         app.scope.launch {
             app.gallery.refresh()
             if (app.library.rescan(app.downloads::describe) > 0) app.refresh()
+            app.learn()
         }
         viewModelScope.launch {
             var last: String? = null
@@ -358,7 +371,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
             val new = shown?.takeIf { !form.edits && it.id != next.seen }
             val empty = next.film == null && next.references.isEmpty()
             if (new != null || empty) (new ?: result)?.takeIf { films || !it.video }?.let { return if (it.video) edit(it) else edit(app.gallery.file(it).path, Size(it.width, it.height)) }
-            if (empty) form.start?.let { return edit(it, form.given ?: Size(1, 1)) }
+            if (empty) form.start?.let { return edit(it, form.given ?: Pictures.size(it) ?: Size(1, 1)) }
             next.film?.takeIf { films }?.let { return edit(it) }
         }
         val next = best(mode) { !it.changes } ?: best(mode)
@@ -448,7 +461,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         Wish(
             family.id, model.file, prompt, negative, shape, quality, seconds.takeIf { it in family.seconds } ?: family.seconds.getOrNull(1) ?: 0,
             seed ?: Random.nextLong(0, Int.MAX_VALUE.toLong()), steps, cfg, strength,
-            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve, given.takeIf { follow && pictures.isNotEmpty() && !family.changes }, words ?: like?.words,
+            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve, given.takeIf { follow && pictures.isNotEmpty() && !family.changes }, size.takeIf { typed(family) }, words ?: like?.words,
             film = clip?.film, begin = clip?.begin ?: 0.0, length = clip?.length ?: 0.0, trial = trial && clip != null,
         )
     }
@@ -462,7 +475,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val family = family(model)
         val changes = (wanted ?: family?.mode) == Mode.EDIT
         val guide = if (changes) (if (film != null || family?.video == true) "edit-video" else "edit-picture") else Writing.guide(family?.guide, model, form.start != null)
-        val loras = form.loras.mapNotNull { use -> place.models.value.firstOrNull { it.file == use.file && it.family == family?.id }?.let { Writing.Known(it.title, it.triggers) to use.weight } }
+        val loras = form.loras.mapNotNull { use -> place.models.value.firstOrNull { it.file == use.file && it.family == family?.id }?.let { Writing.known(it) to use.weight } }
         val about = if (model == null || family == null) null else if (ours(model, family)) Writing.Known(family.title) else Writing.Known(model.title)
         return app.words.ask(Writing.goOn(guide, text, Writing.strong(loras), about), 14, sure = 0.06f)?.let { Writing.guess(it, text) }
     }
@@ -567,7 +580,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
     private fun given(role: String, path: String, size: Size): Form =
         when (role) {
             "start" -> form.copy(start = path, given = size, follow = true)
-            "end" -> form.copy(end = path, given = form.given.takeIf { form.start != null } ?: size)
+            "end" -> form.copy(end = path, given = form.given.takeIf { form.start != null } ?: size, follow = form.follow || form.start == null)
             else -> {
                 val spot = form.references.indexOf(instead)
                 instead = null
@@ -577,7 +590,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
         }
 
     fun leave(role: String, path: String) {
-        val left = when (role) { "start" -> form.copy(start = null); "end" -> form.copy(end = null); "source" -> form.copy(film = null); "first" -> form.copy(first = null); else -> form.copy(references = form.references - path) }
+        // Without the first picture, the last one decides the shape.
+        val left = when (role) { "start" -> form.copy(start = null, given = form.end?.let(Pictures::size) ?: form.given); "end" -> form.copy(end = null); "source" -> form.copy(film = null); "first" -> form.copy(first = null); else -> form.copy(references = form.references - path) }
         change(if (left.start == null && left.end == null && left.references.isEmpty()) left.copy(given = null, follow = true) else left)
     }
 
@@ -622,7 +636,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         change(
             Form(
                 wish.model, wish.prompt, wish.negative, wish.shape, wish.quality, wish.seconds, made.seed.takeIf { it >= 0 }, wish.steps, wish.cfg, wish.strength, wish.loras,
-                path("start"), path("end"), wish.pictures.filter { it.role == "reference" && File(it.path).isFile }.map { it.path }, given = wish.like, follow = wish.like != null, film = clip, first = first.takeIf { clip != null },
+                path("start"), path("end"), wish.pictures.filter { it.role == "reference" && File(it.path).isFile }.map { it.path }, given = wish.like, follow = wish.like != null, size = wish.size, film = clip, first = first.takeIf { clip != null },
                 models = form.models, edits = edits, other = side(!edits).copy(other = null),
             ),
         )

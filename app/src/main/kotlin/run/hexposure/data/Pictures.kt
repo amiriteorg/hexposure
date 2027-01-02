@@ -3,10 +3,13 @@ package run.hexposure.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.Shader
 import android.net.Uri
 import android.util.LruCache
 import kotlinx.coroutines.Dispatchers
@@ -36,7 +39,7 @@ class Pictures(context: Context, private val http: Http) {
     suspend fun load(source: String, width: Int): Bitmap? = ready(source, width) ?: withContext(Dispatchers.IO) {
         gate.withPermit {
             try {
-                ready(source, width) ?: (if (source.startsWith("https://")) remote(source, width) else decode(File(source).readBytes(), width))?.also { memory.put(key(source, width), it) }
+                ready(source, width) ?: (if (source.startsWith("https://")) remote(source, width) else decode(File(source).readBytes(), width))?.also { if (it.allocationByteCount < 24 * 1024 * 1024) memory.put(key(source, width), it) }  // A very large one would push all others out.
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -83,6 +86,8 @@ class Pictures(context: Context, private val http: Http) {
     companion object {
         const val LONGEST = 2048
 
+        fun size(path: String): Size? = BitmapFactory.Options().apply { inJustDecodeBounds = true }.also { BitmapFactory.decodeFile(path, it) }.let { o -> Size(o.outWidth, o.outHeight).takeIf { o.outWidth > 0 && o.outHeight > 0 } }
+
         /** Opens a photo upright and not larger than the models can use. `tell` hears how large it really is. */
         fun open(context: Context, uri: Uri, longest: Int = LONGEST, tell: (Size) -> Unit = {}): Bitmap =
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
@@ -92,8 +97,12 @@ class Pictures(context: Context, private val http: Http) {
                 if (scale < 1) decoder.setTargetSize((info.size.width * scale).roundToInt(), (info.size.height * scale).roundToInt())
             }.let { if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false) }
 
-        /** Cuts the middle out of a picture so that it has exactly the size the model works with. */
-        fun fit(from: File, width: Int, height: Int, to: File): File {
+        /**
+         * Makes a picture exactly as large as the result will be. A model that has to draw a little more sees the edges go on there like in a mirror, so nothing of
+         * the picture is cut off.
+         */
+        fun fit(from: File, size: Size, drawn: Size, to: File): File {
+            val (width, height) = size
             val source = BitmapFactory.decodeFile(from.path) ?: throw java.io.IOException("The picture could not be read.")
             val scale = max(width.toDouble() / source.width, height.toDouble() / source.height)
             val w = (width / scale).roundToInt().coerceIn(1, source.width)
@@ -105,8 +114,13 @@ class Pictures(context: Context, private val http: Http) {
                 drawColor(android.graphics.Color.WHITE)
                 drawBitmap(shrink(source, w, width), rect(source, w, width, x, y, h), Rect(0, 0, width, height), Paint(Paint.FILTER_BITMAP_FLAG))
             }
+            val whole = if (drawn == size) out else Bitmap.createBitmap(drawn.width, drawn.height, Bitmap.Config.ARGB_8888).also { all ->
+                val edges = BitmapShader(out, Shader.TileMode.MIRROR, Shader.TileMode.MIRROR)
+                edges.setLocalMatrix(Matrix().apply { setTranslate(((drawn.width - width) / 2).toFloat(), ((drawn.height - height) / 2).toFloat()) })
+                Canvas(all).drawPaint(Paint().apply { shader = edges })
+            }
             to.parentFile?.mkdirs()
-            to.outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            to.outputStream().use { whole.compress(Bitmap.CompressFormat.PNG, 100, it) }
             return to
         }
 

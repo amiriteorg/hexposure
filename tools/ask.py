@@ -123,6 +123,10 @@ def make(station, family, args):
     wide, high = map(int, args.shape.split(":"))
     step, ratio = family["recipe"]["sizeStep"], wide / high
     width, height = (max(step, round(v / step) * step) for v in (math.sqrt(quality["pixels"] * ratio), math.sqrt(quality["pixels"] / ratio)))
+    cut = None
+    if args.size:
+        cut = dict(zip(("width", "height"), map(int, args.size.split("x"))))
+        width, height = (math.ceil(side / step) * step for side in cut.values())
     fps, video = family["recipe"].get("fps", 24), family["makes"] == "video"
     frames = round(args.seconds * fps / family["recipe"]["frameStep"]) * family["recipe"]["frameStep"] + 1 if video else 1
     wish_more = {}
@@ -141,7 +145,7 @@ def make(station, family, args):
     wish = {"family": family["id"], "model": model["file"], "prompt": args.words, "negative": args.negative, "quality": quality["id"], "seed": args.seed, "steps": args.steps, "loras": loras, "improve": args.improve, **wish_more}
     job = {
         "title": args.words[:60], "video": video, "width": width, "height": height, "frames": frames, "fps": fps, "family": family["id"], "model": model["title"],
-        "pictures": pictures, "wish": wish, **({"graph": graph} if graph else {}),
+        "pictures": pictures, "wish": wish, **({"graph": graph} if graph else {}), **({"cut": cut} if cut else {}),
     }
     if args.only_words:
         with station.ask("POST", "/v1/words", {"id": "words", "from": "terminal", "expected": 0, **job}, wait=180) as reply:
@@ -220,7 +224,7 @@ def main():
     one = what.add_parser("make")
     one.add_argument("family")
     one.add_argument("words")
-    for name, value in (("quality", "good"), ("shape", "16:9"), ("negative", ""), ("out", "out/station"), ("model", None), ("start", None), ("end", None), ("graph", None), ("video", None)):
+    for name, value in (("quality", "good"), ("shape", "16:9"), ("negative", ""), ("out", "out/station"), ("model", None), ("start", None), ("end", None), ("graph", None), ("video", None), ("size", None)):
         one.add_argument("--" + name, default=value)
     for name, value in (("seconds", 5), ("seed", 7), ("steps", None)):
         one.add_argument("--" + name, type=int, default=value)

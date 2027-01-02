@@ -66,19 +66,60 @@ class PlanTest {
         assertEquals(null, planner.plan(wish("zimage"), onePlus15.copy(npu = null)).open("backend"))
     }
 
-    @Test fun everyFamilyHasGoodSizes() {
-        for (family in catalogue.families) for (quality in family.qualities) for (shape in Shape.entries) {
-            val size = planner.size(family, quality, shape)
-            val step = family.recipe.sizeStep
-            assertTrue("${family.id} $size", size.width % step == 0 && size.height % step == 0)
+    @Test fun everyFamilyHasGoodSizes() = goodSizes(catalogue, planner)
+
+    /** What comes out has exactly the shape that somebody chose, and what the model draws for it is hardly larger. */
+    private fun goodSizes(list: Catalogue, outline: Outline) {
+        for (family in list.families.filter { !it.changes && !it.larger }) for (quality in family.qualities) for (shape in Shape.entries) {
+            val (size, drawn) = outline.frame(family, quality, shape)
+            val step = family.recipe.run { secondPass?.takeIf { quality.secondPass }?.sizeStep(sizeStep) ?: sizeStep }
+            val name = "${family.id} ${quality.id} ${shape.title} ${size.width}x${size.height} of ${drawn.width}x${drawn.height}"
+            assertTrue(name, drawn.width % step == 0 && drawn.height % step == 0)
             family.recipe.secondPass?.takeIf { quality.secondPass }?.let { second ->
-                for (side in listOf(size.width, size.height)) {
-                    assertTrue("${family.id} $size", second.before(side) % step == 0 && second.before(side) * second.scale == side.toDouble())
-                }
+                for (side in listOf(drawn.width, drawn.height)) assertTrue(name, second.before(side) % family.recipe.sizeStep == 0 && second.before(side) * second.scale == side.toDouble())
             }
-            val off = (size.width.toLong() * size.height).toDouble() / quality.pixels
-            assertTrue("${family.id} ${quality.id} $shape $size", off in 0.8..1.25)
+            assertTrue(name, drawn.width.toDouble() * drawn.height / quality.pixels in 0.75..1.25)
+            if (family.can("reference")) { assertEquals(name, size, drawn); continue }
+            assertEquals(name, 0, size.width * shape.down - size.height * shape.across)
+            assertTrue(name, size.width % 2 == 0 && size.height % 2 == 0)
+            assertTrue(name, drawn.width - size.width in 0 until step && drawn.height - size.height in 0 until step)
+            assertTrue(name, size.width.toDouble() * size.height / (drawn.width * drawn.height) > 0.88)
         }
+    }
+
+    @Test fun drawsSizesThatPeopleKnow() {
+        val outline = Outline(station, Listed(emptyList()))
+        fun size(family: String, quality: String, shape: Shape) = station.family(family)!!.let { f -> outline.frame(f, f.qualities.first { it.id == quality }, shape) }
+        assertEquals(Frame(Size(1920, 1080), Size(1920, 1088)), size("ltx25", "most", Shape.WIDE))
+        assertEquals(Frame(Size(1080, 1920), Size(1088, 1920)), size("ltx25", "most", Shape.TALL))
+        assertEquals(Frame(Size(1280, 720)), size("wan14b", "best", Shape.WIDE))
+        assertEquals(Size(1024, 1024), size("zimage", "good", Shape.SQUARE).size)
+        assertEquals(Size(1280, 720), size("ltx25", "best", Shape.WIDE).size)
+    }
+
+    /** Somebody types a size. It comes out like that, and where that is unwise, the app says so. */
+    @Test fun drawsTheSizeThatSomebodyTypes() {
+        val outline = Outline(station, Listed(emptyList()))
+        val image = station.family("zimage")!!
+        fun fit(width: Int, height: Int) = outline.fit(Size(width, height))
+        assertEquals(Size(1000, 700), fit(1000, 700))
+        assertEquals(Frame(Size(1000, 700), Size(1008, 704)), outline.frame(image, image.qualities.first(), Shape.SQUARE, own = Size(1000, 700)))
+        assertEquals(Size(1000, 700), fit(1001, 701))
+        assertEquals(Size(1500, 432), fit(1500, 432))
+        // Only what no file or computer could take becomes another one.
+        assertEquals(Size(64, 64), fit(0, 1))
+        for ((wide, tall) in listOf(8000 to 6000, 6000 to 8000, 99999 to 300, 4032 to 4032)) for (family in station.families.filter { !it.changes && !it.larger }) {
+            val (size, drawn) = outline.frame(family, family.qualities.last(), Shape.SQUARE, own = Size(wide, tall))
+            assertTrue("$wide x $tall becomes $size of $drawn", drawn.width <= 4096 && drawn.height <= 4096 && drawn.width * drawn.height <= 4_500_000 && size.width % 2 == 0 && size.height % 2 == 0)
+        }
+        assertEquals(4.0 / 3, fit(8000, 6000).ratio, 0.01)
+        assertEquals(null, outline.risk(image, Size(1000, 700)))
+        assertTrue("larger" in outline.risk(image, Size(2300, 1700))!! && "strips" in outline.risk(image, Size(1800, 500))!! && "small" in outline.risk(image, Size(256, 256))!!)
+        assertEquals("good", outline.near(image, Size(1000, 1000)).id)
+        val here = listOf(Installed("a/z.safetensors", "Z", Kind.MODEL, "diffusion", "zimage")) + image.parts.map { Library.item(image, it) }
+        val plan = Outline(station, Listed(here)).order(Wish("zimage", "a/z.safetensors", "A fox", size = Size(1000, 700)))
+        assertEquals(listOf(1008, 704), listOf(plan.width, plan.height))
+        assertEquals(Size(1000, 700), plan.size)
     }
 
     /** The engine rounds other sizes up, and then the result isn't what the app promised. */
@@ -90,7 +131,7 @@ class PlanTest {
     /** A clip of 544 x 736 came out of a real phone with a line down the middle, because the decoder ran out of memory. */
     @Test fun leavesMemoryForTheDecoder() {
         val wan = planner.plan(wish("wan5b").copy(shape = Shape.PORTRAIT), onePlus15)
-        assertEquals(544 to 736, wan.width to wan.height)
+        assertEquals(Frame(Size(528, 704), Size(544, 704)), Frame(wan.size, Size(wan.width, wan.height)))
         assertEquals(listOf("1"), wan.run("vae_temporal_tiling"))
         assertEquals(listOf("temporal_tile_frames=2"), wan.run("vae_tiling_args"))
         assertTrue(wan.run("vae_tiling").isEmpty())
@@ -127,13 +168,13 @@ class PlanTest {
     @Test fun plansKandinsky() {
         fun words(text: String) = planner.plan(wish("kandinsky6").copy(prompt = text), onePlus15).run("prompt").single()
         val plan = planner.plan(wish("kandinsky6", "quick").copy(seconds = 3), onePlus15)
-        assertEquals(Triple(544, 304, 73), Triple(plan.width, plan.height, plan.frames))
+        assertEquals(Triple(512, 288, 73), Triple(plan.width, plan.height, plan.frames))
         assertEquals(listOf("6"), plan.run("steps")); assertEquals(6, plan.steps)
         assertTrue(plan.run("hires").isEmpty()); assertEquals(0, plan.secondSteps)
         // Good: small first, then half as large again. Kandinsky has no file of its own that enlarges.
         val good = planner.plan(wish("kandinsky6", "good"), onePlus15)
-        assertEquals(816 to 432, good.width to good.height)
-        assertEquals(listOf("544", "288"), good.run("width") + good.run("height"))
+        assertEquals(768 to 432, good.width to good.height)
+        assertEquals(listOf("512", "288"), good.run("width") + good.run("height"))
         assertEquals(listOf("1", "1.5"), good.run("hires") + good.run("hires_scale"))
         assertTrue(good.run("hires_model").isEmpty())
         assertEquals(5 to 2, good.steps to good.secondSteps)
@@ -276,7 +317,8 @@ class PlanTest {
         val outline = Outline(station, Listed(here))
         val wish = Wish("ltx25", here.last().file, "A fox", shape = Shape.WIDE, quality = "best")
         val plan = outline.order(wish)
-        assertEquals(listOf(1280, 704, 121, 24, 8), listOf(plan.width, plan.height, plan.frames, plan.fps, plan.steps))
+        assertEquals(listOf(1280, 768, 121, 24, 8), listOf(plan.width, plan.height, plan.frames, plan.fps, plan.steps))
+        assertEquals(Size(1280, 720), plan.size)
         assertEquals("ltx25-4bit", video.variants.first { 12.9 >= it.ram }.id)
         assertEquals("Second pass is missing. Open Models and finish the download.", assertThrows(CantPlan::class.java) { Outline(station, Listed(here.filter { it.role != "hires_model" })).order(wish) }.message)
         assertEquals("The model is no longer there.", assertThrows(CantPlan::class.java) { outline.order(wish.copy(model = "x")) }.message)
@@ -286,31 +328,24 @@ class PlanTest {
 
     @Test fun everyFamilyOfTheComputerHasGoodSizes() {
         val outline = Outline(station, Listed(emptyList()))
-        for (family in station.families) for (quality in family.qualities) for (shape in Shape.entries) {
-            val size = outline.size(family, quality, shape)
-            assertTrue("${family.id} $size", size.width % family.recipe.sizeStep == 0 && size.height % family.recipe.sizeStep == 0)
-            assertTrue("${family.id} ${quality.id} $shape $size", (size.width.toLong() * size.height).toDouble() / quality.pixels in 0.75..1.3)
-        }
+        goodSizes(station, outline)
         for (family in station.families.filter { it.video }) for (seconds in family.seconds) assertEquals(1, outline.frames(family, seconds) % family.recipe.frameStep)
     }
 
-    /** A photo that somebody gives keeps its shape. Before, it was cut to the nearest of five. */
+    /** What begins with a photo keeps all of it. Before, up to a twentieth was cut off, and before that it was cut to the nearest of five shapes. */
     @Test fun takesTheShapeOfAGivenPicture() {
-        val photos = listOf(Size(4032, 3024), Size(3024, 4032), Size(6000, 4000), Size(1080, 2400), Size(1920, 1080), Size(2048, 870), Size(1080, 1350), Size(777, 777), Size(1000, 999))
-        for ((list, step) in listOf<Pair<Catalogue, (Family, Quality) -> Int>>(
-            station to { family, _ -> family.recipe.sizeStep },
-            catalogue to { family, quality -> family.recipe.run { secondPass?.takeIf { quality.secondPass }?.sizeStep(sizeStep) ?: sizeStep } },
-        )) for (family in list.families) for (quality in family.qualities) for (photo in photos) {
-            val size = Outline(list, Listed(emptyList())).size(family, quality, Shape.SQUARE, photo)
-            val one = step(family, quality)
-            assertTrue("${family.id} $size", size.width % one == 0 && size.height % one == 0)
-            assertTrue("${family.id} ${quality.id} $photo $size", size.width.toDouble() * size.height / quality.pixels in 0.72..1.3)
-            // At most a narrow strip is cut off, half a step on each side.
+        val photos = listOf(Size(4032, 3024), Size(3024, 4032), Size(6000, 4000), Size(1080, 2400), Size(1920, 1080), Size(2048, 870), Size(1080, 1350), Size(777, 777), Size(1000, 999), Size(1179, 2556), Size(613, 411))
+        for (list in listOf(station, catalogue)) for (family in list.families.filter { !it.changes && !it.larger }) for (quality in family.qualities) for (photo in photos) {
+            val (size, drawn) = Outline(list, Listed(emptyList())).frame(family, quality, Shape.SQUARE, photo)
+            val step = family.recipe.sizeStep
+            val name = "${family.id} ${quality.id} ${photo.width}x${photo.height}: ${size.width}x${size.height} of ${drawn.width}x${drawn.height}"
+            assertTrue(name, drawn.width % step == 0 && drawn.height % step == 0 && drawn.width >= size.width && drawn.height >= size.height)
+            assertTrue(name, drawn.width.toDouble() * drawn.height / quality.pixels in 0.72..1.3)
             val cut = kotlin.math.abs(kotlin.math.ln(size.ratio / photo.ratio))
-            assertTrue("${family.id} ${quality.id} $photo $size cuts $cut", cut < if (one >= 64) 0.075 else 0.03)
+            assertTrue("$name cuts $cut", cut < if (!family.can("reference")) 0.0061 else if (step >= 64) 0.075 else 0.03)
         }
-        val edit = station.family("qwenedit")!!
-        fun shaped(photo: Size) = Outline(station, Listed(emptyList())).size(edit, edit.qualities.first(), Shape.SQUARE, photo)
+        val image = station.family("zimage")!!
+        fun shaped(photo: Size) = Outline(station, Listed(emptyList())).size(image, image.qualities.first { it.id == "good" }, Shape.SQUARE, photo)
         assertEquals(Size(1248, 832), shaped(Size(6000, 4000)))
         assertEquals(Size(1024, 1024), shaped(Size(1000, 999)))
         // A strip that is longer than anything the models saw is cut.

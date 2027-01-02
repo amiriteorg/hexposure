@@ -9,6 +9,14 @@ import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 
+/** The middle of a picture, without the edges that the model only drew because of its steps. */
+internal fun middle(rgb: ByteArray, width: Int, height: Int, w: Int, h: Int): ByteArray {
+    val out = ByteArray(w * h * 3)
+    val (x, y) = (width - w) / 2 to (height - h) / 2
+    for (row in 0 until h) System.arraycopy(rgb, ((y + row) * width + x) * 3, out, row * w * 3, w * 3)
+    return out
+}
+
 /** Turns RGB frames and sound into an MP4 file with H.264 and AAC, using the phone's own coder. */
 class VideoWriter(private val width: Int, private val height: Int, private val fps: Int) {
     private class Piece(val bytes: ByteArray, val time: Long, val flags: Int)

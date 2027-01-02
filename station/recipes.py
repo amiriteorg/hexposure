@@ -55,6 +55,8 @@ class Job:
         wish = ask.get("wish") or {}  # There is none for a photo that somebody took.
         self.id, self.video = ask["id"], ask["video"]
         self.width, self.height, self.frames, self.fps = ask["width"], ask["height"], ask["frames"], ask["fps"]
+        # The model draws in steps. This is what is left of it in the end, as (width, height).
+        self.cut = (ask["cut"]["width"], ask["cut"]["height"]) if ask.get("cut") else None
         self.prompt, self.negative = text or (wish.get("prompt") or "").strip(), (wish.get("negative") or "").strip() or avoid
         self.seed, self.strength = wish.get("seed", 0) % 2**63, wish.get("strength", 0.6)
         self.recipe = family["recipe"]
@@ -131,11 +133,20 @@ def picture(g, job, name):
     return g.add("LoadImage", image=name)
 
 
+def middle(g, job, images):
+    """Cuts the edges off that the model only drew because of its steps."""
+    if not job.cut or job.cut == (job.width, job.height):
+        return images
+    (width, height), (x, y) = job.cut, ((job.width - job.cut[0]) // 2, (job.height - job.cut[1]) // 2)
+    return g.add("ImageCropV2", "DECODING", image=images, crop_region=dict(x=x, y=y, width=width, height=height))[0]
+
+
 def save_picture(g, job, image):
-    g.add("SaveImage", "SAVING", images=image, filename_prefix=job.id)
+    g.add("SaveImage", "SAVING", images=middle(g, job, image), filename_prefix=job.id)
 
 
 def save_video(g, job, images, fps, audio=None):
+    images = middle(g, job, images)
     video = g.add("CreateVideo", "SAVING", images=images, fps=float(fps), audio=audio)
     g.add(
         "SaveVideo", "SAVING", video=video[0], filename_prefix=job.id, format="mp4", format__codec="h264",
@@ -211,11 +222,9 @@ def ltx25(g, job):
     # LTX-2.5 has two decoders. Its makers' new one is a small diffusion model. The ordinary one is sharper, and five to ten times as fast
     # on a card with 12 GB. It cuts the time itself, and cutting the picture too doesn't make it faster.
     images = g.add("VAEDecode", "DECODING", samples=drawn, vae=vae[0])
-    if 1088 in (job.width, job.height):
-        # It draws in steps of 32. Full HD has 1080 lines, and the first two of the 1088 are often wrong.
-        wide = job.height == 1088
-        cut = dict(x=0, y=4, width=job.width, height=1080) if wide else dict(x=4, y=0, width=1080, height=job.height)
-        images = g.add("ImageCropV2", "DECODING", image=images[0], crop_region=cut)
+    if 1088 in (job.width, job.height) and not job.cut:
+        # Full HD has 1080 lines. Newer apps say that themselves.
+        job.cut = (job.width, 1080) if job.height == 1088 else (1080, job.height)
     save_video(g, job, images[0], job.fps, g.add("LTXVAudioVAEDecode", "DECODING", samples=heard, audio_vae=sound[0])[0])
 
 

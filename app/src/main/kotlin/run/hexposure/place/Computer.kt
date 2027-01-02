@@ -89,6 +89,8 @@ private data class OrderPicture(val role: String, val sha: String)
 private data class Order(
     val id: String, val from: String, val title: String, val video: Boolean, val width: Int, val height: Int, val frames: Int, val fps: Int, val family: String, val model: String,
     val expected: Double, val pictures: List<OrderPicture>, val wish: Wish?,
+    /** What is left of it in the end, where the model has to draw a little more. */
+    val cut: Size? = null,
 )
 
 @Serializable
@@ -407,10 +409,10 @@ class Computer(
                 return@map OrderPicture(given.role, give(from, true, tell))
             }
             if (!from.isFile) throw CantPlan("One of the pictures is gone. Choose it again.")
-            val ready = if (given.role == "reference") from else Pictures.fit(from, plan.width, plan.height, File(folder, "send.png"))
+            val ready = if (given.role == "reference") from else Pictures.fit(from, plan.size, Size(plan.width, plan.height), File(folder, "send.png"))
             OrderPicture(given.role, give(ready, false))
         }
-        return Order(id, device, title(wish), family.video && !wish.trial, plan.width, plan.height, plan.frames, plan.fps, family.id, model.title, plan.seconds, pictures, wish)
+        return Order(id, device, title(wish), family.video && !wish.trial, plan.width, plan.height, plan.frames, plan.fps, family.id, model.title, plan.seconds, pictures, wish, plan.size.takeIf { it != Size(plan.width, plan.height) })
     }
 
     /** Draws something finished again. What the computer made itself is often still there, so nothing has to go back. */
@@ -528,7 +530,7 @@ class Computer(
 
     companion object {
         /** The station that this app was made for. */
-        const val NEEDS = "0.3.4"
+        const val NEEDS = "0.3.8"
         private val IDS = SetSerializer(String.serializer())
 
         /** Asks a computer who it is, before the user adds it. */

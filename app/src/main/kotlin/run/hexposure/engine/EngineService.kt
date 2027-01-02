@@ -355,7 +355,11 @@ class EngineService : Service() {
             if (job.video && samples.isNotEmpty()) sound = Sound(rate, channels, samples)
         }
 
-        override fun onFrame(index: Int, count: Int, width: Int, height: Int, rgb: ByteArray) = guard {
+        override fun onFrame(index: Int, count: Int, width: Int, height: Int, rgb: ByteArray) =
+            if (job.width !in 2 until width && job.height !in 2 until height) keep(index, count, width, height, rgb)
+            else minOf(job.width, width).let { w -> minOf(job.height, height).let { h -> keep(index, count, w, h, middle(rgb, width, height, w, h)) } }
+
+        private fun keep(index: Int, count: Int, width: Int, height: Int, rgb: ByteArray) = guard {
             if (now.stage != Stage.SAVING) set { it.copy(stage = Stage.SAVING, step = 0, steps = 0) }
             this.count = count
             this.width = width

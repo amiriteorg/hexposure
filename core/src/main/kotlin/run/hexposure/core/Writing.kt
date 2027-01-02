@@ -11,6 +11,9 @@ object Writing {
     /** What is known about a model or a LoRA. */
     data class Known(val title: String, val words: List<String> = emptyList(), val tags: List<String> = emptyList(), val about: String = "", val examples: List<String> = emptyList())
 
+    /** The words that the site lists for a file count for more than those in the text of its page. */
+    fun known(item: Installed): Known = item.lore.let { Known(item.title, Lore.tidy(item.triggers).ifEmpty { it?.words.orEmpty() }, it?.tags.orEmpty(), it?.about.orEmpty(), it?.examples.orEmpty()) }
+
     private val LISTS = setOf("tags", "pony", "sdxl")
     private val PICTURES = setOf("ltx", "wan")
     private val MOST = mapOf("tags" to 700, "pony" to 800, "sdxl" to 500, "edit-video" to 1600, "edit-picture" to 900, "ltx" to 2400, "ltx-picture" to 2400)

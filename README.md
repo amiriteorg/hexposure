@@ -16,7 +16,7 @@ computer. Nothing you write or make goes to anybody else.
   filmed. Videos need the computer, and can be up to 20 seconds long.
 - **Your words, written out for each model.** Every model learned from another kind of text. Write one sentence, and a language model on your computer turns it into
   what the chosen model and LoRAs understand best. You can read it, change it, or switch it off.
-- **The shape of your photo**: a picture that you give keeps its shape, and the app says which size comes out.
+- **Exact sizes**: ten shapes from 9:16 to 21:9, each with the size that comes out, or a width and height of your own. What begins with your photo keeps its shape, and nothing of it is cut off.
 - **Larger and sharper**: a finished picture becomes up to 8K, a video up to 4K, and so do your own photos and videos. This needs
   the computer. Smaller pictures also work on the phone alone.
 - **Models and LoRAs** straight from Hugging Face, Civitai and Civitai Red. The app reads the start of each file before

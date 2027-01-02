@@ -8,12 +8,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import run.hexposure.core.Catalogue
 import run.hexposure.core.Civitai
 import run.hexposure.core.Hub
 import run.hexposure.core.HuggingFace
 import run.hexposure.core.Installed
+import run.hexposure.core.Kind
 import run.hexposure.core.Library
+import run.hexposure.core.Lore
 import run.hexposure.core.Phone
 import run.hexposure.core.Planner
 import run.hexposure.core.Site
@@ -44,11 +47,28 @@ class App : Application() {
     val engine by lazy { EngineLink(this) }
     /** The small language model on this phone. It also helps with wishes that a computer draws. */
     val words by lazy { WordsLink(this, scope) { catalogue.writer?.let { library.of(it.file) }?.let { File(library.folder, it.file) }?.takeIf { it.isFile } } }
-    val downloads by lazy { Downloads(this, scope, library, catalogue, http) { refresh() } }
+    val downloads by lazy { Downloads(this, scope, library, catalogue, http) { refresh(); learn() } }
 
     private val _models by lazy { MutableStateFlow(library.all()) }
     val models: StateFlow<List<Installed>> get() = _models
     fun refresh() { _models.value = library.all() }
+
+    private val learning = Mutex()
+
+    /** Reads once what the page of each LoRA says, for the small language model. Without that there is nothing to read it for. */
+    fun learn() = scope.launch(Dispatchers.IO) {
+        if (!words.ready || !learning.tryLock()) return@launch
+        try {
+            for (item in library.all()) if ((item.kind == Kind.LORA || item.kind == Kind.MODEL) && (item.lore?.way ?: 0) < Lore.WAY) {
+                // A site that doesn't answer is asked again when the app opens the next time.
+                val lore = try { Lore.ask(http, item) } catch (_: java.io.IOException) { null } ?: continue
+                library.tell(item.file, lore)
+            }
+            refresh()
+        } finally {
+            learning.unlock()
+        }
+    }
 
     fun hub(site: Site, catalogue: Catalogue): Hub = if (site == Site.HUGGING_FACE) HuggingFace(http, catalogue) else Civitai(http, catalogue, site)
 

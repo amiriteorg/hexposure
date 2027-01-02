@@ -21,7 +21,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
@@ -61,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -70,6 +70,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.IOException
 import kotlin.math.max
@@ -84,6 +85,7 @@ import run.hexposure.ui.AskToStay
 import run.hexposure.ui.Bar
 import run.hexposure.ui.CreateScreen
 import run.hexposure.ui.GalleryScreen
+import run.hexposure.ui.Glass
 import run.hexposure.ui.GravenTheme
 import run.hexposure.ui.Icons
 import run.hexposure.ui.Ink
@@ -163,7 +165,7 @@ private fun Frame(studio: Studio) {
     val make = studio.screen == Screen.CREATE
     val ground by animateColorAsState(if (make) studio.tint else Ink.ground, tween(if (make) 700 else 200), label = "ground")
     CompositionLocalProvider(LocalGround provides ground) {
-        Surface(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }, color = ground, contentColor = Ink.text) {
+        Surface(Modifier.fillMaxSize().onSizeChanged { studio.near.room = it.toSize() }.semantics { testTagsAsResourceId = true }, color = ground, contentColor = Ink.text) {
             val tabs = rememberSaveableStateHolder()
             Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -182,12 +184,8 @@ private fun Frame(studio: Studio) {
                 if (WindowInsets.ime.getBottom(LocalDensity.current) == 0) Working(studio)
                 Dock(studio)
             }
-            AnimatedVisibility(studio.open != null, enter = fadeIn(tween(160)) + scaleIn(tween(200), 0.97f), exit = fadeOut(tween(120))) {
-                // While it goes away it still shows what it showed.
-                val made = remember { mutableStateOf(studio.open) }
-                studio.open?.let { made.value = it }
-                made.value?.let { Viewer(studio, it) }
-            }
+            studio.open?.let { Viewer(studio, it) }
+            studio.glass?.let { Glass(studio, it) }
             Box(Modifier.fillMaxSize().statusBarsPadding(), Alignment.TopCenter) {
                 val text = studio.message
                 var last by remember { mutableStateOf("") }
@@ -204,7 +202,7 @@ private fun Frame(studio: Studio) {
         AskToStay(studio)
         Larger(studio)
         studio.offer?.let { AddComputer(studio, it) { studio.offer = null } }
-        BackHandler(!make && studio.open == null) { studio.screen = Screen.CREATE }
+        BackHandler(!make && studio.open == null && studio.glass == null) { studio.screen = Screen.CREATE }
     }
 }
 
@@ -221,20 +219,20 @@ private fun Dock(studio: Studio) {
     val job = watch.job?.takeIf { !it.over }
     Column(Modifier.fillMaxWidth()) {
         if (here != Screen.CREATE) Line()
-        Row(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp).fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 6.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+        Row(Modifier.align(Alignment.CenterHorizontally).widthIn(max = 480.dp).fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Side(here == Screen.GALLERY, "Gallery", { studio.screen = if (here == Screen.GALLERY) Screen.CREATE else Screen.GALLERY }) {
                 val last = items.firstOrNull()
-                if (last == null) Icon(Icons.gallery, null, Modifier.size(26.dp), Ink.text) else Crossfade(studio.app.gallery.small(last).path, Modifier.size(48.dp).clip(RoundedCornerShape(11.dp)), tween(300), "last") { Photo(it, Modifier.fillMaxSize(), 200) }
+                if (last == null) Icon(Icons.gallery, null, Modifier.size(24.dp), Ink.text) else Crossfade(studio.app.gallery.small(last).path, Modifier.size(40.dp).clip(RoundedCornerShape(9.dp)), tween(300), "last") { Photo(it, Modifier.fillMaxSize(), 200) }
             }
             Stone(
                 watch, if (here != Screen.CREATE) "Back to what you make" else if (job != null && !studio.composing) "Write the next one" else if (job != null) "Add it to the queue" else "Make it",
                 reach != Computer.Reach.AWAY || here != Screen.CREATE,
             ) { focus.clearFocus(); studio.press() }
-            if (job != null && here == Screen.CREATE && job.stage != Stage.FETCHING) Side(false, "Stop", studio::stop) { Icon(Icons.close, null, Modifier.size(26.dp), Ink.text) }
+            if (job != null && here == Screen.CREATE && job.stage != Stage.FETCHING) Side(false, "Stop", studio::stop) { Icon(Icons.close, null, Modifier.size(24.dp), Ink.text) }
             else {
                 val part = downloading(studio)
                 Side(here == Screen.MODELS, if (part == null) "Models" else "Models, ${(part * 100).toInt()} percent downloaded", { studio.screen = if (here == Screen.MODELS) Screen.CREATE else Screen.MODELS }) {
-                    Icon(Icons.models, null, Modifier.size(26.dp), Ink.text)
+                    Icon(Icons.models, null, Modifier.size(24.dp), Ink.text)
                     if (part != null) Bar(part, Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).width(28.dp).clip(RoundedCornerShape(1.dp)), 2.5.dp)
                 }
             }
@@ -244,6 +242,6 @@ private fun Dock(studio: Studio) {
 
 @Composable
 private fun Side(on: Boolean, label: String, onClick: () -> Unit, content: @Composable BoxScope.() -> Unit) = Box(
-    Modifier.size(56.dp).clip(RoundedCornerShape(14.dp)).then(if (on) Modifier.border(1.5.dp, Ink.light, RoundedCornerShape(14.dp)) else Modifier)
+    Modifier.size(50.dp).clip(RoundedCornerShape(13.dp)).then(if (on) Modifier.border(1.5.dp, Ink.light, RoundedCornerShape(13.dp)) else Modifier)
         .selectable(on, role = Role.Tab, onClick = onClick).semantics { contentDescription = label }, Alignment.Center, content = content,
 )

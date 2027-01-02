@@ -9,6 +9,7 @@ import run.hexposure.core.Installed
 import run.hexposure.core.Part
 import run.hexposure.core.Plan
 import run.hexposure.core.Variant
+import run.hexposure.core.Size
 import run.hexposure.core.Wish
 import run.hexposure.core.Writer
 import run.hexposure.core.Writing
@@ -43,11 +44,11 @@ class PhonePlace(private val app: App) : Place {
             val from = File(given.path)
             if (!from.isFile) throw CantPlan("One of the pictures is gone. Choose it again.")
             if (role == Native.REFERENCE) JobPicture(role, from.path)
-            else JobPicture(role, Pictures.fit(from, plan.width, plan.height, File(app.cacheDir, "jobs/$id-$i.png")).path)
+            else JobPicture(role, Pictures.fit(from, plan.size, Size(plan.width, plan.height), File(app.cacheDir, "jobs/$id-$i.png")).path)
         }
         app.engine.add(
             Job(
-                id, title(wish), family.video, File(app.gallery.folder, id).path, plan.open, plan.run, plan.width, plan.height, plan.fps,
+                id, title(wish), family.video, File(app.gallery.folder, id).path, plan.open, plan.run, plan.size.width, plan.size.height, plan.fps,
                 plan.steps, plan.secondSteps, pictures, null, wish, model.title, family.id, plan.seconds, words,
             ),
         )
@@ -59,12 +60,12 @@ class PhonePlace(private val app: App) : Place {
         if (!wish.improve || !family.can("improve") || plain.isEmpty() || !app.words.ready) return null
         val roles = wish.pictures.map { it.role }
         val guide = if ("reference" in roles) "edit-picture" else Writing.guide(family.guide, model, "start" in roles)
-        val loras = Writing.strong(wish.loras.mapNotNull { use -> app.library.all().firstOrNull { it.file == use.file }?.let { Writing.Known(it.title, it.triggers) to use.weight } })
+        val loras = Writing.strong(wish.loras.mapNotNull { use -> app.library.all().firstOrNull { it.file == use.file }?.let { Writing.known(it) to use.weight } })
         if (Writing.long(plain, guide)) return Writing.start(plain, loras, guide)
         val ours = family.variants.any { app.library.of(it.file)?.file == model.file }
-        val about = if (ours) Writing.Known(family.title) else Writing.Known(model.title, model.triggers)
+        val about = if (ours) Writing.Known(family.title) else Writing.known(model)
         val pictures = when { "reference" in roles -> "the picture, which you can't see"; "start" in roles -> "the first picture of the video is given"; else -> "" }
-        val question = Writing.write(guide, Writing.user(plain, loras, wish.seconds.toDouble().takeIf { family.video }, wish.like?.shape ?: wish.shape.title, pictures, about))
+        val question = Writing.write(guide, Writing.user(plain, loras, wish.seconds.toDouble().takeIf { family.video }, wish.shaped, pictures, about))
         val said = app.words.ask(question, 420, 0.5f, wish.again, seen = seen?.let { show -> { show(Writing.clean(it)) } }) ?: return null
         return Writing.finish(said, plain, loras, guide)
     }

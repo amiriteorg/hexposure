@@ -14,6 +14,7 @@ data class Job(
     val out: String,
     val open: List<String> = emptyList(),
     val run: List<String> = emptyList(),
+    /** How large the result is. The engine draws a little more where it has to, and the edges are cut off. */
     val width: Int = 0,
     val height: Int = 0,
     val fps: Int = 24,

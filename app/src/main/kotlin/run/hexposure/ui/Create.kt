@@ -81,6 +81,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -175,7 +176,7 @@ fun CreateScreen(studio: Studio) {
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val head = with(density) { WindowInsets.statusBars.getTop(this).toDp() } + 64.dp
+        val head = with(density) { WindowInsets.statusBars.getTop(this).toDp() } + 52.dp
         // The picture keeps its place while somebody types or something is drawn.
         var deep by remember { mutableIntStateOf(0) }
         var floor by remember { mutableStateOf(maxHeight * 0.62f) }
@@ -186,17 +187,19 @@ fun CreateScreen(studio: Studio) {
         val focus = LocalFocusManager.current
         var came by remember { mutableStateOf(false) }
         LaunchedEffect(keyboard) { if (came && !keyboard) focus.clearFocus(); came = keyboard }
+        // Back ends the typing first, also with a keyboard that isn't on the screen.
+        BackHandler(typing) { focus.clearFocus() }
         // Whatever began the work, the words are written.
         LaunchedEffect(busy) { if (busy) focus.clearFocus() }
         val longest = film?.let { clip -> family?.takeIf { it.changes }?.let { place.outline.longest(it, clip.film) } ?: clip.film.seconds } ?: 0.0
         LaunchedEffect(deep, still, maxHeight) { if (deep > 0 && !still) floor = maxHeight - with(density) { deep.toDp() } }
-        Easel(studio, head, floor, busy || job == null && studio.due != null, job?.step ?: 8, job?.video ?: (family?.video == true), !sound, preview?.takeIf { it.first == (job?.id ?: studio.due) }?.second, longest) { studio.open = it }
+        Easel(studio, head, floor, busy || job == null && studio.due != null, job?.step ?: 8, job?.video ?: (family?.video == true), !sound, preview?.takeIf { it.first == (job?.id ?: studio.due) }?.second, longest)
         val veil by animateFloatAsState(if (typing) 1f else 0f, tween(180), label = "veil")
         val ground = LocalGround.current
         // Words and buttons lie on the picture now, so it steps back further behind them than above.
         if (veil > 0f) Box(Modifier.fillMaxSize().drawBehind { drawRect(Brush.verticalGradient(0f to ground.copy(alpha = 0.5f * veil), 0.3f to ground.copy(alpha = 0.84f * veil), 1f to ground.copy(alpha = 0.9f * veil))) })
 
-        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 7.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             PlaceChip(studio, over = true)
             Spacer(Modifier.weight(1f))
             val result = studio.result?.takeIf { !busy }
@@ -206,13 +209,13 @@ fun CreateScreen(studio: Studio) {
         }
 
         Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().onSizeChanged { deep = it.height }) {
-            if (film != null && studio.shown == null && !busy && !typing) Cut(film, longest, { studio.at.floatValue }, Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), studio::cut)
+            if (film != null && studio.shown == null && !busy && !typing) Cut(film, longest, { studio.at.floatValue }, Modifier.padding(horizontal = 16.dp).padding(bottom = 2.dp), studio::cut)
             Sentence(form.prompt, if (studio.wanted == Mode.EDIT || family?.mode == Mode.EDIT) "What should change?" else if (family?.video == true) "What happens?" else "What do you want to see?", typing, words, { typing = it; if (it && job != null) studio.composing = true }, studio::goOn, { hint = it }) { studio.change(studio.form.copy(prompt = it)) }
-            if (hint && typing) Soft("Tap the grey words to take them.", Modifier.padding(horizontal = 20.dp, vertical = 14.dp))
+            if (hint && typing) Soft("Tap the grey words to take them.", Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
             else if (form.prompt.isBlank() && !busy && (studio.wanted ?: family?.mode) == Mode.EDIT) Starts { studio.change(studio.form.copy(prompt = it)); words.requestFocus() }
             else Written(studio, family, job) { pick = Pick.WORDS }
             val face = if (job != null && !studio.composing) Face.WORK else if (failed != null) Face.FAILED else if (reach == Computer.Reach.AWAY) Face.AWAY else if (studio.trial != null && !typing) Face.TRIED else Face.SETTINGS
-            AnimatedContent(face, Modifier.heightIn(min = 108.dp), { (fadeIn(tween(200, 100)) togetherWith fadeOut(tween(90))).using(SizeTransform(false) { _, _ -> snap() }) }, Alignment.BottomCenter, label = "face") { now ->
+            AnimatedContent(face, Modifier.heightIn(min = 90.dp), { (fadeIn(tween(200, 100)) togetherWith fadeOut(tween(90))).using(SizeTransform(false) { _, _ -> snap() }) }, Alignment.BottomCenter, label = "face") { now ->
                 when (now) {
                     Face.WORK -> Work(watch, engine.waiting.size, place)
                     Face.FAILED -> Said(failed?.error ?: "It did not work.", null) {
@@ -230,7 +233,7 @@ fun CreateScreen(studio: Studio) {
                         }
                     }
                     Face.SETTINGS -> Column {
-                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(6.dp)) {
                             val wanted = studio.wanted
                             if (wanted != null || model == null) Chip("Get a model for ${if (wanted == Mode.EDIT && film != null) "changing videos" else (wanted ?: Mode.PICTURE).models}", on = true) { studio.shop(Shelf.READY) }
                             else if (family == null) Chip(model.title, icon = Icons.models) { pick = Pick.MODEL }
@@ -242,7 +245,7 @@ fun CreateScreen(studio: Studio) {
                                 Chip(studio.name(model, family)) { pick = Pick.MODEL }
                                 for (one in slots(family, form)) Chip(one.title, icon = if (one.path == null) Icons.add else null, picture = one.path) { if (one.path == null && (studio.canvas == null || one.role == "end")) photo(one.role) else slot = one }
                                 // A video that is changed keeps its shape and its length.
-                                if (!family.changes) Chip(like(form, family)?.shape ?: form.shape.title) { pick = Pick.SHAPE }
+                                if (!family.changes) place.outline.run { size(family, quality(family, form.quality), form) }.let { Chip("${it.shape}, ${it.width} × ${it.height}") { pick = Pick.SHAPE } }
                                 if (family.video && !family.changes) Chip("${form.seconds.takeIf { it in family.seconds } ?: family.seconds[1]} s") { pick = Pick.LENGTH }
                                 val plan = remember(model, family, form, all, reach) { studio.plan(model, family) }
                                 Chip(listOfNotNull(place.outline.quality(family, form.quality).title, plan.getOrNull()?.let(studio::expect)).joinToString(", ")) { pick = Pick.QUALITY }
@@ -253,7 +256,7 @@ fun CreateScreen(studio: Studio) {
                                 Chip("More", on = form.seed != null || form.steps != null || form.cfg != null) { pick = Pick.MORE }
                             }
                         }
-                        Box(Modifier.fillMaxWidth().heightIn(min = 60.dp), Alignment.Center) {
+                        Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), Alignment.Center) {
                             when {
                                 typing && family?.recipe?.speech != null -> Soft("Words in \"quotation marks\" are spoken. A line that begins with \"Sound:\" says what else is heard.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                                 typing && studio.composing -> Soft("Press the mark, and it waits until this one is done.", Modifier.padding(horizontal = 20.dp))
@@ -297,20 +300,13 @@ fun CreateScreen(studio: Studio) {
             Choice(if (models.isEmpty()) "Get a model" else "Get more models", false) { studio.shop(Shelf.READY); close() }
         }
         Pick.SHAPE -> Sheet("Shape", close) {
-            fun text(size: Size) = "${size.width} × ${size.height}"
-            if (family != null && gives(form, family)) form.given?.let { given ->
-                val drawn = place.outline.size(family, place.outline.quality(family, form.quality), form.shape, given)
-                Choice("Like your picture, ${given.shape}", form.follow, "${text(given)} becomes ${text(drawn)}", trailing = { Outline(given.ratio) }) { studio.change(form.copy(follow = true)); close() }
-            }
-            for (shape in Shape.entries) Choice(shape.title, shape == form.shape && like(form, family) == null, family?.let { f -> place.outline.size(f, place.outline.quality(f, form.quality), shape).let { "${it.width} × ${it.height}" } }, trailing = { Outline(shape.ratio) }) {
-                studio.change(form.copy(shape = shape, follow = false)); close()
-            }
+            if (family != null) Shapes(form, family, place.outline) { studio.change(it); close() }
         }
         Pick.QUALITY -> if (family != null && model != null) Sheet("Quality", close) {
             for (quality in family.qualities) {
-                val size = place.outline.size(family, quality, form.shape, film?.film?.even ?: like(form, family))
+                val size = if (family.changes) place.outline.size(family, quality, form.shape, film?.film?.even) else place.outline.size(family, quality, form)
                 val time = remember(quality, form) { runCatching { place.plan(studio.wish(model, family).copy(quality = quality.id)) }.getOrNull() }
-                Choice(quality.title, quality == place.outline.quality(family, form.quality), (if (family.changes) "The change is drawn in ${size.width} × ${size.height}" else "${size.width} × ${size.height}") + (time?.let { studio.expect(it) }?.let { " · $it" } ?: "")) { studio.change(form.copy(quality = quality.id)); close() }
+                Choice(quality.title, quality == place.outline.quality(family, form.quality), (if (family.changes) "The change is drawn in ${size.width} × ${size.height}" else "${size.width} × ${size.height}") + (time?.let { studio.expect(it) }?.let { " · $it" } ?: "")) { studio.change(form.copy(quality = quality.id, size = null)); close() }
             }
             Soft(
                 when {
@@ -384,9 +380,9 @@ private fun Sentence(
             contentDescription = hint
             if (more != null) customActions = listOf(CustomAccessibilityAction("Go on with $more") { take(); true })
         },
-        textStyle = style.copy(color = Ink.text), cursorBrush = SolidColor(Ink.light), maxLines = if (typing) 9 else 4, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        textStyle = style.copy(color = Ink.text), cursorBrush = SolidColor(Ink.light), maxLines = if (typing) 9 else 3, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         decorationBox = { inner ->
-            Box(Modifier.heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 8.dp), Alignment.BottomStart) {
+            Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp).padding(top = 12.dp, bottom = 4.dp), Alignment.BottomStart) {
                 if (text.isEmpty()) Text(hint, color = Ink.soft, style = style)
                 Box {
                     if (more != null) Ghost(text, more, style, ::take)
@@ -420,7 +416,7 @@ private fun Ghost(text: String, more: String, style: TextStyle, take: () -> Unit
 
 /** The beginnings of sentences that say what should change. */
 @Composable
-private fun Starts(onChoose: (String) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+private fun Starts(onChoose: (String) -> Unit) = Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(6.dp)) {
     for ((title, text) in STARTS) Chip(title) { onChoose(text) }
 }
 
@@ -441,10 +437,10 @@ private fun Written(studio: Studio, family: Family?, job: JobState?, open: () ->
         form.words != null -> "Your own version for $whom"
         else -> "Written out for $whom"
     }
-    Row(Modifier.padding(horizontal = 12.dp).clip(Round).clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Icon(Icons.pen, null, Modifier.size(18.dp), Ink.soft)
+    Row(Modifier.padding(horizontal = 8.dp).clip(Round).clickable(role = Role.Button, onClick = open).heightIn(min = 36.dp).padding(horizontal = 8.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+        Icon(Icons.pen, null, Modifier.size(15.dp), Ink.soft)
         Text(line, Modifier.weight(1f, false), Ink.soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Icon(Icons.next, null, Modifier.size(16.dp), Ink.soft)
+        Icon(Icons.next, null, Modifier.size(14.dp), Ink.soft)
     }
 }
 
@@ -505,7 +501,7 @@ private fun Work(watch: Watch, waiting: Int, place: Place) {
     val more = if (waiting > 0) ", $waiting more waiting" else ""
     val count = watch.count
     if (count == null || job?.resting == true) return Said(stage, if (waiting > 0) "$waiting more waiting" else null)
-    Column(Modifier.fillMaxWidth().heightIn(min = 108.dp).padding(horizontal = 20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 90.dp).padding(horizontal = 20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         Row(Modifier.clearAndSetSemantics {}) {
             Text("${count.first}", Modifier.alignByBaseline(), style = Count)
             Text(count.second, Modifier.alignByBaseline().padding(start = 4.dp), Ink.soft, style = MaterialTheme.typography.headlineSmall)
@@ -517,17 +513,72 @@ private fun Work(watch: Watch, waiting: Int, place: Place) {
 /** A short message in the place of the settings, with what can be done about it. */
 @Composable
 private fun Said(title: String, line: String?, ways: (@Composable () -> Unit)? = null) = Column(
-    Modifier.fillMaxWidth().heightIn(min = 108.dp).padding(horizontal = 20.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.Center, Alignment.CenterHorizontally,
+    Modifier.fillMaxWidth().heightIn(min = 90.dp).padding(horizontal = 20.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.Center, Alignment.CenterHorizontally,
 ) {
     Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
     if (line != null) Text(line, Modifier.padding(top = 2.dp), Ink.soft, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     if (ways != null) Row(Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { ways() }
 }
 
+/** How large it gets with this form. */
+private fun run.hexposure.core.Outline.size(family: Family, quality: Quality, form: Form): Size = frame(family, quality, form.shape, like(form, family), form.size.takeIf { form.typed(family) }).size
+
+/** All shapes at a glance, each with the size that it gets here, and a size of one's own. */
 @Composable
-private fun Outline(shape: Double) = Box(Modifier.size(30.dp), Alignment.Center) {
+private fun Shapes(form: Form, family: Family, outline: run.hexposure.core.Outline, take: (Form) -> Unit) {
+    val quality = outline.quality(family, form.quality)
+    val typed = form.typed(family)
+    val changes = family.can("reference") && form.references.isNotEmpty()
+    fun text(size: Size) = "${size.width} × ${size.height}"
+    if (gives(form, family)) form.given?.let { given ->
+        Choice("Like your picture, ${given.shape}", form.follow && !typed, "${text(given)} becomes ${text(outline.size(family, quality, form.shape, given))}", trailing = { Outline(given.ratio) }) { take(form.copy(follow = true, size = null)) }
+    }
+    val chosen = form.shape.takeIf { !typed && like(form, family) == null }
+    Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), Arrangement.spacedBy(4.dp)) {
+        // The tall ones above, and the same ones lying down below them.
+        for (row in listOf(listOf(Shape.TALL, Shape.BOOK, Shape.PORTRAIT, Shape.FEED, Shape.SQUARE), listOf(Shape.WIDE, Shape.PHOTO, Shape.LANDSCAPE, Shape.SCREEN, Shape.CINEMA))) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(4.dp)) {
+            for (shape in row) {
+                val size = outline.size(family, quality, shape)
+                Column(
+                    Modifier.weight(1f).clip(Round).background(if (shape == chosen) Ink.line else Color.Transparent).clickable(role = Role.Button) { take(form.copy(shape = shape, follow = false, size = null)) }
+                        .semantics { selected = shape == chosen }.padding(vertical = 10.dp),
+                    Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally,
+                ) {
+                    Outline(shape.ratio, shape == chosen)
+                    Text(shape.title, color = if (shape == chosen) Ink.text else Ink.soft, style = MaterialTheme.typography.labelLarge)
+                    Text("${size.width}×${size.height}", color = Ink.soft, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                }
+            }
+        }
+    }
+    if (changes) return
+    val now = remember { form.size ?: outline.size(family, quality, form) }
+    var wide by remember { mutableStateOf("${now.width}") }
+    var tall by remember { mutableStateOf("${now.height}") }
+    val wanted = Size(wide.toIntOrNull() ?: 0, tall.toIntOrNull() ?: 0)
+    val whole = wanted.width > 0 && wanted.height > 0
+    val fits = if (whole) outline.fit(wanted) else now
+    Column(Modifier.padding(horizontal = 20.dp).padding(top = 14.dp)) {
+        Text("Your own size", style = MaterialTheme.typography.titleMedium)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            val keys = KeyboardOptions(keyboardType = KeyboardType.Number)
+            Field(wide, "Width", Modifier.weight(1f), keyboard = keys) { wide = it.filter(Char::isDigit).take(5) }
+            Text("×", color = Ink.soft)
+            Field(tall, "Height", Modifier.weight(1f), keyboard = keys) { tall = it.filter(Char::isDigit).take(5) }
+            // The quality with about as many dots has the right number of steps for it.
+            Chip("Use it", on = whole) { if (whole) take(form.copy(size = fits, quality = outline.near(family, fits).id)) }
+        }
+        Soft(
+            if (!whole) "Width and height in dots." else listOfNotNull(if (fits == wanted) "Comes out exactly like that, as ${fits.shape}." else "Becomes ${text(fits)}, as ${fits.shape}.", outline.risk(family, fits)).joinToString(" "),
+            Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun Outline(shape: Double, on: Boolean = false) = Box(Modifier.size(30.dp), Alignment.Center) {
     val ratio = shape.toFloat()
-    Box(Modifier.size(if (ratio >= 1) 26.dp else 26.dp * ratio, if (ratio >= 1) 26.dp / ratio else 26.dp).border(1.5.dp, Ink.soft))
+    Box(Modifier.size(if (ratio >= 1) 26.dp else 26.dp * ratio, if (ratio >= 1) 26.dp / ratio else 26.dp).border(1.5.dp, if (on) Ink.light else Ink.soft))
 }
 
 @Composable

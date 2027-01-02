@@ -100,7 +100,7 @@ fun Cut(clip: Clip, longest: Double, at: () -> Float, modifier: Modifier = Modif
     }
     Column(modifier) {
         Canvas(
-            Modifier.fillMaxWidth().height(52.dp).clip(Round).semantics {
+            Modifier.fillMaxWidth().height(44.dp).clip(Round).semantics {
                 contentDescription = "The piece of the video that changes"
                 stateDescription = "From ${piece.first.say()} to ${(piece.first + piece.second).say()} of ${all.say()} seconds"
                 progressBarRangeInfo = ProgressBarRangeInfo(piece.first.toFloat(), 0f..maxOf(0.01f, (all - piece.second).toFloat()))
@@ -152,7 +152,7 @@ fun Cut(clip: Clip, longest: Double, at: () -> Float, modifier: Modifier = Modif
             val now = at() / all.toFloat() * size.width
             if (now > left + line && now < right - line) drawRect(Ink.light, Offset(now, 0f), Size(1.5.dp.toPx(), size.height), alpha = 0.9f)
         }
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
             Soft("${piece.first.say()} to ${(piece.first + piece.second).say()} s")
             Spacer(Modifier.weight(1f))
             if (all > longest + 0.05) Soft("Up to ${longest.say()} s at once")

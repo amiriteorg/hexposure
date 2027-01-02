@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -61,9 +60,9 @@ fun PlaceChip(studio: Studio, over: Boolean = false) {
     val reach = (studio.place as? Computer)?.reach?.collectAsStateWithLifecycle()?.value
     var open by remember { mutableStateOf(false) }
     Box(
-        Modifier.minimumInteractiveComponentSize().clip(Round).background(if (over) Ink.shade else Ink.veil).clickable(role = Role.Button, onClickLabel = "Change where the work is done") { open = true }, Alignment.Center,
+        Modifier.clip(Round).clickable(role = Role.Button, onClickLabel = "Change where the work is done") { open = true }.heightIn(min = 48.dp), Alignment.Center,
     ) {
-        Row(Modifier.heightIn(min = 40.dp).padding(start = 14.dp, end = 10.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+        Row(Modifier.clip(Small).background(if (over) Ink.shade else Ink.veil).heightIn(min = 38.dp).padding(start = 12.dp, end = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             val there = reach == null || reach == Computer.Reach.THERE
             Box(Modifier.size(8.dp).rotate(45f).then(if (there) Modifier.background(Ink.light) else Modifier.border(1.5.dp, Ink.soft)))
             Text(if (reach == Computer.Reach.LOOKING) "Looking for ${studio.place.name}" else studio.place.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)

@@ -37,6 +37,11 @@ class Settings(context: Context) {
         get() = store.getBoolean("guess", true)
         set(value) = store.edit().putBoolean("guess", value).apply()
 
+    /** How many pictures stand side by side in the gallery. 0 until somebody has chosen. */
+    var columns: Int
+        get() = store.getInt("columns", 0)
+        set(value) = store.edit().putInt("columns", value).apply()
+
     /** How often a suggestion was taken. Somebody who knows how needs no hint. */
     var taken: Int
         get() = store.getInt("taken", 0)

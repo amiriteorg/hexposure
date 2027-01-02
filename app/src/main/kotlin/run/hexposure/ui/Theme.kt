@@ -75,13 +75,13 @@ private fun style(size: Int, line: Int, weight: FontWeight = regular, close: Dou
 
 /** The sentence on the first screen. A long text gets smaller letters, so that more of it can be seen. */
 fun sentence(letters: Int): TextStyle = when {
-    letters <= 90 -> style(23, 30, medium, -0.018)
-    letters <= 200 -> style(19, 26, medium, -0.012)
-    else -> style(17, 25, regular, -0.005)
+    letters <= 90 -> style(19, 25, medium, -0.014)
+    letters <= 200 -> style(17, 23, medium, -0.01)
+    else -> style(15, 21, regular, -0.003)
 }
 
 /** Large numbers that change while somebody looks at them. */
-val Count = style(40, 42, medium, -0.03).copy(fontFeatureSettings = "tnum")
+val Count = style(32, 34, medium, -0.025).copy(fontFeatureSettings = "tnum")
 
 @Composable
 fun GravenTheme(content: @Composable () -> Unit) = MaterialTheme(
@@ -94,16 +94,16 @@ fun GravenTheme(content: @Composable () -> Unit) = MaterialTheme(
     ),
     shapes = Shapes(extraLarge = RoundedCornerShape(20.dp)),
     typography = Typography(
-        headlineMedium = style(26, 32, medium, -0.02),
-        headlineSmall = style(20, 26, medium, -0.015),
-        titleMedium = style(16, 22, medium),
-        titleSmall = style(15, 20, medium),
-        bodyLarge = style(17, 25),
-        bodyMedium = style(15, 22),
-        bodySmall = style(14, 20),
-        labelLarge = style(15, 20, medium),
-        labelMedium = style(14, 20, medium),
-        labelSmall = style(13, 17, medium),
+        headlineMedium = style(22, 28, medium, -0.018),
+        headlineSmall = style(18, 24, medium, -0.012),
+        titleMedium = style(15, 20, medium),
+        titleSmall = style(14, 19, medium),
+        bodyLarge = style(16, 23),
+        bodyMedium = style(14, 20),
+        bodySmall = style(13, 18),
+        labelLarge = style(14, 19, medium),
+        labelMedium = style(13, 18, medium),
+        labelSmall = style(12, 16, medium),
     ),
     content = content,
 )

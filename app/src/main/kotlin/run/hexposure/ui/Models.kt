@@ -169,7 +169,7 @@ private fun Entry(title: String, line: String, picture: String?, icon: ImageVect
     else Box(Modifier.size(52.dp).clip(form).background(Ink.veil), Alignment.Center) { Icon(icon, null, Modifier.size(24.dp), if (here) Ink.text else Ink.soft) }
     Column(Modifier.weight(1f)) {
         Text(title, style = MaterialTheme.typography.titleMedium)
-        Soft(line, lines = 2)
+        Soft(line, lines = 3)
     }
     Row(Modifier.widthIn(max = 104.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
         Text(size, Modifier.weight(1f, false), Ink.soft, style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End))

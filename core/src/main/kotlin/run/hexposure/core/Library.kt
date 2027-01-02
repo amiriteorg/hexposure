@@ -23,6 +23,8 @@ data class Installed(
     val triggers: List<String> = emptyList(),
     val adult: Boolean = false,
     val note: String? = null,
+    /** What its page says. Null until somebody has asked. */
+    val lore: Lore? = null,
 )
 
 /** The models that are in one place: on this phone, or on a computer of the user's. */
@@ -58,6 +60,13 @@ class Library(val folder: File) : Stock {
     @Synchronized
     fun add(item: Installed) {
         items = items.filter { it.file != item.file } + item
+        save()
+    }
+
+    /** Writes down what a page says about a file that is still there. */
+    @Synchronized
+    fun tell(file: String, lore: Lore) {
+        items = items.map { if (it.file == file) it.copy(lore = lore) else it }
         save()
     }
 

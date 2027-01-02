@@ -112,4 +112,14 @@ class VideoWriterTest {
         all.flip()
         return ShortArray(all.remaining() / 2).also { all.asShortBuffer().get(it) }
     }
+
+    @Test fun cutsTheEdgesOff() {
+        // Each dot says where it was.
+        val (width, height) = 20 to 12
+        val all = ByteArray(width * height * 3) { (it / 3).toByte() }
+        val cut = middle(all, width, height, 16, 8)
+        assertEquals(16 * 8 * 3, cut.size)
+        assertEquals((2 * width + 2).toByte(), cut[0])
+        assertEquals((9 * width + 17).toByte(), cut.last())
+    }
 }

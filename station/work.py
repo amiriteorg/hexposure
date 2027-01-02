@@ -67,6 +67,9 @@ class Work:
             raise Trouble("This video is too long. Up to 5 minutes work.")
         if not (64 <= ask["width"] <= side and 64 <= ask["height"] <= side and ask["width"] * ask["height"] <= pixels and 1 <= ask["frames"] <= frames and 1 <= ask["fps"] <= 240):
             raise Trouble("This size is too large for the computer.")
+        cut = ask.get("cut")
+        if cut and not all(type(cut.get(k)) is int and 64 <= cut[k] <= ask[k] and cut[k] % 2 == 0 for k in ("width", "height")):
+            raise Trouble("This size doesn't work.")
         if any(len(wish.get(k) or "") > 10_000 for k in ("prompt", "negative", "words")) or not 1 <= (wish.get("steps") or 1) <= 150:
             raise Trouble("This description is too long.")
         for picture in ask["pictures"]:

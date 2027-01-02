@@ -17,11 +17,14 @@ data class Phone(val ram: Long, val free: Long, val npu: Int?) {
 }
 
 @Serializable
-enum class Shape(val title: String, val ratio: Double) {
-    TALL("9:16", 9.0 / 16), PORTRAIT("3:4", 3.0 / 4), SQUARE("1:1", 1.0), LANDSCAPE("4:3", 4.0 / 3), WIDE("16:9", 16.0 / 9);
+enum class Shape(val across: Int, val down: Int) {
+    TALL(9, 16), BOOK(2, 3), PORTRAIT(3, 4), FEED(4, 5), SQUARE(1, 1), SCREEN(5, 4), LANDSCAPE(4, 3), PHOTO(3, 2), WIDE(16, 9), CINEMA(21, 9);
+
+    val title = "$across:$down"
+    val ratio = across.toDouble() / down
 
     companion object {
-        fun near(width: Int, height: Int): Shape = entries.minBy { kotlin.math.abs(kotlin.math.ln(it.ratio) - kotlin.math.ln(width.toDouble() / height)) }
+        fun near(ratio: Double): Shape = entries.minBy { abs(ln(it.ratio / ratio)) }
     }
 }
 
@@ -30,16 +33,24 @@ enum class Shape(val title: String, val ratio: Double) {
 data class Size(val width: Int, val height: Int) {
     val ratio: Double get() = width.toDouble() / height
 
+    /** The ratio in small numbers, when it has a name. */
+    val known: Pair<Int, Int>? get() {
+        val (long, short) = max(width, height).toDouble() to minOf(width, height)
+        return KNOWN.firstOrNull { (a, b) -> abs(ln(long / short) - ln(a.toDouble() / b)) < 0.006 }?.let { (a, b) -> if (width >= height) a to b else b to a }
+    }
+
     /** As photographers say it: 3:2, 16:9. Other shapes get a number, such as 2.35:1. */
     val shape: String get() {
-        val (long, short) = max(width, height).toDouble() to minOf(width, height)
-        val known = KNOWN.firstOrNull { (a, b) -> abs(ln(long / short) - ln(a.toDouble() / b)) < 0.006 }
-        val (a, b) = if (known != null) "${known.first}" to "${known.second}" else "%.2f".format(Locale.ROOT, long / short).trimEnd('0').trimEnd('.') to "1"
-        return if (width >= height) "$a:$b" else "$b:$a"
+        known?.let { (a, b) -> return "$a:$b" }
+        val long = "%.2f".format(Locale.ROOT, max(width, height).toDouble() / minOf(width, height)).trimEnd('0').trimEnd('.')
+        return if (width >= height) "$long:1" else "1:$long"
     }
 
     private companion object { val KNOWN = listOf(1 to 1, 5 to 4, 4 to 3, 3 to 2, 16 to 10, 16 to 9, 2 to 1, 21 to 9) }
 }
+
+/** What comes out, and what the model draws for it. It only draws sizes in steps, so that can be a little more, and the edges are cut off. */
+data class Frame(val size: Size, val drawn: Size = size)
 
 /** A video of which a model changes a piece. `rate` is its pictures in a second. */
 @Serializable
@@ -75,6 +86,8 @@ data class Wish(
     val improve: Boolean = true,
     /** The size of the picture that the user gave. What is made then has its shape, and not one of ours. */
     val like: Size? = null,
+    /** Exactly this size, where somebody asked for one. */
+    val size: Size? = null,
     /** What the model reads, where somebody read it first and approved it. Nobody changes it any more. */
     val words: String? = null,
     /** Counts how often somebody asked for other words. */
@@ -88,6 +101,8 @@ data class Wish(
 ) {
     /** What takes about equally long with the same model. */
     val pace: String get() = if (trial) "$quality one" else quality
+    /** The name of the shape that it gets. */
+    val shaped: String get() = (size ?: like)?.shape ?: shape.title
 }
 
 /** The engine's settings for one job, ready to send. */
@@ -95,6 +110,7 @@ data class Wish(
 data class Plan(
     val open: List<String>,
     val run: List<String>,
+    /** What the model draws. */
     val width: Int,
     val height: Int,
     val frames: Int,
@@ -104,18 +120,61 @@ data class Plan(
     val seconds: Double,
     /** "guess" until this phone has made something with the same model. */
     val from: String,
+    /** What is left of it in the end. */
+    val size: Size = Size(width, height),
 )
 
 class CantPlan(message: String) : Exception(message)
 
 /** What is the same wherever the work is done: the size of a picture, the length of a video, and about how long it takes. */
 open class Outline(protected val catalogue: Catalogue, private val stock: Stock) {
-    fun size(family: Family, quality: Quality, shape: Shape, like: Size? = null): Size {
-        val step = family.recipe.run { secondPass?.takeIf { quality.secondPass }?.sizeStep(sizeStep) ?: sizeStep }
-        if (like != null) return size(quality.pixels, like.ratio.coerceIn(1 / MOST_LONG, MOST_LONG), step)
-        fun round(value: Double) = max(step, (value / step).roundToInt() * step)
-        return Size(round(sqrt(quality.pixels * shape.ratio)), round(sqrt(quality.pixels / shape.ratio)))
+    private fun step(family: Family, quality: Quality) = family.recipe.run { secondPass?.takeIf { quality.secondPass }?.sizeStep(sizeStep) ?: sizeStep }
+
+    /**
+     * How large it gets. The result has exactly the shape that somebody chose or gave, and not only about that one: 1280 × 720, and not 1280 × 704. Where no size
+     * that the model draws has that shape, it draws the next larger one. `own` is a size that somebody typed.
+     */
+    fun frame(family: Family, quality: Quality, shape: Shape, like: Size? = null, own: Size? = null): Frame {
+        val step = step(family, quality)
+        fun drawn(size: Size) = Size((size.width + step - 1) / step * step, (size.height + step - 1) / step * step)
+        if (own != null) return fit(own).let { Frame(it, drawn(it)) }
+        val known = if (like == null) shape.across to shape.down else like.known
+        val ratio = (known?.let { (a, b) -> a.toDouble() / b } ?: like!!.ratio).coerceIn(1 / MOST_LONG, MOST_LONG)
+        // A changed picture comes out as the model draws it.
+        if (family.can("reference")) return Frame(size(quality.pixels, ratio, step))
+        val middle = sqrt(quality.pixels / ratio)
+        return (2..(middle * 1.3).toInt() step 2).asSequence().filter { it > middle * 0.7 }.map { Size((it * ratio / 2).roundToInt() * 2, it) }
+            .filter { known == null || it.width * known.second == it.height * known.first }.map { Frame(it, drawn(it)) }.minBy { (size, drawn) ->
+                val (out, all) = size.width.toDouble() * size.height to drawn.width.toDouble() * drawn.height
+                // Near the number of dots that the quality stands for, with little drawn for nothing, and where it is no worse a size that people know.
+                abs(ln(out / quality.pixels)) + 2 * ln(all / out) + max(0.0, ln(all / quality.pixels)) + 8 * abs(ln(size.ratio / ratio)) + if (size.width % 8 == 0 && size.height % 8 == 0) 0.0 else 0.1
+            }
     }
+
+    /** The size that somebody typed, as files can have it: even numbers, and not more than a computer takes. */
+    fun fit(wanted: Size): Size {
+        val (width, height) = wanted.width.coerceAtLeast(LEAST).toDouble() to wanted.height.coerceAtLeast(LEAST).toDouble()
+        val much = minOf(1.0, SIDE / max(width, height), sqrt(DOTS / (width * height)))
+        fun even(side: Double) = ((side * much / 2).toInt() * 2).coerceAtLeast(LEAST)
+        return Size(even(width), even(height))
+    }
+
+    /** What can go wrong with this size. Somebody who wants it gets it all the same. */
+    fun risk(family: Family, size: Size): String? {
+        val (most, least) = family.qualities.maxOf { it.pixels } to family.qualities.minOf { it.pixels }
+        val dots = size.width.toLong() * size.height
+        return when {
+            dots > most * 1.2 -> "That is larger than ${family.title} was tried with here. Things can appear twice, and it can run out of memory."
+            size.ratio !in 1 / MOST_LONG..MOST_LONG -> "${family.title} never learned strips that are this long. Things can appear twice."
+            dots < least * 0.6 -> "That is very small for ${family.title}. Faces and small things get blurred."
+            else -> null
+        }
+    }
+
+    /** The quality whose number of dots is closest to this size. */
+    fun near(family: Family, size: Size): Quality = family.qualities.minBy { abs(ln(size.width.toDouble() * size.height / it.pixels)) }
+
+    fun size(family: Family, quality: Quality, shape: Shape, like: Size? = null): Size = frame(family, quality, shape, like).size
 
     /** Models only draw sizes in steps. Of the ones with about as many dots, this is the one whose shape comes closest, so that almost nothing of a picture is cut off. */
     private fun size(pixels: Long, ratio: Double, step: Int): Size {
@@ -172,10 +231,11 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         val fast = faster(family, main)
         val steps = wish.steps ?: fast?.steps ?: quality.steps ?: family.recipe.steps
         if (family.changes) return change(family, quality, wish, wish.film ?: throw CantPlan(nothing(family, "source")), steps, learned)
-        val (width, height) = size(family, quality, wish.shape, wish.like)
+        val (size, drawn) = frame(family, quality, wish.shape, wish.like, wish.size)
+        val (width, height) = drawn
         val frames = frames(family, wish.seconds)
         val (seconds, from) = estimate(family, width.toLong() * height, frames, steps, null, learned, 0, wish, card = true)
-        return Plan(emptyList(), emptyList(), width, height, frames, family.recipe.fps, steps, 0, seconds * quality.slower, from)
+        return Plan(emptyList(), emptyList(), width, height, frames, family.recipe.fps, steps, 0, seconds * quality.slower, from, size)
     }
 
     protected fun check(wish: Wish): Pair<Family, Installed> {
@@ -214,6 +274,10 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         const val LONGEST = 8192
         /** Longer strips come out wrong: the models never saw any. */
         const val MOST_LONG = 2.5
+        /** What the station takes. */
+        const val LEAST = 64
+        const val SIDE = 4032
+        const val DOTS = 4_200_000.0
     }
 }
 
@@ -238,7 +302,7 @@ class Planner(catalogue: Catalogue, private val library: Library) : Outline(cata
 
         val open = ArrayList<String>()
         files.filter { it.first != "hires_model" }.forEach { (role, item) -> open += "$role=${library.path(item).path}" }
-        val target = size(family, quality, wish.shape, wish.like)
+        val (size, target) = frame(family, quality, wish.shape, wish.like, wish.size)
         val frames = frames(family, wish.seconds)
         val settle = if (wish.pictures.any { it.role == "start" }) 0 else recipe.settle
         val pixels = target.width.toLong() * target.height
@@ -310,7 +374,7 @@ class Planner(catalogue: Catalogue, private val library: Library) : Outline(cata
             if (inParts) { run += "vae_tiling=1"; run += "vae_part=${PART}x$PART" }
         }
         val (seconds, from) = estimate(family, pixels, frames + settle, steps, second, learned, files.sumOf { it.second.size }, wish)
-        return Plan(open, run, target.width, target.height, frames, recipe.fps, steps, second?.steps ?: 0, seconds, from)
+        return Plan(open, run, target.width, target.height, frames, recipe.fps, steps, second?.steps ?: 0, seconds, from, size)
     }
 
     /**

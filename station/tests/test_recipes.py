@@ -213,6 +213,15 @@ class Recipes(unittest.TestCase):
             self.assertEqual([c["crop_region"] for c in of(graph, "ImageCropV2")], [cut])
         self.assertEqual(of(build(self.family["ltx25"], "best"), "ImageCropV2"), [])
 
+    def test_what_was_only_drawn_for_the_steps_is_cut_off(self):
+        for name, quality in (("ltx25", "best"), ("wan14b_words", "best"), ("zimage", "good"), ("krea2", "good"), ("sdxl", "good")):
+            family = self.family[name]
+            for cut, kept in (({"width": 750, "height": 512}, [{"x": 9, "y": 0, "width": 750, "height": 512}]), ({"width": 768, "height": 512}, []), (None, [])):
+                parts = {p["role"]: p["role"] + ".safetensors" for p in family["parts"]}
+                graph = recipes.build(name, recipes.Job(ask(family, quality) | {"cut": cut}, "main.safetensors", parts, [], {}, family, whole=not family.get("variants")))
+                self.assertEqual(faults(graph), [])
+                self.assertEqual([c["crop_region"] for c in of(graph, "ImageCropV2")], kept, name)
+
     def test_what_is_missing_is_said(self):
         with self.assertRaisesRegex(recipes.CantMake, "start picture"):
             build(self.family["wan14b"])

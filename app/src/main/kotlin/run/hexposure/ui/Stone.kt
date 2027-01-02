@@ -49,6 +49,9 @@ import run.hexposure.core.Mark
 /** The owner's drawing of the mark, with its corners 50 from the middle. */
 const val MARK = "M0 -50L41 -9L11.9 -9L0 -20.9L-20.9 0L0 20.9L11.9 9L22.1 9L0 31.1L-31.1 0L0 -31.1L16.8 -14.3L25.3 -14.3L0 -39.6L-39.6 0L0 39.6L36.4 3.2L9.4 3.2L0 12.6L-12.6 0L0 -12.6L9.4 -3.2L46.8 -3.2L50 0L0 50L-50 0Z"
 
+/** The button takes this much room. */
+private const val WIDE = 80
+
 private val whole: Path by lazy { PathParser().parsePathString(MARK).toPath() }
 
 /** Draws the mark, or the part of it that is cut. It keeps its paths, because it does this for every frame. */
@@ -92,7 +95,7 @@ fun Stone(watch: Watch, label: String, ready: Boolean, modifier: Modifier = Modi
     LaunchedEffect(down) { watch.down = down }
     LaunchedEffect(watch) {
         val calm = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-        val dots = 96 / 120f * context.resources.displayMetrics.density * Mark.length
+        val dots = WIDE / 120f * context.resources.displayMetrics.density * Mark.length
         watch.felt = { good -> view.performHapticFeedback(if (good) HapticFeedbackConstants.CONFIRM else HapticFeedbackConstants.REJECT) }
         var last = withFrameNanos { it }
         while (true) {
@@ -108,7 +111,7 @@ fun Stone(watch: Watch, label: String, ready: Boolean, modifier: Modifier = Modi
         }
     }
     Box(
-        modifier.size(96.dp).clickable(touch, null, role = Role.Button) { view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); onClick() }.semantics {
+        modifier.size(WIDE.dp).clickable(touch, null, role = Role.Button) { view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); onClick() }.semantics {
             contentDescription = label
             if (watch.phase == Watch.Phase.WORKING) {
                 val tens = (watch.part * 10).toInt() * 10

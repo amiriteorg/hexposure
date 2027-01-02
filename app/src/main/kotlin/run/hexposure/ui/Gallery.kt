@@ -2,9 +2,11 @@ package run.hexposure.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
@@ -17,11 +19,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -53,27 +55,33 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -91,7 +99,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import run.hexposure.App
 import run.hexposure.core.Fit
 import run.hexposure.core.Search
 import run.hexposure.data.Pictures
@@ -107,18 +117,40 @@ fun GalleryScreen(studio: Studio) {
     var seek by rememberSaveable { mutableStateOf<String?>(null) }
     val items = remember(all, only, seek) { all.filter { (only == null || it.video == only) && (seek.isNullOrBlank() || seek!!.trim().split(' ').all { word -> word in it.wish?.prompt.orEmpty().lowercase() || word in it.model.lowercase() }) } }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    Box(Modifier.fillMaxSize()) {
+    val view = LocalView.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Two fingers show more of them at once, or fewer and larger ones.
+        val most = (maxWidth / 72.dp).toInt().coerceIn(3, 12)
+        var columns by remember(most) { mutableIntStateOf((studio.app.settings.columns.takeIf { it > 0 } ?: (maxWidth / 136.dp).toInt()).coerceIn(1, most)) }
         if (items.isEmpty()) Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
             SmallMark(72.dp, color = Ink.light.copy(alpha = 0.25f))
             Gap(20.dp)
             Text(if (all.isEmpty()) "What you make appears here" else "Nothing found", style = MaterialTheme.typography.titleMedium)
             if (all.isEmpty()) Soft("It stays on this phone until you share or save it.", Modifier.padding(top = 4.dp))
-        } else LazyVerticalStaggeredGrid(StaggeredGridCells.Adaptive(160.dp), Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top + 68.dp), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalItemSpacing = 3.dp) {
+        } else LazyVerticalStaggeredGrid(
+            StaggeredGridCells.Fixed(columns),
+            Modifier.fillMaxSize().pointerInput(most) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    var wide = 1f
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.count { it.pressed } < 2) continue
+                        wide *= event.calculateZoom()
+                        event.changes.forEach { it.consume() }
+                        val next = (if (wide > 1.3f) columns - 1 else if (wide < 0.77f) columns + 1 else continue).coerceIn(1, most)
+                        wide = 1f
+                        if (next != columns) { columns = next; studio.app.settings.columns = next; view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+            contentPadding = PaddingValues(top = top + 52.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalItemSpacing = 2.dp,
+        ) {
             items(items, key = { it.id }) { item ->
-                Box(Modifier.fillMaxWidth().aspectRatio((item.width.toFloat() / item.height).coerceIn(0.5f, 2.2f)).clickable(role = Role.Button, onClickLabel = "Open") { studio.open = item }) {
-                    Photo(studio.app.gallery.small(item).path, Modifier.fillMaxSize(), 450, label = item.wish?.prompt ?: if (item.video) "A video" else "A picture")
+                Box(Modifier.animateItem().fillMaxWidth().aspectRatio((item.width.toFloat() / item.height).coerceIn(0.5f, 2.2f)).clickable(role = Role.Button, onClickLabel = "Open") { studio.look(item) }) {
+                    Photo(studio.app.gallery.small(item).path, Modifier.fillMaxSize().spot(studio, Screen.GALLERY, item.id), if (columns == 1) 1100 else 450, label = item.wish?.prompt ?: if (item.video) "A video" else "A picture")
                     if (item.video) Text(
-                        "0:%02d".format(Math.round(item.frames.toFloat() / maxOf(1, item.fps))), Modifier.align(Alignment.BottomStart).padding(8.dp).background(Ink.shade, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+                        "0:%02d".format(Math.round(item.frames.toFloat() / maxOf(1, item.fps))), Modifier.align(Alignment.BottomStart).padding(5.dp).background(Ink.shade, RoundedCornerShape(6.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
@@ -126,7 +158,7 @@ fun GalleryScreen(studio: Studio) {
         }
         if (all.isNotEmpty()) {
             Box(Modifier.fillMaxWidth().height(top + 40.dp).background(Brush.verticalGradient(0f to Color(0x80000000), 1f to Color.Transparent)))
-            Row(Modifier.fillMaxWidth().padding(top = top).padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(top = top).padding(horizontal = 8.dp, vertical = 2.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 val words = seek
                 if (words == null) {
                     Tabs(listOf(null to "All", true to "Videos", false to "Pictures"), only, Modifier.background(Ink.shade, Round)) { only = it }
@@ -138,47 +170,55 @@ fun GalleryScreen(studio: Studio) {
     }
 }
 
-/** One result over the whole screen. A swipe shows the next one, and a tap takes everything else away. */
+/**
+ * One result over the whole screen. It comes from its place on the screen behind it, and goes back there. Two fingers or a double tap bring it closer, a swipe to
+ * the side shows the next one, one up or down puts it away, and a tap takes everything else from the screen.
+ */
 @Composable
 fun Viewer(studio: Studio, first: Made) {
     val all by studio.app.gallery.items.collectAsStateWithLifecycle()
     val items = all.ifEmpty { listOf(first) }
     val pages = rememberPagerState(items.indexOfFirst { it.id == first.id }.coerceAtLeast(0)) { items.size }
     val made = items.getOrNull(pages.currentPage) ?: return
+    val near = studio.near
+    val scope = rememberCoroutineScope()
     var bare by rememberSaveable { mutableStateOf(false) }
-    var near by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
     var before by remember(made.id) { mutableStateOf(false) }
     var where by remember { mutableFloatStateOf(0f) }
+    var page by remember { mutableIntStateOf(pages.currentPage) }
     val context = LocalContext.current
-    BackHandler { studio.open = null }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-        HorizontalPager(pages, Modifier.fillMaxSize(), userScrollEnabled = !near, pageSpacing = 12.dp, key = { items.getOrNull(it)?.id ?: it }) { at ->
+    LaunchedEffect(Unit) { if (!near.held) near.go() }
+    LaunchedEffect(pages.currentPage) { if (page != pages.currentPage) { page = pages.currentPage; near.whole() } }
+    fun close() { scope.launch { near.leave(studio.spot(made.id), made.width.toFloat() / made.height); if (studio.open != null) studio.open = null; near.whole() } }
+    BackHandler { close() }
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = near.seen) }) {
+        HorizontalPager(pages, Modifier.fillMaxSize(), userScrollEnabled = !near.on && near.seen > 0.99f, pageSpacing = 12.dp, key = { items.getOrNull(it)?.id ?: it }) { at ->
             val one = items[at]
             val ratio = one.width.toFloat() / one.height
-            Box(Modifier.fillMaxSize(), Alignment.Center) {
+            val mine = at == pages.currentPage
+            val once = studio.before(one)
+            Box(Modifier.fillMaxSize().then(if (mine) Modifier.fingers(near, ratio, { bare = !bare }, if (once != null) { { before = it } } else null, ::close) else Modifier), Alignment.Center) {
                 val path = studio.app.gallery.file(one).path
-                if (!one.video) {
-                    Closer(path, one.wish?.prompt, at == pages.currentPage, { near = it }) { bare = !bare }
-                    if (at == pages.settledPage && !near) studio.before(one)?.let { Box(Modifier.aspectRatio(ratio)) { Was(it, before) } }
-                }
-                else Box(Modifier.aspectRatio(ratio).semantics { contentDescription = "Video: " + one.wish?.prompt.orEmpty() }) {
-                    Photo(studio.app.gallery.small(one).path, Modifier.fillMaxSize(), 1100)
-                    if (at == pages.settledPage) Changed(studio.before(one), before, true, false, { where }, { where = it }, path) { bare = !bare }
+                val small = studio.app.gallery.small(one).path
+                Box(Modifier.aspectRatio(ratio).then(if (mine) Modifier.near(near) else Modifier)) {
+                    Sharp(if (one.video) small else path, small, one.width, if (mine) near else null, (if (one.video) "Video: " else "") + one.wish?.prompt.orEmpty())
+                    if (at == pages.settledPage) { if (one.video) Changed(once, before, true, { where }, { where = it }, path) else once?.let { Was(it, before) } }
                 }
             }
         }
-        AnimatedVisibility(!bare, Modifier.align(Alignment.TopStart), enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
-            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color(0x99000000), 1f to Color.Transparent)).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(Icons.back, "Back", over = true) { studio.open = null }
+        val bars = !bare && !near.on && near.seen > 0.7f
+        AnimatedVisibility(bars, Modifier.align(Alignment.TopStart), enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
+            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color(0x99000000), 1f to Color.Transparent)).statusBarsPadding().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(Icons.back, "Back", over = true) { close() }
                 Spacer(Modifier.weight(1f))
-                if (studio.before(made) != null) { Peek(before) { before = it }; Spacer(Modifier.width(8.dp)) }
+                if (studio.before(made) != null) Peek(before) { before = it }
                 IconButton(Icons.more, "More", over = true) { more = true }
             }
         }
-        AnimatedVisibility(!bare, Modifier.align(Alignment.BottomStart), enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0xB3000000), 1f to Color(0xE6000000))).navigationBarsPadding().padding(top = 40.dp, bottom = 8.dp)) {
-                made.wish?.prompt?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.fillMaxWidth().clickable(onClickLabel = "Show everything about it") { more = true }.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        AnimatedVisibility(bars, Modifier.align(Alignment.BottomStart), enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0xB3000000), 1f to Color(0xE6000000))).navigationBarsPadding().padding(top = 32.dp, bottom = 4.dp)) {
+                made.wish?.prompt?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.fillMaxWidth().clickable(onClickLabel = "Show everything about it") { more = true }.padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceEvenly) {
                     if (made.video) {
                         Act(Icons.move, "Go on") { studio.use(made, "start", true) }
@@ -195,6 +235,35 @@ fun Viewer(studio: Studio, first: Made) {
         }
     }
     if (more) About(studio, made) { more = false }
+}
+
+/** Something that isn't a result, over the whole screen, and nothing beside it. */
+@Composable
+fun Glass(studio: Studio, one: Look) {
+    val near = studio.near
+    val scope = rememberCoroutineScope()
+    fun close() { scope.launch { near.leave(studio.spot(one.path), one.ratio); studio.glass = null; near.whole() } }
+    LaunchedEffect(Unit) { if (!near.held) near.go() }
+    BackHandler { close() }
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = near.seen) }.fingers(near, one.ratio, ::close, null, ::close), Alignment.Center) {
+        Box(Modifier.aspectRatio(one.ratio).near(near)) {
+            Sharp(one.path, one.path, Int.MAX_VALUE, near, "Your picture")
+            if (one.film != null) Film(one.film, Modifier.fillMaxSize(), piece = one.piece)
+        }
+    }
+}
+
+/** A picture that is there at once, and gets its finest detail when somebody comes close. */
+@Composable
+private fun Sharp(path: String, small: String, width: Int, near: Near?, label: String) {
+    val pictures = (LocalContext.current.applicationContext as App).pictures
+    val first = remember(path) { pictures.ready(path, 1100) ?: pictures.ready(small, 1100) ?: pictures.ready(small, 450) }
+    val big = photo(path, 2048)
+    val close by remember(near) { derivedStateOf { near != null && near.scale > 1.9f } }
+    var fine by remember(path) { mutableStateOf<Bitmap?>(null) }
+    // Android can't draw a picture of 100 MB.
+    LaunchedEffect(path, close) { if (close && fine == null && width > 2048) fine = pictures.load(path, 4096)?.takeIf { it.allocationByteCount < 90_000_000 } }
+    (fine ?: big ?: first)?.let { Show(it, Modifier.fillMaxSize(), ContentScale.Fit, label) }
 }
 
 @Composable
@@ -231,43 +300,13 @@ private fun Said(title: String, text: String, copy: () -> Unit) = Column(Modifie
     Text(text, style = MaterialTheme.typography.bodyMedium)
 }
 
-/** A picture that two fingers or a double tap bring closer. While it is, it moves with the finger, and otherwise a swipe turns the page. */
-@Composable
-private fun Closer(path: String, label: String?, here: Boolean, onNear: (Boolean) -> Unit, onTap: () -> Unit) {
-    var scale by remember(path) { mutableFloatStateOf(1f) }
-    var shift by remember(path) { mutableStateOf(Offset.Zero) }
-    LaunchedEffect(here) { if (!here) { scale = 1f; shift = Offset.Zero } }
-    LaunchedEffect(here, scale > 1f) { if (here) onNear(scale > 1f) }
-    val picture = photo(path, 2048)
-    if (picture != null) Show(
-        picture,
-        Modifier.fillMaxSize().pointerInput(path) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { if (scale > 1f) { scale = 1f; shift = Offset.Zero } else scale = 2.5f }) }
-            .pointerInput(path) {
-                awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    do {
-                        val event = awaitPointerEvent()
-                        if (event.changes.count { it.pressed } > 1 || scale > 1f) {
-                            scale = (scale * event.calculateZoom()).coerceIn(1f, 8f)
-                            val limit = Offset(size.width * (scale - 1) / 2, size.height * (scale - 1) / 2)
-                            shift = (shift + event.calculatePan()).let { Offset(it.x.coerceIn(-limit.x, limit.x), it.y.coerceIn(-limit.y, limit.y)) }
-                            event.changes.forEach { if (it.positionChanged()) it.consume() }
-                        }
-                    } while (event.changes.any { it.pressed })
-                }
-            }.graphicsLayer { scaleX = scale; scaleY = scale; translationX = shift.x; translationY = shift.y },
-        ContentScale.Fit, label,
-    )
-}
-
 /**
  * Plays a video in a loop, or only a piece of it. `tell` hears where it is, in seconds. It stays out of sight until its first picture is there, so what lies
  * behind it shows until then. One that isn't `on` is ready and waits out of sight, and then begins at `from`.
  */
 @Composable
 fun Film(
-    path: String, modifier: Modifier = Modifier, muted: Boolean = false, tap: Boolean = true, piece: Pair<Double, Double>? = null, tell: ((Float) -> Unit)? = null,
-    on: Boolean = true, from: (() -> Float)? = null, onTap: () -> Unit = {},
+    path: String, modifier: Modifier = Modifier, muted: Boolean = false, piece: Pair<Double, Double>? = null, tell: ((Float) -> Unit)? = null, on: Boolean = true, from: (() -> Float)? = null,
 ) = key(path) {
     val player = remember { MediaPlayer() }
     var prepared by remember { mutableStateOf(false) }
@@ -321,16 +360,16 @@ fun Film(
                 }
             }
         },
-        modifier = if (tap) modifier.clickable(null, null, onClickLabel = "Show or hide the buttons", onClick = onTap) else modifier,
+        modifier = modifier,
     )
 }
 
 /** A result, and under the same finger what it was made from, at the same moment. Both are ready, so that one takes the place of the other at once. */
 @Composable
-fun Changed(once: Once?, before: Boolean, tap: Boolean, muted: Boolean, at: () -> Float, tell: (Float) -> Unit, path: String, onTap: () -> Unit = {}) {
+fun Changed(once: Once?, before: Boolean, loud: Boolean, at: () -> Float, tell: (Float) -> Unit, path: String) {
     val source = once?.clip
-    Film(path, Modifier.fillMaxSize(), muted = muted || before, tap = tap, tell = if (source != null) { { if (!before) tell(it) } } else null, onTap = onTap)
-    if (source != null) Film(source.path, Modifier.fillMaxSize(), muted = muted || !before, tap = false, piece = source.begin to source.end, on = before, from = { source.begin.toFloat() + at() })
+    Film(path, Modifier.fillMaxSize(), muted = !loud || before, tell = if (source != null) { { if (!before) tell(it) } } else null)
+    if (source != null) Film(source.path, Modifier.fillMaxSize(), muted = !loud || !before, piece = source.begin to source.end, on = before, from = { source.begin.toFloat() + at() })
 }
 
 /** How a picture was. It may come from a video. */
@@ -346,7 +385,7 @@ fun Peek(on: Boolean, onChange: (Boolean) -> Unit) {
     val now by rememberUpdatedState(on)
     val change by rememberUpdatedState(onChange)
     Box(
-        Modifier.heightIn(min = 48.dp).clip(Round).background(if (on) Ink.light else Ink.shade).semantics(mergeDescendants = true) {
+        Modifier.heightIn(min = 48.dp).clip(Round).semantics(mergeDescendants = true) {
             role = Role.Switch
             stateDescription = if (on) "How it was" else "Changed"
             onClick { change(!now); true }
@@ -357,7 +396,7 @@ fun Peek(on: Boolean, onChange: (Boolean) -> Unit) {
                 tryAwaitRelease()
                 if (was || SystemClock.uptimeMillis() - since > 300) change(false)
             })
-        }.padding(horizontal = 16.dp),
+        },
         Alignment.Center,
-    ) { Text("Before", color = if (on) Ink.onLight else Ink.text, style = MaterialTheme.typography.labelLarge) }
+    ) { Text("Before", Modifier.clip(Small).background(if (on) Ink.light else Ink.shade).padding(horizontal = 13.dp, vertical = 9.5.dp), color = if (on) Ink.onLight else Ink.text, style = MaterialTheme.typography.labelLarge) }
 }

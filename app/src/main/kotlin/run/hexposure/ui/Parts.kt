@@ -71,6 +71,7 @@ import run.hexposure.data.Gallery
 import run.hexposure.data.Settings
 
 val Round = RoundedCornerShape(12.dp)
+val Small = RoundedCornerShape(10.dp)
 
 /** Line drawings in the manner of the mark: straight ends and sharp corners. */
 object Icons {
@@ -116,7 +117,7 @@ fun MainButton(text: String, modifier: Modifier = Modifier, detail: String? = nu
     val back = if (enabled) Ink.light else Ink.raised
     val front = if (enabled) Ink.onLight else Ink.soft
     Row(
-        modifier.fillMaxWidth().clip(Round).background(back).clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 54.dp).padding(horizontal = 20.dp, vertical = 10.dp),
+        modifier.fillMaxWidth().clip(Round).background(back).clickable(enabled, role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 20.dp, vertical = 9.dp),
         Arrangement.Center, Alignment.CenterVertically,
     ) {
         Text(text, color = front, style = MaterialTheme.typography.labelLarge)
@@ -126,23 +127,26 @@ fun MainButton(text: String, modifier: Modifier = Modifier, detail: String? = nu
 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) = Box(
-    modifier.defaultMinSize(minHeight = 48.dp).clip(Round).background(Ink.veil).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+    modifier.defaultMinSize(minHeight = 44.dp).clip(Round).background(Ink.veil).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
     Alignment.Center,
 ) { Text(text, color = if (enabled) Ink.text else Ink.soft, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
 
 /** `over` puts shade under it, for a place on a picture. */
 @Composable
 fun IconButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Ink.text, over: Boolean = false, onClick: () -> Unit) =
-    Box(modifier.size(48.dp).clip(Round).background(if (over) Ink.shade else Color.Transparent).clickable(role = Role.Button, onClickLabel = label, onClick = onClick), Alignment.Center) { Icon(icon, label, Modifier.size(24.dp), tint) }
+    Box(modifier.size(48.dp).clip(Round).clickable(role = Role.Button, onClickLabel = label, onClick = onClick).padding(5.dp).clip(Small).background(if (over) Ink.shade else Color.Transparent), Alignment.Center) { Icon(icon, label, Modifier.size(22.dp), tint) }
 
-/** A small choice that shows its present value. It looks 40 high and takes touches on 48. */
+/** A small choice that shows its present value. It looks 34 high and takes touches on 46. */
 @Composable
 fun Chip(text: String, modifier: Modifier = Modifier, on: Boolean = false, icon: ImageVector? = null, picture: String? = null, onClick: () -> Unit) = Box(
-    modifier.minimumInteractiveComponentSize().clip(Round).background(if (on) Ink.light else Ink.veil).clickable(role = Role.Button, onClick = onClick), Alignment.Center,
+    modifier.clip(Small).clickable(role = Role.Button, onClick = onClick).heightIn(min = 46.dp), Alignment.Center,
 ) {
-    Row(Modifier.heightIn(min = 40.dp).padding(start = if (picture != null) 4.dp else if (icon != null) 11.dp else 14.dp, end = 14.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        if (picture != null) Photo(picture, Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)), 200)
-        if (icon != null) Icon(icon, null, Modifier.size(18.dp), if (on) Ink.onLight else Ink.text)
+    Row(
+        Modifier.clip(Small).background(if (on) Ink.light else Ink.veil).heightIn(min = 34.dp).padding(start = if (picture != null) 3.dp else if (icon != null) 9.dp else 12.dp, end = 12.dp),
+        Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+    ) {
+        if (picture != null) Photo(picture, Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)), 200)
+        if (icon != null) Icon(icon, null, Modifier.size(16.dp), if (on) Ink.onLight else Ink.text)
         Text(text, color = if (on) Ink.onLight else Ink.text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -152,7 +156,7 @@ fun Chip(text: String, modifier: Modifier = Modifier, on: Boolean = false, icon:
 fun <T> Tabs(items: List<Pair<T, String>>, chosen: T?, modifier: Modifier = Modifier, space: Dp = 0.dp, onChoose: (T) -> Unit) = Row(modifier, Arrangement.spacedBy(space)) {
     for ((value, title) in items) {
         val on = value == chosen
-        Box(Modifier.clip(Round).selectable(on, role = Role.Tab) { onChoose(value) }.heightIn(min = 48.dp).padding(horizontal = 14.dp), Alignment.Center) {
+        Box(Modifier.clip(Round).selectable(on, role = Role.Tab) { onChoose(value) }.heightIn(min = 44.dp).padding(horizontal = 13.dp), Alignment.Center) {
             Text(title, color = if (on) Ink.text else Ink.soft, style = MaterialTheme.typography.titleMedium, fontWeight = if (on) Strong else null, maxLines = 1)
         }
     }
