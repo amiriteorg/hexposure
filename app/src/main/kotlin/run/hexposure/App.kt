@@ -37,7 +37,10 @@ import java.io.File
 /** Holds the few things that live as long as the app. The engine process makes its own App, but uses nothing of it. */
 class App : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val catalogue by lazy { Catalogue.builtIn().let { if (WordsLink.able) it else it.copy(writer = null) } }
+    val catalogue by lazy {
+        // The language model isn't published yet, which is when its file has a fixed version. Until then only somebody who brought it here sees it.
+        Catalogue.builtIn().let { all -> all.copy(writer = all.writer?.takeIf { WordsLink.able && (it.file.rev != "main" || library.of(it.file) != null) }) }
+    }
     val settings by lazy { Settings(this) }
     val http by lazy { WebHttp { settings.keys() } }
     val library by lazy { Library(File(getExternalFilesDir(null) ?: filesDir, "models").apply { mkdirs() }) }
