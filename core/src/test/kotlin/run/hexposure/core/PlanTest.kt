@@ -294,6 +294,25 @@ class PlanTest {
         for (family in station.families.filter { it.video }) for (seconds in family.seconds) assertEquals(1, outline.frames(family, seconds) % family.recipe.frameStep)
     }
 
+    @Test fun makesFinishedThingsLarger() {
+        val outline = Outline(station, Listed(emptyList()))
+        val (films, pictures) = station.larger(true)!! to station.larger(false)!!
+        fun sizes(tool: Family, width: Int, height: Int) = outline.larger(tool, width, height).map { (q, s) -> "${q.id} ${s.width}x${s.height}" }
+        assertEquals(listOf("hd 1920x1080", "2k 2560x1440", "4k 3840x2160"), sizes(films, 1024, 576))
+        assertEquals(listOf("hd 1088x1920", "2k 1446x2550", "4k 2168x3826"), sizes(films, 1088, 1920))
+        assertEquals(listOf("4k 3840x2160"), sizes(films, 3840, 2160))
+        assertEquals(emptyList<String>(), sizes(films, 7680, 4320))
+        assertEquals(listOf("hd 1670x1242", "2k 2228x1656", "4k 3340x2482", "8k 6682x4966"), sizes(pictures, 1184, 880))
+        for ((quality, size) in outline.larger(films, 736, 544)) assertEquals(quality, outline.quality(films, size))
+        // Measured: 67 s, 108 s with the time that it takes to load the models, and 296 s for 32 seconds of video.
+        assertEquals(67.0, outline.larger(films, Outline.Size(1920, 1080), 121, null), 10.0)
+        assertEquals(108.0, outline.larger(films, Outline.Size(3840, 2160), 121, null), 20.0)
+        assertEquals(50.0, outline.larger(pictures, Outline.Size(4736, 3520), 1, null), 10.0)
+        assertEquals(Kind.UPSCALER, Library.item(films, films.variants.first()).kind)
+        assertEquals(films, station.family("enlarge_video"))
+        assertEquals(null, Catalogue.builtIn().larger(true))
+    }
+
     @Test fun findsTheHalvesOfALora() {
         val names = mapOf(
             "a/style_high_noise.safetensors" to Half.HIGH, "a/Style-HN-v2.safetensors" to Half.HIGH, "a/wan22-style-H-e8.safetensors" to Half.HIGH, "a/WAN22LowNoise_x.safetensors" to Half.LOW,
@@ -307,11 +326,11 @@ class PlanTest {
         assertEquals(null, Half.twin(page[4], page) { it })
     }
 
-    /** Seconds for LTX-2.5 on an RTX 5070 Ti Laptop. The time grows with the size there, and not faster. */
+    /** Seconds for LTX-2.5 on an RTX 5070 Ti Laptop with the driver 617.42. The time grows with the size there, and not faster. */
     @Test fun guessesTheTimeOfAGraphicsCard() {
         val family = station.family("ltx25")!!
         val here = family.parts.filter { it.extra == null }.map { Library.item(family, it).copy(sha256 = it.file.sha256) } + Library.item(family, family.variants.last())
-        for ((quality, length, real) in listOf(Triple("quick", 5, 93), Triple("good", 5, 120), Triple("good", 10, 204), Triple("best", 5, 166), Triple("most", 5, 369))) {
+        for ((quality, length, real) in listOf(Triple("quick", 5, 28), Triple("good", 5, 39), Triple("good", 10, 74), Triple("best", 5, 55), Triple("most", 5, 160))) {
             val guess = Outline(station, Listed(here)).order(Wish("ltx25", here.last().file, "A fox", quality = quality, seconds = length, shape = Shape.WIDE)).seconds
             assertEquals("$quality, $length s", real.toDouble(), guess, real * 0.15)
         }

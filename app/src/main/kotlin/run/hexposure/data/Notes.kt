@@ -47,6 +47,7 @@ object Notes {
             Stage.REFINING -> if (job.steps > 0) context.getString(R.string.stage_refining_step, minOf(job.step + 1, job.steps), job.steps) else context.getString(R.string.stage_refining)
             Stage.DECODING -> context.getString(R.string.stage_decoding)
             Stage.SAVING -> context.getString(R.string.stage_saving)
+            Stage.SENDING -> context.getString(R.string.stage_sending)
             Stage.FETCHING -> context.getString(R.string.stage_fetching)
             Stage.DONE -> context.getString(R.string.stage_done)
             Stage.STOPPED -> context.getString(R.string.stage_stopped)

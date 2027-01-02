@@ -9,6 +9,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -22,9 +24,11 @@ import run.hexposure.core.Given
 import run.hexposure.core.Installed
 import run.hexposure.core.Keys
 import run.hexposure.core.Library
+import run.hexposure.core.Quality
 import run.hexposure.core.Reply
 import run.hexposure.core.Times
 import run.hexposure.core.Wish
+import run.hexposure.engine.Source
 import run.hexposure.engine.Stage
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -43,7 +47,8 @@ class ComputerTest {
     private val folder = File(context.cacheDir, "computer-test")
     private val results = File(folder, "results")
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val catalogue = Catalogue.json.encodeToString(Catalogue.serializer(), Catalogue.builtIn())
+    private val tool = Catalogue.builtIn().family("zimage")!!.copy(id = "enlarge_video", title = "RelayVSR", makes = "larger", takes = "video", qualities = listOf(Quality("hd", "Full HD", 2_073_600)))
+    private val catalogue = Catalogue.json.encodeToString(Catalogue.serializer(), Catalogue.builtIn().copy(tools = listOf(tool)))
     private val library = Catalogue.builtIn().family("zimage")!!.let { f -> listOf(Library.item(f, f.variants.first())) + f.parts.map { Library.item(f, it) } }
     private val file = Random(5).nextBytes(700_000)
     private val asked = CopyOnWriteArrayList<String>()
@@ -52,6 +57,7 @@ class ComputerTest {
     private val ended = CopyOnWriteArrayList<Ending>()
     @Volatile private var hello: () -> String = { """{"name":"PC","version":"9.0.0","card":"RTX","vram":12000000000,"free":50000000000}""" }
     @Volatile private var short = 0
+    @Volatile private var hold = false
 
     /** What the computer says, line by line, until somebody hangs up. An empty line in the queue is a broken connection. */
     private inner class Line : InputStream() {
@@ -74,8 +80,13 @@ class ComputerTest {
         }
     }
 
-    private val door = Door { method, path, _, _, send ->
-        send?.let { s -> sent += path to ByteArrayOutputStream().also(s).toByteArray() }
+    /** A slow line on the way up. */
+    private inner class Up : ByteArrayOutputStream() {
+        override fun write(b: ByteArray, off: Int, len: Int) { super.write(b, off, len); while (hold && size() > 256 * 1024) Thread.sleep(5) }
+    }
+
+    private val door = Door { method, path, _, parcel ->
+        parcel?.let { p -> sent += path to Up().also(p.write).toByteArray().also { assertEquals(p.size, it.size.toLong()) } }
         asked += "$method $path"
         fun reply(bytes: ByteArray, said: Int = bytes.size) = Reply(200, mapOf("content-length" to "$said"), bytes.inputStream())
         when {
@@ -83,7 +94,7 @@ class ComputerTest {
             path == "/v1/catalogue" -> reply(catalogue.toByteArray())
             path == "/v1/library" -> reply(Catalogue.json.encodeToString(ListSerializer(Installed.serializer()), library).toByteArray())
             path.startsWith("/v1/follow") -> Line().let { Reply(200, emptyMap(), it, { it.closed = true }) }
-            method == "GET" && path.startsWith("/v1/pictures/") -> reply("""{"here": false}""".toByteArray())
+            method == "GET" && (path.startsWith("/v1/pictures/") || path.startsWith("/v1/videos/")) -> reply("""{"here": false}""".toByteArray())
             path.endsWith("/file") -> if (short-- > 0) reply(file.copyOf(300_000), file.size) else reply(file)
             path.endsWith("/small") -> reply(ByteArray(50))
             else -> reply("{}".toByteArray())
@@ -166,6 +177,38 @@ class ComputerTest {
         wait("waits") { computer.state.value.waiting.size == 1 }
         say()
         wait("is forgotten") { !computer.busy }
+    }
+
+    private fun larger(id: String): kotlinx.coroutines.Job {
+        val film = File(folder, "own.mp4").apply { writeBytes(file) }
+        val found = computer.catalogue.larger(true)!!
+        val (_, size) = computer.outline.larger(found, 1024, 576).single()
+        return scope.launch { computer.larger(id, Source(film, true, 1024, 576, 121, 24), found, size, "Larger: a video") }
+    }
+
+    @Test fun aVideoGoesThereAndComesBackLarger() {
+        hold = true
+        val way = larger("j8")
+        wait("is on its way") { computer.state.value.now?.let { it.id == "j8" && it.stage == Stage.SENDING && it.step > 0 } == true }
+        assertTrue(computer.busy)
+        hold = false
+        wait("is ordered") { way.isCompleted && sent.any { it.first == "/v1/jobs" } }
+        val (path, bytes) = sent.first { it.first.startsWith("/v1/videos/") }
+        assertArrayEquals(file, bytes)
+        val order = Catalogue.json.parseToJsonElement(String(sent.first { it.first == "/v1/jobs" }.second)).jsonObject
+        assertEquals(listOf("1920", "1080", "121", "24", "enlarge_video", null), listOf("width", "height", "frames", "fps", "family", "wish").map { order[it]?.jsonPrimitive?.content })
+        assertTrue(path.substringAfterLast('/') in order["pictures"].toString())
+        assertTrue("the computer has not said anything yet, but it will", computer.busy)
+    }
+
+    @Test fun anUploadCanBeStopped() {
+        hold = true
+        val way = larger("j9")
+        wait("is on its way") { computer.state.value.now?.stage == Stage.SENDING }
+        computer.stop("j9")
+        hold = false
+        wait("ends") { way.isCompleted && !computer.busy && computer.state.value.now == null }
+        assertFalse(asked.any { it == "POST /v1/jobs" || "stop" in it })
     }
 
     @Test fun saysWhyItIsAwayAndComesBack() {

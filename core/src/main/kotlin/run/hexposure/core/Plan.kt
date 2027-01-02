@@ -3,6 +3,8 @@ package run.hexposure.core
 import kotlinx.serialization.Serializable
 import java.io.File
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -86,6 +88,20 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
     fun quality(family: Family, id: String): Quality =
         family.qualities.firstOrNull { it.id == id } ?: family.qualities.firstOrNull { it.id == "good" } ?: family.qualities.first()
 
+    /** The sizes in which a tool can draw something again, in the same shape. One of them can be the size that it has: then only its faults go away. */
+    fun larger(tool: Family, width: Int, height: Int): List<Pair<Quality, Size>> = tool.qualities.mapNotNull { quality ->
+        val much = sqrt(quality.pixels / (width.toDouble() * height))
+        val size = if (much in 0.95..1.05) Size(width / 2 * 2, height / 2 * 2) else Size((width * much / 2).roundToInt() * 2, (height * much / 2).roundToInt() * 2)
+        (quality to size).takeIf { much >= 0.95 && max(size.width, size.height) <= LONGEST }
+    }
+
+    /** Which of its sizes that was. */
+    fun quality(tool: Family, size: Size): Quality = tool.qualities.minBy { abs(ln(it.pixels / (size.width.toDouble() * size.height))) }
+
+    /** The size changes little, because the models draw about the same amount for all of them. */
+    fun larger(tool: Family, size: Size, frames: Int, learned: Double?): Double =
+        (tool.speed?.run { seconds * frames / this.frames * (0.75 + 0.25 * size.width * size.height / pixels) } ?: 0.0) * (learned ?: 1.0)
+
     /** A job for a computer. It knows itself how to do it, so this only says what, and finds out first what is missing. */
     fun order(wish: Wish, learned: Double? = null): Plan {
         val (family, main) = check(wish)
@@ -96,7 +112,7 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         val fast = faster(family, main)
         val steps = wish.steps ?: fast?.steps ?: quality.steps ?: family.recipe.steps
         val (seconds, from) = estimate(family, width.toLong() * height, frames, steps, null, learned, 0, wish, card = true)
-        return Plan(emptyList(), emptyList(), width, height, frames, family.recipe.fps, steps, 0, seconds, from)
+        return Plan(emptyList(), emptyList(), width, height, frames, family.recipe.fps, steps, 0, seconds * quality.slower, from)
     }
 
     protected fun check(wish: Wish): Pair<Family, Installed> {
@@ -118,7 +134,7 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         fun cost(p: Double, f: Int, s: Int): Double {
             val size = p * f / (speed.pixels.toDouble() * speed.frames)
             // Attention compares every part of the picture with every other, so time grows a bit faster than the size.
-            // On a graphics card it doesn't: LTX-2.5 took 1:33 to 6:09 for sizes of 0.6 to 3.5, and a quarter was the same for all.
+            // On a graphics card it doesn't: LTX-2.5 took 28 to 55 seconds for sizes of 0.6 to 1.6, and a quarter was the same for all.
             return speed.seconds / speed.steps * s * if (card) 0.25 + 0.75 * size else size * (0.75 + 0.25 * size)
         }
         var total = if (second == null) cost(pixels.toDouble(), frames, steps) else
@@ -128,6 +144,8 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
         val start = bytes / 2.0e9
         return if (learned != null) (total + start) * learned to "this phone" else total + start to speed.from
     }
+
+    private companion object { const val LONGEST = 8192 }
 }
 
 /** Jobs for the engine on this phone. */

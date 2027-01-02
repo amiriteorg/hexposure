@@ -136,7 +136,7 @@ fun partDone(job: JobState, clock: Double): Float? =
 /** Until the whole job is over. The steps say only how long this part takes, and after the last step comes the work of turning it into a video. */
 fun timeLeft(job: JobState, clock: Double): Double {
     // Saving and fetching take seconds, whatever was expected of the whole job.
-    if (job.resting || job.stage == Stage.SAVING || job.stage == Stage.FETCHING) return 0.0
+    if (job.resting || job.stage == Stage.SAVING || job.stage == Stage.SENDING || job.stage == Stage.FETCHING) return 0.0
     val steps = if (job.stepSeconds > 0 && job.steps > 0) job.stepSeconds * (job.steps - job.step) - clock else 0.0
     return maxOf(steps, job.expected - (job.seconds - job.rested) - clock)
 }
@@ -147,6 +147,7 @@ fun stageText(job: JobState): String = if (job.resting) "Waiting for the phone t
     Stage.DRAWING -> if (job.steps > 0) "Drawing, step ${minOf(job.step + 1, job.steps)} of ${job.steps}" else "Drawing"
     Stage.REFINING -> if (job.steps > 0) "Adding detail, step ${minOf(job.step + 1, job.steps)} of ${job.steps}" else "Adding detail"
     Stage.DECODING -> if (job.video) "Turning it into a video" else "Turning it into a picture"
+    Stage.SENDING -> "Sending it to the computer" + if (job.step > 0) ", ${job.step}%" else ""
     Stage.FETCHING -> "Bringing it to this phone" + if (job.step > 0) ", ${job.step}%" else ""
     else -> "Saving"
 }

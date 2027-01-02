@@ -1,6 +1,6 @@
 # What we found
 
-Everything here was checked between 31 December 2026 and 1 January 2027. **Measured** means that we ran it ourselves.
+Everything here was checked between 31 December 2026 and 2 January 2027. **Measured** means that we ran it ourselves.
 **Read** means that it is on the maker's page. Only one job has been measured on a phone so far. The other measurements are
 from computers.
 
@@ -197,6 +197,32 @@ The very first Z-Image after the update took 45 s, because nothing was in memory
   Everything for it has 23 GB instead of 37. Judged by eye in three videos: writing on a sign stays readable while it moves, also when somebody passes in front of it.
 - Qwen Image Edit in 4 bits changed a sign's words, the weather and the style of a picture as asked, and left the rest in its place. Judged by eye, three changes.
 - While Wan works, the swap file grows by about 8 GB.
+
+### Making pictures and videos larger on the same laptop
+
+**Measured** on 2 January 2027. The app uses SeedVR2 (the large, sharp version in 8 bits) for pictures and RelayVSR for videos.
+
+| What | From | To | Time |
+| --- | --- | --- | --- |
+| Picture, SeedVR2 | 1184 × 880 | 2368 × 1760 | 34 s |
+| Picture, SeedVR2 | 1184 × 880 | 4736 × 3520 | 50 s |
+| 5 s of video, SeedVR2 | 1024 × 576 | 1920 × 1080 | 415 s |
+| 5 s of video, RelayVSR | 1024 × 576 | 1920 × 1080 | 67 s |
+| 5 s of video, RelayVSR, model not loaded yet | 1024 × 576 | 3840 × 2160 | 108 s |
+| 32 s of film, RelayVSR | 960 × 400 | 1920 × 800 | 296 s |
+
+- **RelayVSR has files for twice and for four times the size. Four times is better for every size**, also when the result is only
+  twice as large and has to be made smaller again. We took a scene of the film *Tears of Steel* (Blender Foundation, CC BY), made it
+  half as large, and compared the results with the original: 33.9 dB against 32.4. The other files draw double edges. So the app only offers one.
+- A video that is already large comes out cleaner when it is first made **smaller**, to about 700,000 dots. That also takes away most of the
+  woven pattern that LTX-2.5 leaves in dark water at Full HD. It is why the app offers "the same size but cleaner".
+- Our node works on 40 frames at a time and writes each piece at once, so the length of a video costs no memory. The seams were
+  not to be seen in the 32 seconds, and the decoder's numbers are exactly those of the whole video at once.
+- RelayVSR makes everything brighter by about a hundredth. Our node gives each video the average colours of the original back.
+- The times of the frames and the sound stay as they were, also in videos that a phone recorded with uneven times and a turned camera.
+- Two of about twelve runs ended with "device not ready" when a large model was loaded. That is a [known fault](https://github.com/Comfy-Org/comfy-aimdo/issues/100)
+  in ComfyUI's memory manager. The computer now tries the same job again, up to twice.
+- HDR videos aren't possible yet. The app says so before it sends one.
 
 ## Files that the AI processor can read
 

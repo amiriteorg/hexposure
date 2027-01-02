@@ -42,10 +42,10 @@ class ComputerService : Service() {
         val end = System.currentTimeMillis() + LONGEST
         watching?.cancel()
         watching = scope.launch {
-            while (app.computers.value.any { it.busy } && System.currentTimeMillis() < end) {
+            do {
                 getSystemService(NotificationManager::class.java).notify(NOTE, note())
                 delay(1000)
-            }
+            } while (app.computers.value.any { it.busy } && System.currentTimeMillis() < end)
             // The computer goes on by itself. What it makes arrives when the app is opened.
             app.computers.value.forEach { if (!it.watched) it.hangUp() }
             if (stopSelfResult(last)) stopForeground(STOP_FOREGROUND_REMOVE)

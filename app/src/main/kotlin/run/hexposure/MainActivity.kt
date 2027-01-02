@@ -56,6 +56,7 @@ import run.hexposure.ui.GalleryScreen
 import run.hexposure.ui.GravenTheme
 import run.hexposure.ui.Icons
 import run.hexposure.ui.Ink
+import run.hexposure.ui.Larger
 import run.hexposure.ui.Line
 import run.hexposure.ui.ModelsScreen
 import run.hexposure.ui.Round
@@ -101,7 +102,7 @@ class MainActivity : ComponentActivity() {
 
     /** Photos and links that other apps share with this one. */
     private fun take(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_VIEW && intent.scheme == "hexposure") {
+        if (intent?.action == Intent.ACTION_VIEW && intent.scheme in setOf("graven", "hexposure")) {
             studio.offer = try { WebDoor.address(intent.data?.getQueryParameter("at").orEmpty()) } catch (e: java.io.IOException) { studio.message = e.message; null }
             return
         }
@@ -111,6 +112,9 @@ class MainActivity : ComponentActivity() {
             val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
             studio.give("start", uri)
             studio.screen = Screen.CREATE
+        } else if (intent.type?.startsWith("video/") == true) {
+            @Suppress("DEPRECATION")
+            studio.larger(intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return)
         } else intent.getStringExtra(Intent.EXTRA_TEXT)?.let {
             studio.link = it
             studio.screen = Screen.MODELS
@@ -164,6 +168,7 @@ private fun Frame(studio: Studio) = Surface(color = Ink.ground, contentColor = I
         }
     }
     AskToStay(studio)
+    Larger(studio)
     studio.offer?.let { AddComputer(studio, it) { studio.offer = null } }
     BackHandler(studio.screen != Screen.CREATE) { studio.screen = Screen.CREATE }
 }

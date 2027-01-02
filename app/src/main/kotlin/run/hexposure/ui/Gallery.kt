@@ -5,6 +5,9 @@ import android.media.MediaPlayer
 import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +57,8 @@ import run.hexposure.engine.Made
 fun GalleryScreen(studio: Studio) {
     val items by studio.app.gallery.items.collectAsStateWithLifecycle()
     var open by remember { mutableStateOf<String?>(null) }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) studio.larger(uri) }
+    val pick = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
     val made = items.firstOrNull { it.id == open }
     if (made != null) return Detail(studio, made) { open = null }
     if (items.isEmpty()) return Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -60,8 +66,13 @@ fun GalleryScreen(studio: Studio) {
         Gap(14.dp)
         Text("What you make appears here", style = MaterialTheme.typography.titleMedium)
         Soft("Pictures and videos stay on this phone until you share or save them.", Modifier.padding(top = 4.dp))
+        Gap(18.dp)
+        QuietButton("Make your own photo or video larger", onClick = pick)
     }
     LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Box(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) { QuietButton("Make your own photo or video larger", Modifier.fillMaxWidth(), onClick = pick) }
+        }
         items(items, key = { it.id }) { item ->
             Box(Modifier.aspectRatio(1f).clickable(role = Role.Button, onClickLabel = "Open") { open = item.id }) {
                 Photo(studio.app.gallery.small(item).path, Modifier.fillMaxSize(), 450, label = item.wish?.prompt)
@@ -99,7 +110,7 @@ fun Actions(studio: Studio, made: Made, gone: () -> Unit) {
     QuietButton(if (made.video) "Go on from the end" else "Animate") { studio.use(made, "start", true) }
     if (!made.video) QuietButton("Edit") { studio.use(made, "reference", false) }
     if (made.wish != null) QuietButton("Use settings") { studio.again(made) }
-    if (!made.video && maxOf(made.width, made.height) <= 2048) QuietButton("Larger") { studio.larger(made) }
+    QuietButton("Larger") { studio.larger(made) }
     QuietButton("Save") { studio.save(made) }
     QuietButton("Share") { context.startActivity(studio.app.gallery.share(made)) }
     QuietButton(if (sure) "Really delete?" else "Delete") { if (sure) { studio.delete(made); gone() } else sure = true }

@@ -37,6 +37,8 @@ At the end it prints an address, `https://your-computer.your-network.ts.net:4390
 | Krea 2 Turbo | Photographic pictures | 19 GB |
 | Z-Image Turbo | Fast pictures with readable words in them | 12 GB |
 | Qwen Image Edit 2511 | Changes a picture by a sentence | 31 GB |
+| SeedVR2 | Draws a finished picture or a photo again, up to 8K | 8.8 GB |
+| RelayVSR | Draws a finished or your own video again, up to 4K and about five minutes long | 5.3 GB |
 | SDXL | Illustrious, Pony, NoobAI and the rest, from Civitai or Hugging Face | about 7 GB each |
 
 You download all of it from the phone, and the computer fetches it itself. LoRAs come from Hugging Face, civitai.com and
@@ -52,10 +54,12 @@ that the card is free for games again. The only custom node it loads is its own,
 - It lets in only the Tailscale account that set it up. Other people in the same Tailscale network are turned away.
 - Your keys for Hugging Face and Civitai stay on the phone. They travel with a download, the computer keeps them in its
   memory only, and it sends each key only to its own site.
+- Your own photos and videos that you make larger go to the computer as well, and are deleted there after a week.
 - Results stay on the computer for a week after the phone has them.
 - The computer doesn't fall asleep while it works. It can't be woken from far away, so leave it on and plugged in.
 
-Everything is in `%LOCALAPPDATA%\Hexposure`, with the models in `data\models`. Two things are outside: a shortcut in the start-up
+Everything is in `%LOCALAPPDATA%\Graven`, with the models in `data\models`. Computers that were set up before January 2027 keep their
+folder `Hexposure` there. Two things are outside: a shortcut in the start-up
 folder, and one line in Tailscale's list of served programs.
 
 ## Update and remove

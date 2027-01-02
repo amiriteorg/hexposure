@@ -6,8 +6,15 @@ import kotlin.math.roundToInt
 
 /** Everything the app knows about models lives in catalogue.json, so a new model needs no new code. */
 @Serializable
-data class Catalogue(val format: Int, val families: List<Family>, val upscalers: List<Upscaler> = emptyList()) {
-    fun family(id: String?): Family? = families.firstOrNull { it.id == id }
+data class Catalogue(
+    val format: Int, val families: List<Family>, val upscalers: List<Upscaler> = emptyList(),
+    /** What a computer uses on finished pictures and videos. They look like families, but nobody writes a description for them. */
+    val tools: List<Family> = emptyList(),
+) {
+    fun family(id: String?): Family? = (families + tools).firstOrNull { it.id == id }
+
+    /** Draws a finished picture or video again in a larger size. */
+    fun larger(video: Boolean): Family? = tools.firstOrNull { it.larger && it.takes == if (video) "video" else "picture" }
 
     fun variant(id: String?): Variant? = families.firstNotNullOfOrNull { f -> f.variants.firstOrNull { it.id == id } }
 
@@ -51,8 +58,11 @@ data class Family(
     val faster: List<Faster> = emptyList(),
     val civitai: List<String> = emptyList(),
     val hub: List<String> = emptyList(),
+    /** For a tool: "picture" or "video". */
+    val takes: String? = null,
 ) {
     val video: Boolean get() = makes == "video"
+    val larger: Boolean get() = makes == "larger"
     fun can(ability: String): Boolean = ability in abilities
     /** It draws with two models, and LoRAs for it come in pairs. */
     val halves: Boolean get() = parts.any { it.role == "high_noise" }
@@ -149,6 +159,8 @@ data class Quality(
     val boost: Boolean = false,
     /** Where fewer steps than the recipe's lose little. */
     val steps: Int? = null,
+    /** How much longer it takes than its size says, where a graphics card runs out of memory and has to swap. */
+    val slower: Double = 1.0,
 )
 
 /** Fewer steps, with the LoRA that the family has as the part `boost`. */

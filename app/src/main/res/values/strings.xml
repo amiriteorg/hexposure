@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Hexposure</string>
-    <string name="share_picture">Use in Hexposure</string>
-    <string name="share_link">Get model in Hexposure</string>
+    <string name="app_name">Graven</string>
+    <string name="share_picture">Use in Graven</string>
+    <string name="share_video">Make larger in Graven</string>
+    <string name="share_link">Get model in Graven</string>
     <string name="channel_engine">Pictures and videos</string>
     <string name="channel_finished">Finished pictures and videos</string>
     <string name="picture_ready">Your picture is ready</string>
@@ -21,6 +22,7 @@
     <string name="stage_refining_step">Adding detail, step %1$d of %2$d</string>
     <string name="stage_decoding">Turning it into a picture</string>
     <string name="stage_saving">Saving</string>
+    <string name="stage_sending">Sending it to the computer</string>
     <string name="stage_fetching">Bringing it to this phone</string>
     <string name="stage_done">Done</string>
     <string name="stage_stopped">Stopped</string>

@@ -2,6 +2,7 @@ package run.hexposure.engine
 
 import kotlinx.serialization.Serializable
 import run.hexposure.core.Wish
+import java.io.File
 
 /** One task for the engine process. It holds everything, so the engine needs nothing else from the app. */
 @Serializable
@@ -37,8 +38,8 @@ data class Upscale(val model: String, val picture: String, val backend: String? 
 @Serializable
 enum class Stage {
     WAITING, LOADING, READING, DRAWING, REFINING, DECODING, SAVING,
-    /** From a computer to this phone. */
-    FETCHING,
+    /** From this phone to a computer, and back. */
+    SENDING, FETCHING,
     DONE, STOPPED, FAILED,
 }
 
@@ -74,6 +75,9 @@ data class EngineState(
     val version: String = "",
     val loaded: String? = null,
 )
+
+/** Something finished that can be drawn again in a larger size: a result of this app, or a photo or video that somebody took. */
+data class Source(val file: File, val video: Boolean, val width: Int, val height: Int, val frames: Int = 1, val fps: Int = 24, val made: Made? = null)
 
 /** What lies beside each result, as name.json. */
 @Serializable

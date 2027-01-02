@@ -117,7 +117,7 @@ class Library(val folder: File) : Stock {
 
         fun item(family: Family, variant: Variant) = Installed(
             place(variant.file), if (family.variants.size == 1) family.title else family.title + ", " + variant.title,
-            Kind.MODEL, variant.role, family.id, variant.file.size, page = "https://huggingface.co/${variant.file.repo}",
+            if (family.larger) Kind.UPSCALER else Kind.MODEL, variant.role, family.id, variant.file.size, page = "https://huggingface.co/${variant.file.repo}",
         )
 
         fun item(family: Family, part: Part) = Installed(

@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -23,12 +24,15 @@ import run.hexposure.core.Installed
 import run.hexposure.core.Kind
 import run.hexposure.core.Library
 import run.hexposure.core.LoraUse
+import run.hexposure.core.Outline
 import run.hexposure.core.Plan
 import run.hexposure.core.Shape
 import run.hexposure.core.Wish
 import run.hexposure.data.Pictures
+import run.hexposure.data.Sources
 import run.hexposure.engine.Job
 import run.hexposure.engine.Made
+import run.hexposure.engine.Source
 import run.hexposure.engine.Stage
 import run.hexposure.engine.Upscale
 import run.hexposure.place.Computer
@@ -78,6 +82,9 @@ class Studio(application: Application) : AndroidViewModel(application) {
     var shown by mutableStateOf<Made?>(null)
     /** Something that was finished while another tab was open. */
     var fresh by mutableStateOf<Made?>(null)
+    /** What the user wants to have larger. The sheet about it is open then. */
+    var source by mutableStateOf<Source?>(null)
+        private set
     val hunt = Hunt(app, viewModelScope, { place }) { message = it }
     /** A computer that a link offers. The user decides. */
     var offer by mutableStateOf<String?>(null)
@@ -107,7 +114,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
                     one.ended.collect { end ->
                         val made = end.made ?: return@collect
                         val family = one.catalogue.family(made.family) ?: return@collect
-                        finished(made.id, one.clock(family, made.wish?.quality.orEmpty()), end.expected, made.seconds)
+                        val quality = if (family.larger) one.outline.quality(family, Outline.Size(made.width, made.height)).id else made.wish?.quality.orEmpty()
+                        finished(made.id, one.clock(family, quality), end.expected, made.seconds)
                     }
                 }
             }
@@ -283,7 +291,46 @@ class Studio(application: Application) : AndroidViewModel(application) {
         screen = Screen.CREATE
     }
 
-    fun larger(made: Made) {
+    fun larger(made: Made) { source = Source(app.gallery.file(made), made.video, made.width, made.height, made.frames, maxOf(1, made.fps), made) }
+
+    /** A photo or video from the phone. */
+    fun larger(uri: Uri) = viewModelScope.launch {
+        try {
+            source = withContext(Dispatchers.IO) { Sources.open(app, uri, name()) }
+        } catch (e: CantPlan) {
+            message = e.message
+        } catch (_: Exception) {
+            message = "This one could not be opened."
+        }
+    }
+
+    fun leaveLarger() {
+        source?.takeIf { it.made == null }?.file?.delete()
+        source = null
+    }
+
+    fun larger(from: Source, computer: Computer, tool: Family, size: Outline.Size) {
+        source = null
+        shown = null
+        // A video can be on its way for minutes, and the user may close the app in the meantime.
+        app.scope.launch {
+            try {
+                computer.larger(name(), from, tool, size, title(from))
+            } catch (_: CancellationException) {
+                // The user stopped it.
+            } catch (e: Exception) {
+                message = e.message ?: "That did not work."
+            } finally {
+                if (from.made == null) from.file.delete()
+            }
+        }
+        app.startForegroundService(Intent(app, ComputerService::class.java))
+    }
+
+    private fun title(from: Source) = "Larger: " + (from.made?.wish?.prompt?.trim()?.take(40)?.ifEmpty { null } ?: if (from.video) "a video" else "a picture")
+
+    fun largerHere(from: Source) {
+        source = null
         val tool = app.models.value.firstOrNull { it.kind == Kind.UPSCALER }
         if (tool == null) {
             app.catalogue.upscalers.firstOrNull()?.let(app.downloads::add)
@@ -293,8 +340,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val id = name()
         app.engine.add(
             Job(
-                id, "Larger: " + made.wish?.prompt.orEmpty().take(40), false, File(app.gallery.folder, id).path, wish = made.wish, model = tool.title, family = "",
-                upscale = Upscale(app.library.path(tool).path, app.gallery.file(made).path, if (app.phone().npu != null) "HTP0" else null),
+                id, title(from), false, File(app.gallery.folder, id).path, wish = from.made?.wish, model = tool.title, family = "",
+                upscale = Upscale(app.library.path(tool).path, from.file.path, if (app.phone().npu != null) "HTP0" else null),
             ),
         )
         shown = null

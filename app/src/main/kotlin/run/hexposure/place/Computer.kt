@@ -11,6 +11,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -50,6 +51,7 @@ import run.hexposure.data.Pictures
 import run.hexposure.engine.EngineState
 import run.hexposure.engine.JobState
 import run.hexposure.engine.Made
+import run.hexposure.engine.Source
 import run.hexposure.engine.Stage
 import java.io.File
 import java.io.FileNotFoundException
@@ -80,7 +82,7 @@ private data class OrderPicture(val role: String, val sha: String)
 @Serializable
 private data class Order(
     val id: String, val from: String, val title: String, val video: Boolean, val width: Int, val height: Int, val frames: Int, val fps: Int, val family: String, val model: String,
-    val expected: Double, val pictures: List<OrderPicture>, val wish: Wish,
+    val expected: Double, val pictures: List<OrderPicture>, val wish: Wish?,
 )
 
 @Serializable
@@ -148,6 +150,8 @@ class Computer(
     /** Those of them that the computer has talked about. When it stops doing so, they are over. */
     private val met = HashSet<String>()
     private val coming = HashMap<String, Int>()
+    /** What is on its way to the computer, which doesn't know of these jobs yet, and who carries it. */
+    private val sending = LinkedHashMap<String, Pair<JobState, Job?>>()
     private val here = HashSet<String>()
     private var cleared: String? = null
     private val fetching = Mutex()
@@ -194,26 +198,28 @@ class Computer(
     }
 
     private fun away(e: Exception) {
-        _trouble.value = when (e) {
-            is UnknownHostException -> "$name can't be found. Is Tailscale switched on, on this phone?"
-            is SocketTimeoutException, is java.net.ConnectException -> "$name doesn't answer. Is it switched on and awake?"
-            is Refused -> e.message
-            else -> "The connection to $name broke off."
-        }
+        _trouble.value = why(e)
         _reach.value = Reach.AWAY
+    }
+
+    private fun why(e: Exception): String = when (e) {
+        is UnknownHostException -> "$name can't be found. Is Tailscale switched on, on this phone?"
+        is SocketTimeoutException, is java.net.ConnectException -> "$name doesn't answer. Is it switched on and awake?"
+        is Refused -> e.message.orEmpty()
+        else -> "The connection to $name broke off."
     }
 
     private class Refused(message: String) : IOException(message)
 
-    private fun ask(method: String, path: String, wait: Int = 30_000, type: String? = null, send: ((java.io.OutputStream) -> Unit)? = null): Reply {
-        val reply = door.ask(method, path, type, wait, send)
+    private fun ask(method: String, path: String, wait: Int = 30_000, parcel: Parcel? = null): Reply {
+        val reply = door.ask(method, path, wait, parcel)
         if (reply.code in 200..299) return reply
         val said = reply.use { it.text(64 * 1024) }
         val why = try { ((json.parseToJsonElement(said) as? JsonObject)?.get("error") as? JsonPrimitive)?.contentOrNull } catch (_: Exception) { null }
         throw Refused(why ?: if (reply.code in 502..504) "Graven isn't running on $name." else "$name answered with error ${reply.code}.")
     }
 
-    private fun post(path: String, body: String = "{}") = ask("POST", path, type = "application/json") { it.write(body.toByteArray()) }.close()
+    private fun post(path: String, body: String = "{}") = ask("POST", path, parcel = Parcel("application/json", body.toByteArray())).close()
 
     private fun hello() {
         val hello = json.decodeFromString(Hello.serializer(), ask("GET", "/v1/hello").use { it.text() })
@@ -289,7 +295,8 @@ class Computer(
                 else -> null
             }
         }
-        _state.value = EngineState(now, news.waiting)
+        // The screens show one thing at a time: what the computer draws, or else what is still on its way there.
+        _state.value = EngineState(now?.takeIf { !it.over } ?: sending.values.firstOrNull()?.first ?: now, news.waiting)
     }
 
     /** Jobs that began while the app was open. How older ones ended is no news. */
@@ -355,20 +362,68 @@ class Computer(
             val from = File(given.path)
             if (!from.isFile) throw CantPlan("One of the pictures is gone. Choose it again.")
             val ready = if (given.role == "reference") from else Pictures.fit(from, plan.width, plan.height, File(folder, "send.png"))
-            val bytes = ready.readBytes()
-            val sha = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
-            val known = ask("GET", "/v1/pictures/$sha").use { "true" in it.text() }
-            if (!known) ask("PUT", "/v1/pictures/$sha", 60_000, "application/octet-stream") { it.write(bytes) }.close()
-            OrderPicture(given.role, sha)
+            OrderPicture(given.role, give(ready, false))
         }
-        val order = Order(id, device, title(wish), family.video, plan.width, plan.height, plan.frames, plan.fps, family.id, model.title, plan.seconds, pictures, wish)
+        begin(id) { Order(id, device, title(wish), family.video, plan.width, plan.height, plan.frames, plan.fps, family.id, model.title, plan.seconds, pictures, wish) }
+    }
+
+    /** Draws something finished again. What the computer made itself is often still there, so nothing has to go back. */
+    suspend fun larger(id: String, source: Source, tool: Family, size: Outline.Size, title: String) = withContext(Dispatchers.IO) {
+        if (_reach.value == Reach.AWAY) throw CantPlan(_trouble.value ?: "$name doesn't answer.")
+        val seconds = outline.larger(tool, size, source.frames, times().factor(clock(tool, outline.quality(tool, size).id)))
+        val carrier = currentCoroutineContext()[Job]
+        fun tell(part: Int) { synchronized(gate) { sending[id] = JobState(id, title, source.video, Stage.SENDING, part, 100) to carrier }; show() }
+        try {
+            begin(id) {
+                tell(0)
+                val picture = OrderPicture("source", give(source.file, source.video, ::tell))
+                Order(id, device, title, source.video, size.width, size.height, source.frames, source.fps.coerceIn(1, 240), tool.id, tool.title, seconds, listOf(picture), source.made?.wish)
+            }
+        } finally {
+            synchronized(gate) { sending -= id }
+            show()
+        }
+    }
+
+    private suspend fun begin(id: String, order: suspend () -> Order) {
         synchronized(gate) { mine += id; told += id }
         try {
-            post("/v1/jobs", json.encodeToString(Order.serializer(), order))
-        } catch (e: IOException) {
+            post("/v1/jobs", json.encodeToString(Order.serializer(), order()))
+        } catch (e: Exception) {
             synchronized(gate) { mine -= id }
-            throw e
+            throw if (e is IOException) IOException(why(e)) else e
         }
+    }
+
+    /** Brings a picture or video to the computer, if it doesn't have it. Its checksum is its name there. */
+    private suspend fun give(file: File, video: Boolean, tell: (Int) -> Unit = {}): String {
+        val work = currentCoroutineContext()
+        fun read(each: (ByteArray, Int) -> Unit) = file.inputStream().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                work.ensureActive()
+                each(buffer, n)
+            }
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        read { bytes, n -> digest.update(bytes, 0, n) }
+        val sha = digest.digest().joinToString("") { "%02x".format(it) }
+        val path = (if (video) "/v1/videos/" else "/v1/pictures/") + sha
+        if (ask("GET", path).use { "true" in it.text() }) return sha
+        var all = 0L
+        var last = 0
+        val size = file.length()
+        ask("PUT", path, 180_000, Parcel("application/octet-stream", size) { out ->
+            read { bytes, n ->
+                out.write(bytes, 0, n)
+                all += n
+                val part = (all * 100 / size).toInt().coerceAtMost(99)
+                if (part > last) { last = part; tell(part) }
+            }
+        }).close()
+        return sha
     }
 
     private fun tell(path: String, body: String = "{}") {
@@ -379,7 +434,10 @@ class Computer(
     /** Something that the computer didn't do. */
     val troubles: SharedFlow<String> = _troubles
 
-    override fun stop(id: String) = tell("/v1/jobs/$id/stop")
+    override fun stop(id: String) {
+        val way = synchronized(gate) { sending[id] }
+        if (way != null) way.second?.cancel() else tell("/v1/jobs/$id/stop")
+    }
     override fun clear() { cleared = _state.value.now?.takeIf { it.over }?.id ?: cleared; show() }
     override fun rest() = tell("/v1/rest")
 
@@ -428,10 +486,10 @@ class Computer(
 
     companion object {
         /** The station that this app was made for. */
-        const val NEEDS = "0.2.4"
+        const val NEEDS = "0.2.26"
 
         /** Asks a computer who it is, before the user adds it. */
-        fun meet(address: String, door: Door = WebDoor(address)): Known = door.ask("GET", "/v1/hello", null, 15_000, null).use { reply ->
+        fun meet(address: String, door: Door = WebDoor(address)): Known = door.ask("GET", "/v1/hello", 15_000, null).use { reply ->
             val said = reply.text(64 * 1024)
             if (reply.code != 200) {
                 val why = try { ((Catalogue.json.parseToJsonElement(said) as? JsonObject)?.get("error") as? JsonPrimitive)?.contentOrNull } catch (_: Exception) { null }

@@ -41,6 +41,12 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="image/*" />
             </intent-filter>
+            <!-- A video shared to Graven can be made larger. -->
+            <intent-filter android:label="@string/share_video">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" />
+            </intent-filter>
             <!-- A link to a model, shared from the browser. -->
             <intent-filter android:label="@string/share_link">
                 <action android:name="android.intent.action.SEND" />
@@ -52,6 +58,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="graven" android:host="computer" />
+                <!-- The name of the app until January 2027. -->
                 <data android:scheme="hexposure" android:host="computer" />
             </intent-filter>
         </activity>
