@@ -10,6 +10,8 @@ data class Catalogue(
     val format: Int, val families: List<Family>, val upscalers: List<Upscaler> = emptyList(),
     /** What a computer uses on finished pictures and videos. They look like families, but nobody writes a description for them. */
     val tools: List<Family> = emptyList(),
+    /** The language model that writes every wish out for its model and LoRAs. */
+    val writer: Writer? = null,
 ) {
     fun family(id: String?): Family? = (families + tools).firstOrNull { it.id == id }
 
@@ -85,6 +87,12 @@ data class Variant(
 /** A file that the main model needs. `role` is the name of the engine setting it goes into. With `extra`, it also works without, and this says what the file adds. */
 @Serializable
 data class Part(val role: String, val title: String, val file: RemoteFile, val extra: String? = null)
+
+/** It looks like a part, but it helps every model. */
+@Serializable
+data class Writer(val role: String, val title: String, val line: String = "", val licence: Licence, val file: RemoteFile) {
+    val part: Part get() = Part(role, title, file)
+}
 
 @Serializable
 data class RemoteFile(

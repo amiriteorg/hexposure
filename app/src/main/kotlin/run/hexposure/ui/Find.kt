@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -24,11 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,23 +37,22 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import run.hexposure.core.Detect
 import run.hexposure.core.Downloader
-import run.hexposure.core.Family
 import run.hexposure.core.Find
 import run.hexposure.core.FindFile
 import run.hexposure.core.Finding
 import run.hexposure.core.Fit
-import run.hexposure.core.Header
 import run.hexposure.core.Kind
 import run.hexposure.core.Link
 import run.hexposure.core.Search
 import run.hexposure.core.Site
-import java.io.BufferedInputStream
+import run.hexposure.data.Chip
+import run.hexposure.data.Pictures
 
 /** Looks through Hugging Face, Civitai and Civitai Red for what works with the chosen model. */
 @Composable
@@ -136,7 +134,7 @@ private fun FoundSheet(studio: Studio, first: Find, close: () -> Unit) {
             Soft(listOfNotNull(find.author?.let { "By $it" }, find.base, find.licence?.let { "licence: $it" }).joinToString(" · "))
             if (find.triggers.isNotEmpty()) Text("Words it knows: " + find.triggers.take(8).joinToString(", "), style = MaterialTheme.typography.bodyMedium)
             if (find.gated) Text("The makers want you to agree to their terms on its page first. Graven also needs your Hugging Face token for it.", style = MaterialTheme.typography.bodyMedium)
-            (hunt.problems[first.id] ?: error)?.let { Text(it, color = Ink.light, style = MaterialTheme.typography.bodyMedium) }
+            (hunt.problems[first.id] ?: error)?.let { Text(it, color = Ink.alarm, style = MaterialTheme.typography.bodyMedium) }
             if (find.files.isEmpty() && error == null) Soft(if (find === first) "Reading the list of files" else "There is no file here that Graven can open. It takes safetensors and GGUF files.")
         }
         for (file in find.files.take(60)) Line(studio, find, file, hunt.seen[file.url], file.url in hunt.seen && hunt.seen[file.url] == null) { hunt.get(find, file) }

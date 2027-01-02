@@ -67,6 +67,10 @@ data class Wish(
     val improve: Boolean = true,
     /** The size of the picture that the user gave. What is made then has its shape, and not one of ours. */
     val like: Size? = null,
+    /** What the model reads, where somebody read it first and approved it. Nobody changes it any more. */
+    val words: String? = null,
+    /** Counts how often somebody asked for other words. */
+    val again: Int = 0,
 )
 
 /** The engine's settings for one job, ready to send. */

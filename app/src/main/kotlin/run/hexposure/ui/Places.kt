@@ -4,8 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,9 +20,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,49 +31,53 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import run.hexposure.core.Civitai
 import run.hexposure.data.Chip
 import run.hexposure.place.Computer
 import run.hexposure.place.Known
-import run.hexposure.place.Place
 import run.hexposure.place.WebDoor
 
 private const val GUIDE = "https://github.com/amiriteorg/graven/blob/main/station/README.md"
 
 private fun about(known: Known): String = known.card + if (known.vram > 0) ", ${Math.round(known.vram / 1073741824.0)} GB" else ""
 
-/** Shows where the work is done, and changes it. It is only there when the user has added a computer. */
+/** Shows where the work is done, and changes it. The small stone is hollow while a computer can't be reached. */
 @Composable
-fun PlaceChip(studio: Studio) {
+fun PlaceChip(studio: Studio, over: Boolean = false) {
     val computers by studio.app.computers.collectAsStateWithLifecycle()
-    if (computers.isEmpty()) return
+    val reach = (studio.place as? Computer)?.reach?.collectAsStateWithLifecycle()?.value
     var open by remember { mutableStateOf(false) }
-    Chip(studio.place.name, icon = Icons.down) { open = true }
+    Box(
+        Modifier.minimumInteractiveComponentSize().clip(Round).background(if (over) Ink.shade else Ink.veil).clickable(role = Role.Button, onClickLabel = "Change where the work is done") { open = true }, Alignment.Center,
+    ) {
+        Row(Modifier.heightIn(min = 40.dp).padding(start = 14.dp, end = 10.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+            val there = reach == null || reach == Computer.Reach.THERE
+            Box(Modifier.size(8.dp).rotate(45f).then(if (there) Modifier.background(Ink.light) else Modifier.border(1.5.dp, Ink.soft)))
+            Text(if (reach == Computer.Reach.LOOKING) "Looking for ${studio.place.name}" else studio.place.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+            Icon(Icons.down, null, Modifier.size(18.dp), Ink.soft)
+        }
+    }
     if (open) Sheet("Where", { open = false }) {
         Choice("This phone", !studio.place.far, Chip.name) { studio.go(studio.app.here); open = false }
         for (one in computers) {
-            val reach by one.reach.collectAsStateWithLifecycle()
-            Choice(one.name, one === studio.place, about(one.known) + if (reach == Computer.Reach.AWAY) " · doesn't answer" else "") { studio.go(one); open = false }
+            val its by one.reach.collectAsStateWithLifecycle()
+            Choice(one.name, one === studio.place, about(one.known) + if (its == Computer.Reach.AWAY) ", doesn't answer" else "") { studio.go(one); open = false }
         }
+        Choice("Add a computer", false, if (computers.isEmpty()) "One with an NVIDIA graphics card is much faster than a phone." else null) { open = false; studio.screen = Screen.SETTINGS }
         Soft("Each place has its own models. Results always come to this phone.", Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
-    }
-}
-
-/** Stands in for the main button while a computer can't be reached. */
-@Composable
-fun Away(studio: Studio, computer: Computer) {
-    val why by computer.trouble.collectAsStateWithLifecycle()
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Text(why ?: "${computer.name} doesn't answer.", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        QuietButton("Use this phone") { studio.go(studio.app.here) }
     }
 }
 
@@ -86,7 +94,7 @@ fun Computers(studio: Studio) {
         Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open = one }.heightIn(min = 64.dp).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(one.name, style = MaterialTheme.typography.titleMedium)
-                Soft(about(one.known) + when (reach) { Computer.Reach.THERE -> if (one.plugged) " · ready" else " · ready, on battery"; Computer.Reach.LOOKING -> " · looking for it"; Computer.Reach.AWAY -> " · doesn't answer" })
+                Soft(about(one.known) + when (reach) { Computer.Reach.THERE -> if (one.plugged) ", ready" else ", ready, on battery"; Computer.Reach.LOOKING -> ", looking for it"; Computer.Reach.AWAY -> ", doesn't answer" })
             }
             Icon(Icons.next, null, Modifier.size(20.dp), Ink.soft)
         }
@@ -159,7 +167,7 @@ fun AddComputer(studio: Studio, offered: String?, close: () -> Unit) = Sheet(if 
             Text(offered.removePrefix("https://"), style = MaterialTheme.typography.titleMedium)
             Text("Only agree if this is your own computer. It gets the words and pictures of what you make there, and your keys for Hugging Face and Civitai when it downloads something for you.", style = MaterialTheme.typography.bodyMedium)
         }
-        error?.let { Text(it, color = Ink.light, style = MaterialTheme.typography.bodyMedium) }
+        error?.let { Text(it, color = Ink.alarm, style = MaterialTheme.typography.bodyMedium) }
         MainButton(if (busy) "Looking for it" else if (offered == null) "Add it" else "It is mine, use it", enabled = !busy && (offered != null || text.isNotBlank())) { look(offered ?: text) }
         if (offered != null) QuietButton("No", Modifier.fillMaxWidth(), onClick = close)
     }

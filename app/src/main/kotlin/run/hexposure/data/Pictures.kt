@@ -29,12 +29,14 @@ class Pictures(context: Context, private val http: Http) {
     }
     private val gate = Semaphore(6)
 
-    fun ready(source: String): Bitmap? = memory.get(source)
+    private fun key(source: String, width: Int) = "$width $source"
 
-    suspend fun load(source: String, width: Int): Bitmap? = ready(source) ?: withContext(Dispatchers.IO) {
+    fun ready(source: String, width: Int): Bitmap? = memory.get(key(source, width))
+
+    suspend fun load(source: String, width: Int): Bitmap? = ready(source, width) ?: withContext(Dispatchers.IO) {
         gate.withPermit {
             try {
-                ready(source) ?: (if (source.startsWith("https://")) remote(source, width) else decode(File(source).readBytes(), width))?.also { memory.put(source, it) }
+                ready(source, width) ?: (if (source.startsWith("https://")) remote(source, width) else decode(File(source).readBytes(), width))?.also { memory.put(key(source, width), it) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -44,7 +46,7 @@ class Pictures(context: Context, private val http: Http) {
     }
 
     private fun remote(url: String, width: Int): Bitmap? {
-        val name = MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).take(16).joinToString("") { "%02x".format(it) }
+        val name = MessageDigest.getInstance("SHA-256").digest((if (width == 450) url else key(url, width)).toByteArray()).take(16).joinToString("") { "%02x".format(it) }
         val file = File(folder, name)
         if (!file.isFile) {
             http.get(url, emptyMap()).use { reply ->

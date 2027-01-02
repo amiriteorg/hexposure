@@ -2,14 +2,27 @@ package run.hexposure.ui
 
 import android.app.Application
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.File
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -24,13 +37,15 @@ import run.hexposure.core.Installed
 import run.hexposure.core.Kind
 import run.hexposure.core.Library
 import run.hexposure.core.LoraUse
-import run.hexposure.core.Outline
 import run.hexposure.core.Plan
 import run.hexposure.core.Shape
 import run.hexposure.core.Size
 import run.hexposure.core.Wish
+import run.hexposure.data.Gallery
 import run.hexposure.data.Pictures
+import run.hexposure.data.Settings
 import run.hexposure.data.Sources
+import run.hexposure.engine.EngineState
 import run.hexposure.engine.Job
 import run.hexposure.engine.Made
 import run.hexposure.engine.Source
@@ -40,13 +55,24 @@ import run.hexposure.place.Computer
 import run.hexposure.place.ComputerService
 import run.hexposure.place.Known
 import run.hexposure.place.Place
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import kotlin.random.Random
 
 enum class Screen(val title: String) { CREATE("Create"), GALLERY("Gallery"), MODELS("Models"), SETTINGS("Settings") }
+
+/** What somebody wants to do. Each model is made for one of these, and the last of them is for finished pictures and videos. */
+enum class Mode(val title: String, val models: String) { PICTURE("Picture", "pictures"), VIDEO("Video", "videos"), EDIT("Edit", "changing pictures"), LARGER("Larger", "larger pictures") }
+
+val Family.mode: Mode get() = when {
+    larger -> Mode.LARGER
+    recipe.needs == "reference" || can("reference") && !can("start") -> Mode.EDIT
+    video -> Mode.VIDEO
+    else -> Mode.PICTURE
+}
+
+/** What is missing before something can be made. */
+sealed interface Ask {
+    data object Words : Ask
+    data class Picture(val role: String) : Ask
+}
 
 /** What is filled in on the Create screen. */
 @Serializable
@@ -70,7 +96,14 @@ data class Form(
     val given: Size? = null,
     /** Whether the result gets the shape of that picture. */
     val follow: Boolean = true,
-)
+    /** The model that was used last for each of the modes. */
+    val models: Map<Mode, String> = emptyMap(),
+    /** What the model reads, once somebody has read or changed it. Any change of what it was made from takes it away. */
+    val words: String? = null,
+) {
+    /** What the written text depends on. */
+    val source: List<Any?> get() = listOf(model, prompt, loras, start, end, references, seconds.takeIf { words != null })
+}
 
 class Studio(application: Application) : AndroidViewModel(application) {
     val app = application as App
@@ -85,8 +118,20 @@ class Studio(application: Application) : AndroidViewModel(application) {
     var message by mutableStateOf<String?>(null)
     /** The result that the Create screen shows. */
     var shown by mutableStateOf<Made?>(null)
-    /** Something that was finished while another tab was open. */
-    var fresh by mutableStateOf<Made?>(null)
+    /** A result that is open over everything else. */
+    var open by mutableStateOf<Made?>(null)
+    /** A mode that has no model yet. */
+    var wanted by mutableStateOf<Mode?>(null)
+    /** Somebody writes the next wish while something is drawn. */
+    var composing by mutableStateOf(false)
+    /** A result that is finished and not in the gallery yet. Until it is, the screen stays as it was. */
+    var due by mutableStateOf<String?>(null)
+        private set
+    /** What the first screen has to ask before it can begin. */
+    var ask by mutableStateOf<Ask?>(null)
+    /** The colour behind the first screen. It comes from the picture there. */
+    var tint by mutableStateOf(Ink.ground)
+    private val watches = HashMap<String, Watch>()
     /** What the user wants to have larger. The sheet about it is open then. */
     var source by mutableStateOf<Source?>(null)
         private set
@@ -104,6 +149,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             var last: String? = null
             app.engine.state.collect { state ->
+                hear(app.here, state)
                 val now = state.now ?: return@collect
                 if (!now.over || now.id == last) return@collect
                 last = now.id
@@ -116,6 +162,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
                 (known.keys - all.toSet()).forEach { known.remove(it)?.cancel() }
                 for (one in all - known.keys) known[one] = viewModelScope.launch {
                     launch { one.troubles.collect { message = it } }
+                    launch { one.state.collect { hear(one, it) } }
                     one.ended.collect { end ->
                         val made = end.made ?: return@collect
                         val family = one.catalogue.family(made.family) ?: return@collect
@@ -127,11 +174,30 @@ class Studio(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Follows the work of a place, for the mark. */
+    fun watch(place: Place): Watch = watches.getOrPut(place.key) {
+        Watch(place, app.settings) { id -> place.catalogue.family(id)?.let { f -> f.recipe.secondPass != null || f.parts.any { it.role == "hires_model" } } == true }
+    }
+
+    private fun hear(from: Place, state: EngineState) {
+        val watch = watch(from)
+        val before = watch.phase
+        watch.hear(state)
+        val done = state.now?.takeIf { it.stage == Stage.DONE && before == Watch.Phase.WORKING && from === place && shown?.id != it.id }?.id
+        if (done != null) {
+            due = done
+            viewModelScope.launch { delay(3000); if (due == done) due = null }
+        }
+        if (watch.phase == Watch.Phase.FAILED && before == Watch.Phase.WORKING && (screen != Screen.CREATE || from !== place)) message = state.now?.error ?: "It did not work."
+        if (from === place && state.now?.over != false) composing = false
+    }
+
     private fun finished(id: String, clock: String, expected: Double, seconds: Double) = viewModelScope.launch {
         withContext(Dispatchers.IO) { app.gallery.refresh() }
-        val made = app.gallery.items.value.firstOrNull { it.id == id } ?: return@launch
-        shown = made
-        if (screen != Screen.CREATE) fresh = made
+        val made = app.gallery.items.value.firstOrNull { it.id == id }
+        if (made != null) shown = made
+        if (due == id) due = null
+        if (made == null) return@launch
         if (expected > 0) app.settings.times = app.settings.times.run { learn(clock, expected, seconds, factor(clock)) }
         if (app.settings.saveToPhotos) save(made, false)
     }
@@ -144,6 +210,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
         val now = form
         place = next
         app.settings.place = next.key
+        wanted = null
+        composing = false
         change(draft(next).copy(prompt = now.prompt, negative = now.negative, shape = now.shape, start = now.start, end = now.end, references = now.references, given = now.given, follow = now.follow))
         hunt.leave()
     }
@@ -171,7 +239,12 @@ class Studio(application: Application) : AndroidViewModel(application) {
 
     fun change(next: Form) {
         // No model reads more than about a thousand words, and the engine takes only so much at once.
-        form = next.copy(prompt = next.prompt.take(WORDS), negative = next.negative.take(WORDS))
+        val same = next.source == form.source
+        val mode = next.model?.let { file -> place.models.value.firstOrNull { it.file == file } }?.let(::family)?.mode
+        form = next.copy(
+            prompt = next.prompt.take(WORDS), negative = next.negative.take(WORDS), words = next.words.takeIf { same || next.words != form.words },
+            models = if (mode != null) next.models + (mode to next.model) else next.models,
+        )
         app.settings.setDraft(place.key, Catalogue.json.encodeToString(Form.serializer(), form))
     }
 
@@ -191,6 +264,27 @@ class Studio(application: Application) : AndroidViewModel(application) {
     fun model(all: List<Installed>): Installed? = all.firstOrNull { it.file == form.model && it.kind == Kind.MODEL } ?: all.firstOrNull { it.kind == Kind.MODEL && ready(it) }
     fun family(model: Installed?): Family? = place.catalogue.family(model?.family)
 
+    /** The result that the first screen shows: the one that was just made or opened, or else the last one. */
+    val canvas: Made? get() = shown ?: app.gallery.items.value.firstOrNull()
+
+    fun choose(mode: Mode) {
+        if (mode == Mode.LARGER) { canvas?.let(::larger) ?: run { picking = true }; return }
+        val all = place.models.value.filter { it.kind == Kind.MODEL && ready(it) && family(it)?.mode == mode }
+        val now = model(place.models.value)
+        val next = all.firstOrNull { it.file == now?.file } ?: all.firstOrNull { it.file == form.models[mode] } ?: all.firstOrNull()
+        wanted = mode.takeIf { next == null }
+        if (next == null) return
+        if (next.file != now?.file) change(form.copy(model = next.file, steps = null, cfg = null))
+        // Somebody who looks at a picture and wants to change something means this one.
+        canvas?.takeIf { mode == Mode.EDIT && form.references.isEmpty() && !it.video }?.let { give("reference", app.gallery.file(it).path, Size(it.width, it.height)) }
+    }
+
+    /** Somebody wants to make something from their photos larger, and has to choose it. */
+    var picking by mutableStateOf(false)
+
+    /** The language model that helps with the words in this place, if it is there. */
+    val writer: Installed? get() = place.catalogue.writer?.let { place.stock.of(it.file) }
+
     /** All parts that the model needs are there. */
     fun ready(model: Installed): Boolean = place.catalogue.family(model.family)?.let { place.stock.missing(it, null).isEmpty() } ?: false
 
@@ -202,7 +296,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         Wish(
             family.id, model.file, prompt, negative, shape, quality, seconds.takeIf { it in family.seconds } ?: family.seconds.getOrNull(1) ?: 0,
             seed ?: Random.nextLong(0, Int.MAX_VALUE.toLong()), steps, cfg, strength,
-            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve, given.takeIf { follow && pictures.isNotEmpty() },
+            loras.filter { use -> place.models.value.any { it.file == use.file && it.family == family.id } }, pictures, improve, given.takeIf { follow && pictures.isNotEmpty() }, words,
         )
     }
 
@@ -217,6 +311,23 @@ class Studio(application: Application) : AndroidViewModel(application) {
     /** The plan for the present form, for its size and time; the error says what is missing. */
     fun plan(model: Installed, family: Family): Result<Plan> = runCatching { place.plan(wish(model, family)) }
 
+    /** The button in the middle. It always does something: begins, or says what is missing and leads there. */
+    fun press() {
+        if (screen != Screen.CREATE) { screen = Screen.CREATE; return }
+        if (watch(place).job?.over == false && !composing) { composing = true; return }
+        val model = model(place.models.value)
+        val family = family(model)
+        val need = family?.recipe?.needs
+        when {
+            (place as? Computer)?.reach?.value == Computer.Reach.AWAY -> message = (place as Computer).trouble.value ?: "${place.name} doesn't answer."
+            wanted != null || model == null -> shop(Shelf.READY)
+            family == null -> message = "Graven has no settings for this model's family."
+            need == "reference" && form.references.isEmpty() || need == "start" && form.start == null -> ask = Ask.Picture(need)
+            form.prompt.isBlank() -> ask = Ask.Words
+            else -> plan(model, family).onSuccess { make() }.onFailure { message = it.message ?: "This does not work." }
+        }
+    }
+
     fun make() {
         val where = place
         val model = model(where.models.value) ?: run { message = "Choose a model first."; return }
@@ -225,8 +336,10 @@ class Studio(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val wish = wish(model, family)
-                withContext(Dispatchers.IO) { where.make(name(), wish, model, family) }
-                shown = null
+                val id = name()
+                watch(where).orders[id] = where.clock(family, where.outline.quality(family, wish.quality).id)
+                composing = false
+                withContext(Dispatchers.IO) { where.make(id, wish, model, family) }
                 // Keeps the line open when the app is closed.
                 if (where.far) app.startForegroundService(Intent(app, ComputerService::class.java))
             } catch (e: CantPlan) {
@@ -238,6 +351,13 @@ class Studio(application: Application) : AndroidViewModel(application) {
     }
 
     private fun name(): String = SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(Date())
+
+    fun stop() {
+        val watch = watch(place)
+        val id = watch.job?.id ?: return
+        watch.stop()
+        place.stop(id)
+    }
 
     /** Puts a photo from the phone into the form. */
     fun give(role: String, uri: Uri) = viewModelScope.launch {
@@ -256,17 +376,31 @@ class Studio(application: Application) : AndroidViewModel(application) {
     }
 
     /** The first picture decides the shape: the one that changes, or the one that begins to move. */
-    fun give(role: String, path: String, size: Size) = change(
+    fun give(role: String, path: String, size: Size) {
+        shown = null
+        change(given(role, path, size))
+    }
+
+    private fun given(role: String, path: String, size: Size): Form =
         when (role) {
             "start" -> form.copy(start = path, given = size, follow = true)
             "end" -> form.copy(end = path, given = form.given.takeIf { form.start != null } ?: size)
             else -> form.copy(references = (form.references + path).takeLast(4), given = form.given.takeIf { form.references.isNotEmpty() } ?: size, follow = form.follow || form.references.isEmpty())
-        },
-    )
+        }
 
     fun leave(role: String, path: String) {
         val left = when (role) { "start" -> form.copy(start = null); "end" -> form.copy(end = null); else -> form.copy(references = form.references - path) }
         change(if (left.start == null && left.end == null && left.references.isEmpty()) left.copy(given = null, follow = true) else left)
+    }
+
+    /** Uses a result as one of the pictures for the next one. Of a video it is the last picture. */
+    fun take(made: Made, role: String) = viewModelScope.launch {
+        try {
+            val path = withContext(Dispatchers.IO) { if (made.video) app.gallery.lastFrame(made).path else app.gallery.file(made).path }
+            give(role, path, Size(made.width, made.height))
+        } catch (e: java.io.IOException) {
+            message = e.message
+        }
     }
 
     /** Starts a new video or picture from something already made. */
@@ -282,9 +416,10 @@ class Studio(application: Application) : AndroidViewModel(application) {
         }
         val path = withContext(Dispatchers.IO) { if (made.video) app.gallery.lastFrame(made).path else app.gallery.file(made).path }
         val quality = place.catalogue.family(model.family)!!.qualities.let { q -> q.firstOrNull { it.id == form.quality } ?: q.first() }.id
+        wanted = null
+        open = null
         change(form.copy(model = model.file, prompt = if (made.video) made.wish?.prompt.orEmpty() else "", start = null, end = null, references = emptyList(), quality = quality))
         give(role, path, Size(made.width, made.height))
-        shown = null
         screen = Screen.CREATE
     }
 
@@ -300,6 +435,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
             ),
         )
         shown = made
+        open = null
+        wanted = null
         screen = Screen.CREATE
     }
 
@@ -323,11 +460,14 @@ class Studio(application: Application) : AndroidViewModel(application) {
 
     fun larger(from: Source, computer: Computer, tool: Family, size: Size) {
         source = null
-        shown = null
+        open = null
+        screen = Screen.CREATE
         // A video can be on its way for minutes, and the user may close the app in the meantime.
         app.scope.launch {
             try {
-                computer.larger(name(), from, tool, size, title(from))
+                val id = name()
+                watch(computer).orders[id] = computer.clock(tool, computer.outline.quality(tool, size).id)
+                computer.larger(id, from, tool, size, title(from))
             } catch (_: CancellationException) {
                 // The user stopped it.
             } catch (e: Exception) {
@@ -343,6 +483,8 @@ class Studio(application: Application) : AndroidViewModel(application) {
 
     fun largerHere(from: Source) {
         source = null
+        open = null
+        screen = Screen.CREATE
         val tool = app.models.value.firstOrNull { it.kind == Kind.UPSCALER }
         if (tool == null) {
             app.catalogue.upscalers.firstOrNull()?.let(app.downloads::add)
@@ -356,7 +498,6 @@ class Studio(application: Application) : AndroidViewModel(application) {
                 upscale = Upscale(app.library.path(tool).path, from.file.path, if (app.phone().npu != null) "HTP0" else null),
             ),
         )
-        shown = null
     }
 
     fun save(made: Made, tell: Boolean = true) = viewModelScope.launch {
@@ -371,6 +512,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
     fun delete(made: Made) = viewModelScope.launch {
         withContext(Dispatchers.IO) { app.gallery.delete(made) }
         if (shown?.id == made.id) shown = null
+        if (open?.id == made.id) open = null
     }
 
     /** Copies a model file from the phone's storage into the library. */

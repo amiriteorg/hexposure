@@ -1,9 +1,18 @@
 package run.hexposure.ui
 
+import android.media.Image
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,18 +21,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -32,96 +45,169 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlinx.coroutines.delay
+import java.util.Locale
+import kotlin.math.max
+import kotlin.random.Random
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.long
+import run.hexposure.core.Downloader
 import run.hexposure.core.Family
+import run.hexposure.core.Find
 import run.hexposure.core.Half
 import run.hexposure.core.Installed
 import run.hexposure.core.Kind
 import run.hexposure.core.LoraUse
+import run.hexposure.core.Quality
 import run.hexposure.core.Shape
 import run.hexposure.core.Size
+import run.hexposure.data.Download
+import run.hexposure.data.Settings
 import run.hexposure.engine.JobState
 import run.hexposure.engine.Stage
 import run.hexposure.place.Computer
+import run.hexposure.place.Place
 
-private enum class Pick { MODEL, SHAPE, QUALITY, LENGTH, LORAS, MORE }
+private enum class Pick { MODEL, SHAPE, QUALITY, LENGTH, LORAS, MORE, WORDS }
 
+/** One picture that somebody can give, and what it is for. */
+private data class Slot(val role: String, val title: String, val path: String?)
+
+/** The first screen: the picture, one sentence, and what it will be made with. The button is below, in the dock. */
 @Composable
 fun CreateScreen(studio: Studio) {
     val place = studio.place
     val engine by place.state.collectAsStateWithLifecycle()
     val all by place.models.collectAsStateWithLifecycle()
+    val preview by place.preview.collectAsStateWithLifecycle()
+    val reach = (place as? Computer)?.reach?.collectAsStateWithLifecycle()?.value
     val form = studio.form
     val model = remember(all, form.model) { studio.model(all) }
     val family = studio.family(model)
+    val watch = studio.watch(place)
+    val job = watch.job?.takeIf { !it.over }
+    val failed = engine.now?.takeIf { it.stage == Stage.FAILED && job == null }
     var pick by remember { mutableStateOf<Pick?>(null) }
-    var role by remember { mutableStateOf("start") }
+    var slot by remember { mutableStateOf<Slot?>(null) }
+    var role by rememberSaveable { mutableStateOf("start") }
+    var typing by remember { mutableStateOf(false) }
+    var sound by remember { mutableStateOf(studio.app.settings.sound) }
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? -> if (uri != null) studio.give(role, uri) }
+    val anything = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? -> if (uri != null) studio.larger(uri) }
     fun photo(of: String) { role = of; photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-    val focus = LocalFocusManager.current
+    val words = remember { FocusRequester() }
+    LaunchedEffect(studio.ask) {
+        when (val ask = studio.ask) { null -> return@LaunchedEffect; Ask.Words -> words.requestFocus(); is Ask.Picture -> photo(ask.role) }
+        studio.ask = null
+    }
+    LaunchedEffect(studio.picking) { if (studio.picking) { anything.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)); studio.picking = false } }
+    BackHandler(studio.composing) { studio.composing = false }
 
-    Column(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Easel(studio, engine.now, like(form, family)?.ratio ?: form.shape.ratio)
-            Column(Modifier.padding(horizontal = 20.dp)) {
-                Field(
-                    form.prompt, if (family?.video == true) "What happens? Say what moves, how the camera moves, and what is heard." else "What do you want to see?",
-                    Modifier.fillMaxWidth(), lines = 10, minLines = 2,
-                ) { studio.change(form.copy(prompt = it)) }
-                if (family?.recipe?.speech != null) Soft("Words in \"quotation marks\" are spoken. A line that begins with \"Sound:\" says what else is heard.", Modifier.padding(top = 8.dp))
-            }
-            if (family != null) Given(studio, form, family, ::photo)
-            FlowRow(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-                PlaceChip(studio)
-                Chip(model?.title ?: "Choose a model", icon = Icons.down, on = model == null) { pick = Pick.MODEL }
-                if (family != null) {
-                    Chip(like(form, family)?.shape ?: form.shape.title, icon = Icons.down) { pick = Pick.SHAPE }
-                    Chip(place.outline.quality(family, form.quality).title, icon = Icons.down) { pick = Pick.QUALITY }
-                    if (family.video) Chip("${form.seconds.takeIf { it in family.seconds } ?: family.seconds[1]} s", icon = Icons.down) { pick = Pick.LENGTH }
-                    if (family.can("lora")) {
-                        val used = form.loras.count { use -> all.any { it.file == use.file && it.family == family.id } }
-                        Chip(if (used == 0) "LoRAs" else "LoRAs: $used", on = used > 0, icon = Icons.down) { pick = Pick.LORAS }
-                    }
-                    Chip("More", on = form.seed != null || form.steps != null || form.cfg != null) { pick = Pick.MORE }
-                }
-            }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val density = LocalDensity.current
+        val head = with(density) { WindowInsets.statusBars.getTop(this).toDp() } + 64.dp
+        // The picture keeps its place while somebody types or something is drawn.
+        var deep by remember { mutableIntStateOf(0) }
+        var floor by remember { mutableStateOf(maxHeight * 0.62f) }
+        val still = typing || job != null
+        LaunchedEffect(deep, still, maxHeight) { if (deep > 0 && !still) floor = maxHeight - with(density) { deep.toDp() } }
+        Easel(studio, head, floor, job != null || studio.due != null, job?.step ?: 8, job?.video ?: (family?.video == true), !sound, preview?.takeIf { it.first == (job?.id ?: studio.due) }?.second) { studio.open = it }
+        if (typing) Box(Modifier.fillMaxSize().background(LocalGround.current.copy(alpha = 0.72f)))
+
+        Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            PlaceChip(studio, over = true)
+            Spacer(Modifier.weight(1f))
+            if (studio.canvas?.sound == true && job == null) IconButton(if (sound) Icons.sound else Icons.silent, if (sound) "Play without sound" else "Play with sound", over = true) { sound = !sound; studio.app.settings.sound = sound }
+            IconButton(Icons.settings, "Settings", over = true) { studio.screen = Screen.SETTINGS }
         }
-        Line()
-        Box(Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
-            val reach = (place as? Computer)?.reach?.collectAsStateWithLifecycle()?.value
-            val plan = remember(model, family, form, all, reach) { if (model != null && family != null) studio.plan(model, family) else null }
-            when {
-                reach == Computer.Reach.AWAY -> Away(studio, place as Computer)
-                model == null && reach == Computer.Reach.LOOKING -> MainButton("Looking for ${place.name}", enabled = false) {}
-                model == null -> MainButton("Get a model") { studio.shop(Shelf.READY) }
-                family == null -> MainButton("This model can't be used", enabled = false) {}
-                plan?.isFailure == true && form.start == null && family.recipe.needs == "start" -> MainButton("Choose a start picture") { photo("start") }
-                plan?.isFailure == true -> MainButton(plan.exceptionOrNull()?.message ?: "This does not work", enabled = false) {}
-                else -> MainButton(if (engine.now?.over == false) "Add to the queue" else if (family.video) "Make video" else "Make picture", detail = plan?.getOrNull()?.let { studio.expect(it) }, enabled = form.prompt.isNotBlank()) {
-                    focus.clearFocus()
-                    studio.make()
+
+        Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().onSizeChanged { deep = it.height }) {
+            Sentence(form.prompt, if (studio.wanted == Mode.EDIT || family?.mode == Mode.EDIT) "What should change?" else if (family?.video == true) "What happens?" else "What do you want to see?", typing, words, { typing = it; if (it && job != null) studio.composing = true }) { studio.change(studio.form.copy(prompt = it)) }
+            Written(studio, family, job) { pick = Pick.WORDS }
+            val face = if (job != null && !studio.composing) Face.WORK else if (failed != null) Face.FAILED else if (reach == Computer.Reach.AWAY) Face.AWAY else Face.SETTINGS
+            AnimatedContent(face, Modifier.heightIn(min = 108.dp), { (fadeIn(tween(200, 100)) togetherWith fadeOut(tween(90))).using(SizeTransform(false) { _, _ -> snap() }) }, Alignment.BottomCenter, label = "face") { now ->
+                when (now) {
+                    Face.WORK -> Work(watch, engine.waiting.size, place)
+                    Face.FAILED -> Said(failed?.error ?: "It did not work.", null) {
+                        Chip("Try again", on = true) { place.clear(); studio.press() }
+                        val less = family?.qualities?.filter { it.pixels < place.outline.quality(family, form.quality).pixels }?.maxByOrNull { it.pixels }
+                        if (less != null) Chip("One size smaller") { place.clear(); studio.change(form.copy(quality = less.id)); studio.press() }
+                        Chip("Close") { place.clear() }
+                    }
+                    Face.AWAY -> Said((place as? Computer)?.trouble?.collectAsStateWithLifecycle()?.value ?: "${place.name} doesn't answer.", null) { Chip("Use this phone", on = true) { studio.go(studio.app.here) } }
+                    Face.SETTINGS -> Column {
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+                            val wanted = studio.wanted
+                            if (wanted != null || model == null) Chip("Get a model for ${(wanted ?: Mode.PICTURE).models}", on = true) { studio.shop(Shelf.READY) }
+                            else if (family == null) Chip(model.title, icon = Icons.models) { pick = Pick.MODEL }
+                            else {
+                                Chip(family.title.substringBefore(",").substringBefore(" Turbo")) { pick = Pick.MODEL }
+                                for (one in slots(family, form)) Chip(one.title, icon = if (one.path == null) Icons.add else null, picture = one.path) { if (one.path == null && (studio.canvas == null || one.role == "end")) photo(one.role) else slot = one }
+                                Chip(like(form, family)?.shape ?: form.shape.title) { pick = Pick.SHAPE }
+                                if (family.video) Chip("${form.seconds.takeIf { it in family.seconds } ?: family.seconds[1]} s") { pick = Pick.LENGTH }
+                                val plan = remember(model, family, form, all, reach) { studio.plan(model, family) }
+                                Chip(listOfNotNull(place.outline.quality(family, form.quality).title, plan.getOrNull()?.let(studio::expect)).joinToString(", ")) { pick = Pick.QUALITY }
+                                if (family.can("lora")) {
+                                    val used = form.loras.filter { use -> all.any { it.file == use.file && it.family == family.id } }
+                                    Chip(if (used.isEmpty()) "LoRAs" else if (used.size == 1) used.first().title.take(24) else "${used.size} LoRAs", on = used.isNotEmpty()) { pick = Pick.LORAS }
+                                }
+                                Chip("More", on = form.seed != null || form.steps != null || form.cfg != null) { pick = Pick.MORE }
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().heightIn(min = 60.dp), Alignment.Center) {
+                            when {
+                                typing && family?.recipe?.speech != null -> Soft("Words in \"quotation marks\" are spoken. A line that begins with \"Sound:\" says what else is heard.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                                studio.composing -> Soft("Press the mark, and it waits until this one is done.", Modifier.padding(horizontal = 20.dp))
+                                !typing -> Tabs(Mode.entries.map { it to it.title }, studio.wanted ?: family?.mode ?: Mode.PICTURE) { studio.choose(it) }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
+    slot?.let { one ->
+        Sheet(one.title, { slot = null }) {
+            val made = studio.canvas
+            if (made != null) Choice(if (made.video) "The end of your last video" else "Your last picture", false, trailing = { Photo(studio.app.gallery.small(made).path, Modifier.size(40.dp).clip(Round), 200) }) { studio.take(made, one.role); slot = null }
+            Choice("From your photos", false) { photo(one.role); slot = null }
+            if (one.path != null) Choice("Without this picture", false) { studio.leave(one.role, one.path); slot = null }
+        }
+    }
     val close = { pick = null }
     when (pick) {
         Pick.MODEL -> Sheet("Model", close) {
-            val models = all.filter { it.kind == Kind.MODEL }
+            // The other models are behind the other words: Picture, Video, Edit.
+            val models = all.filter { it.kind == Kind.MODEL && (family == null || studio.family(it)?.mode == family.mode) }
             for (item in models) {
                 val its = studio.family(item)
                 Choice(item.title, item.file == model?.file, listOfNotNull(its?.line, if (!studio.ready(item)) "Parts are missing. Open Models." else null).joinToString(" "), enabled = its != null && studio.ready(item)) {
@@ -162,6 +248,7 @@ fun CreateScreen(studio: Studio) {
         }
         Pick.LORAS -> if (family != null) Loras(studio, form, family, all.filter { it.kind == Kind.LORA && it.family == family.id }, close)
         Pick.MORE -> if (family != null) More(studio, form, family, close)
+        Pick.WORDS -> if (family != null) Words(studio, form, family, close)
         null -> Unit
     }
 }
@@ -172,88 +259,133 @@ private fun gives(form: Form, family: Family?) = family != null && (family.can("
 /** The size of the given picture, if the result gets its shape. */
 private fun like(form: Form, family: Family?): Size? = form.given?.takeIf { form.follow && gives(form, family) }
 
-/** The frame in which the picture appears. It always has the shape of what will be made. */
+private enum class Face { SETTINGS, WORK, FAILED, AWAY }
+
+/** The pictures that this model can use. */
+private fun slots(family: Family, form: Form): List<Slot> = buildList {
+    if (family.can("start")) add(Slot("start", if (!family.video) "From a picture" else if (form.start == null) "Start picture" else "Start", form.start))
+    if (family.can("end") && (form.start != null || form.end != null)) add(Slot("end", if (form.end == null) "End picture" else "End", form.end))
+    if (family.can("reference")) {
+        form.references.forEachIndexed { i, path -> add(Slot("reference", if (i == 0) "To change" else "Image ${i + 1}", path)) }
+        if (form.references.size < 3) add(Slot("reference", if (form.references.isEmpty()) "Picture to change" else "One more", null))
+    }
+}
+
+/** What somebody wants, in their own words. It is the largest thing on the screen, and can be changed right there. */
 @Composable
-private fun Easel(studio: Studio, job: JobState?, shape: Double) {
-    val preview by studio.place.preview.collectAsStateWithLifecycle()
-    val made = studio.shown
-    val running = job != null && !job.over
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(20.dp), Alignment.Center) {
-        val ratio = if (made != null && !running) made.width.toFloat() / made.height else shape.toFloat()
-        val height = minOf(maxWidth / ratio, 380.dp)
-        val frame = Modifier.width(height * ratio).height(height).clip(Round)
+private fun Sentence(text: String, hint: String, typing: Boolean, words: FocusRequester, onTyping: (Boolean) -> Unit, onChange: (String) -> Unit) {
+    val style = sentence(text.length)
+    BasicTextField(
+        text, onChange, Modifier.fillMaxWidth().focusRequester(words).onFocusChanged { onTyping(it.isFocused) }.semantics { contentDescription = hint },
+        textStyle = style.copy(color = Ink.text), cursorBrush = SolidColor(Ink.light), maxLines = if (typing) 9 else 4, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+        decorationBox = { inner ->
+            Box(Modifier.heightIn(min = 72.dp).padding(horizontal = 20.dp, vertical = 8.dp), Alignment.BottomStart) {
+                if (text.isEmpty()) Text(hint, color = Ink.soft, style = style)
+                inner()
+            }
+        },
+    )
+}
+
+/** Says that the sentence is written out for the model, and leads to the text. */
+@Composable
+private fun Written(studio: Studio, family: Family?, job: JobState?, open: () -> Unit) {
+    if (family == null || studio.wanted != null || !family.can("improve") || studio.place.catalogue.writer == null) return
+    val form = studio.form
+    val used = form.loras.filter { use -> studio.place.models.value.any { it.file == use.file && it.family == family.id } }
+    val whom = family.title.substringBefore(",") + when (used.size) { 0 -> ""; 1 -> " and ${used.first().title}"; else -> " and ${used.size} LoRAs" }
+    val line = when {
+        studio.writer == null -> "Get help with the words"
+        job?.words != null && !studio.composing -> "What ${family.title.substringBefore(",")} reads"
+        !form.improve -> "$whom reads it as it is"
+        form.words != null -> "Your own version for $whom"
+        else -> "Written out for $whom"
+    }
+    Row(Modifier.padding(horizontal = 12.dp).clip(Round).clickable(role = Role.Button, onClick = open).heightIn(min = 48.dp).padding(horizontal = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        Icon(Icons.pen, null, Modifier.size(18.dp), Ink.soft)
+        Text(line, Modifier.weight(1f, false), Ink.soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Icon(Icons.next, null, Modifier.size(16.dp), Ink.soft)
+    }
+}
+
+/** What the model reads. Somebody can change it, ask for another one, or send their own words as they are. */
+@Composable
+private fun Words(studio: Studio, form: Form, family: Family, close: () -> Unit) = Sheet("What ${family.title.substringBefore(",")} reads", close) {
+    val place = studio.place
+    val writer = place.catalogue.writer
+    val downloads by place.downloads.collectAsStateWithLifecycle()
+    val job = studio.watch(place).job?.takeIf { !it.over }
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf(form.words ?: job?.words.orEmpty()) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val model = studio.model(place.models.value)
+    fun write(again: Int) {
+        if (model == null) return
+        busy = true
+        error = null
+        scope.launch {
+            try { text = place.write(studio.wish(model, family).copy(words = null, again = again), model, family) ?: form.prompt } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { error = e.message ?: "That did not work." }
+            busy = false
+        }
+    }
+    var turn by remember { mutableIntStateOf(0) }
+    val inside = Modifier.padding(horizontal = 20.dp)
+    if (studio.writer == null && writer != null) return@Sheet Column(inside, Arrangement.spacedBy(12.dp)) {
+        Text("Every model was trained on its own kind of text. The Writer is a language model on ${place.name}. It turns your sentence into what the model knows best, with the word that starts each of your LoRAs.", style = MaterialTheme.typography.bodyMedium)
+        if (downloads.any { it.waits && it.sha256 == writer.file.sha256 }) Soft("It is being downloaded.")
+        else MainButton("Download to ${place.name}", detail = run.hexposure.core.Downloader.bytes(writer.file.size)) { place.get(writer); close() }
+        Soft("Licence: ${writer.licence.name}.")
+    }
+    LaunchedEffect(Unit) { if (text.isEmpty() && form.improve && form.prompt.isNotBlank() && job == null) write(0) }
+    Column(inside, Arrangement.spacedBy(10.dp)) {
         when {
-            running -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(frame.background(Ink.raised).border(1.dp, Ink.line, Round), Alignment.Center) {
-                    val picture = preview?.takeIf { it.first == job.id }?.second
-                    if (picture != null) Show(picture, Modifier.fillMaxSize(), ContentScale.Crop, "The picture so far")
-                }
-                Gap(14.dp)
-                Status(studio, job)
-            }
-            made != null -> Box(frame) { Result(studio, made, Modifier.fillMaxSize()) }
-            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(frame.border(1.dp, Ink.line, Round), Alignment.Center) { Icon(Icons.create, null, Modifier.size(34.dp), Ink.line) }
-                if (job?.stage == Stage.FAILED) {
-                    Gap(14.dp)
-                    Text(job.error ?: "It did not work.", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
+            busy -> Text("Writing. The first time takes half a minute, and then a few seconds.", Modifier.heightIn(min = 96.dp), Ink.soft, style = MaterialTheme.typography.bodyLarge)
+            form.prompt.isBlank() -> Text("Write what you want to see, and read here what becomes of it.", color = Ink.soft, style = MaterialTheme.typography.bodyLarge)
+            text.isNotEmpty() -> Field(text, "What the model reads", lines = 40, minLines = 3) { text = it }
+            !form.improve -> Text(form.prompt, style = MaterialTheme.typography.bodyLarge)
+            job != null -> Text("It writes your words out when it's their turn.", color = Ink.soft, style = MaterialTheme.typography.bodyLarge)
         }
+        error?.let { Text(it, color = Ink.alarm, style = MaterialTheme.typography.bodyMedium) }
+        if (text.isNotEmpty() && !busy) MainButton("Use this text") { studio.change(studio.form.copy(words = text.trim(), improve = true)); close() }
+        if (form.improve && form.prompt.isNotBlank() && !busy && job == null) QuietButton(if (text.isEmpty()) "Write it" else "Write another one", Modifier.fillMaxWidth()) { write(++turn) }
+        Toggle("Write my words out", "Off, the model reads exactly what you wrote.", form.improve) { studio.change(studio.form.copy(improve = it, words = null)); if (!it) text = "" }
     }
-    if (made != null && !running) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 8.dp), Arrangement.spacedBy(8.dp)) { Actions(studio, made) { studio.shown = null } }
 }
 
+/** What goes on while something is made: how long it still takes, and what it does now. */
 @Composable
-private fun Status(studio: Studio, job: JobState) {
-    val engine by studio.place.state.collectAsStateWithLifecycle()
-    val clock = clock(job)
-    Column(Modifier.fillMaxWidth()) {
-        Bar(partDone(job, clock))
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stageText(job), style = MaterialTheme.typography.titleSmall)
-                val passed = job.seconds + clock
-                val left = timeLeft(job, clock)
-                Soft("${clockText(passed)} so far" + (if (left > 3) " · about ${about(left)} left" else "") + if (engine.waiting.isNotEmpty()) " · ${engine.waiting.size} waiting" else "")
-            }
-            if (job.stage != Stage.FETCHING) QuietButton("Stop") { studio.place.stop(job.id) }
+private fun Work(watch: Watch, waiting: Int, place: Place) {
+    val reach = (place as? Computer)?.reach?.collectAsStateWithLifecycle()?.value
+    val job = watch.job
+    if (reach == Computer.Reach.AWAY) return Said("${place.name} is out of reach", "It goes on working. The ${if (job?.video == true) "video" else "picture"} comes when it is back.")
+    val stage = job?.let(::stageText).orEmpty()
+    val more = if (waiting > 0) ", $waiting more waiting" else ""
+    val count = watch.count
+    if (count == null || job?.resting == true) return Said(stage, if (waiting > 0) "$waiting more waiting" else null)
+    Column(Modifier.fillMaxWidth().heightIn(min = 108.dp).padding(horizontal = 20.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        Row(Modifier.clearAndSetSemantics {}) {
+            Text("${count.first}", Modifier.alignByBaseline(), style = Count)
+            Text(count.second, Modifier.alignByBaseline().padding(start = 4.dp), Ink.soft, style = MaterialTheme.typography.headlineSmall)
         }
+        Text(stage + more, Modifier.padding(top = 2.dp).semantics { liveRegion = LiveRegionMode.Polite }, Ink.soft, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     }
 }
 
-private fun clockText(seconds: Double): String = "%d:%02d".format(seconds.toInt() / 60, seconds.toInt() % 60)
+/** A short message in the place of the settings, with what can be done about it. */
+@Composable
+private fun Said(title: String, line: String?, ways: (@Composable () -> Unit)? = null) = Column(
+    Modifier.fillMaxWidth().heightIn(min = 108.dp).padding(horizontal = 20.dp).semantics { liveRegion = LiveRegionMode.Polite }, Arrangement.Center, Alignment.CenterHorizontally,
+) {
+    Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
+    if (line != null) Soft(line, Modifier.padding(top = 4.dp), MaterialTheme.typography.bodyMedium)
+    if (ways != null) Row(Modifier.padding(top = 6.dp).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { ways() }
+}
 
 @Composable
 private fun Outline(shape: Double) = Box(Modifier.size(30.dp), Alignment.Center) {
     val ratio = shape.toFloat()
     Box(Modifier.size(if (ratio >= 1) 26.dp else 26.dp * ratio, if (ratio >= 1) 26.dp / ratio else 26.dp).border(1.5.dp, Ink.soft))
-}
-
-/** The pictures that the user gives to the model. */
-@Composable
-private fun Given(studio: Studio, form: Form, family: Family, photo: (String) -> Unit) {
-    val slots = buildList {
-        if (family.can("start")) add(Triple(if (family.video) "Start picture" else "From a picture", "start", form.start))
-        if (family.can("end")) add(Triple("End picture", "end", form.end))
-        if (family.can("reference")) {
-            form.references.forEach { add(Triple("Picture to change", "reference", it)) }
-            if (form.references.size < 4) add(Triple(if (form.references.isEmpty()) "Picture to change" else "One more", "reference", null))
-        }
-    }
-    if (slots.isEmpty()) return
-    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 14.dp), Arrangement.spacedBy(8.dp)) {
-        for ((title, role, path) in slots) Row(
-            Modifier.clip(Round).border(1.dp, Ink.line, Round).clickable(role = Role.Button) { photo(role) }.heightIn(min = 52.dp).padding(end = if (path == null) 14.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (path != null) Photo(path, Modifier.size(52.dp), 200) else Icon(Icons.add, null, Modifier.padding(start = 12.dp).size(18.dp), Ink.soft)
-            Text(title, Modifier.padding(start = 10.dp), color = if (path == null) Ink.soft else Ink.text, style = MaterialTheme.typography.labelMedium)
-            if (path != null) IconButton(Icons.close, "Remove", tint = Ink.soft) {
-                studio.leave(role, path)
-            }
-        }
-    }
 }
 
 @Composable
@@ -293,7 +425,8 @@ private fun Turn(title: String, value: Double, range: ClosedRange<Double>, modif
 
 @Composable
 private fun More(studio: Studio, form: Form, family: Family, close: () -> Unit) = Sheet("More", close) {
-    if (family.can("improve") && family.parts.any { it.role == "helper" && studio.place.stock.of(it.file) != null }) Column(Modifier.padding(horizontal = 20.dp)) {
+    // Where there is a Writer, this is beside its text.
+    if (family.can("improve") && studio.place.catalogue.writer == null && family.parts.any { it.role == "helper" && studio.place.stock.of(it.file) != null }) Column(Modifier.padding(horizontal = 20.dp)) {
         Toggle("Write my words out", "A small language model turns a short description into the long one that this model works best with.", form.improve) { studio.change(form.copy(improve = it)) }
     }
     Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(6.dp)) {

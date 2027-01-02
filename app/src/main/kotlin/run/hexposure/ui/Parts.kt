@@ -1,10 +1,8 @@
 package run.hexposure.ui
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +19,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -37,6 +36,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,7 +45,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -60,31 +59,49 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 import run.hexposure.App
+import run.hexposure.core.Fit
+import run.hexposure.core.Search
+import run.hexposure.data.Gallery
+import run.hexposure.data.Settings
 
 val Round = RoundedCornerShape(12.dp)
 
-/** Thin line drawings, made for this app. */
+/** Line drawings in the manner of the mark: straight ends and sharp corners. */
 object Icons {
-    private fun icon(name: String, vararg paths: String): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-        for (path in paths) addPath(PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.White), strokeLineWidth = 1.6f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
+    private fun icon(name: String, vararg paths: String, filled: Boolean = false): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        for (path in paths) addPath(
+            PathParser().parsePathString(path).toNodes(), fill = if (filled) SolidColor(Color.White) else null, stroke = SolidColor(Color.White), strokeLineWidth = 1.7f,
+            strokeLineCap = StrokeCap.Butt, strokeLineJoin = StrokeJoin.Miter, strokeLineMiter = 6f,
+        )
     }.build()
 
-    val create by lazy { icon("Create", "M3.2,7.8 L7.4,3.6 L16.6,3.6 L20.8,7.8 L20.8,20.6 L18,20.6 L12,12.6 L6,20.6 L3.2,20.6 Z", "M12,5.6 A2.3,2.3 0 1,0 12,10.2 A2.3,2.3 0 1,0 12,5.6 Z") }
-    val gallery by lazy { icon("Gallery", "M3.5,5 L20.5,5 L20.5,19 L3.5,19 Z", "M3.5,15.5 L8.5,11 L12.5,15 L15.5,12.5 L20.5,16.5", "M15.5,8.7 L15.6,8.7") }
-    val models by lazy { icon("Models", "M12,3 L20.5,7.5 L12,12 L3.5,7.5 Z", "M3.5,12 L12,16.5 L20.5,12", "M3.5,16.5 L12,21 L20.5,16.5") }
-    val settings by lazy { icon("Settings", "M4,7 L13,7 M18,7 L20,7 M4,17 L6,17 M11,17 L20,17", "M15.5,4.5 A2.5,2.5 0 1,0 15.5,9.5 A2.5,2.5 0 1,0 15.5,4.5 Z", "M8.5,14.5 A2.5,2.5 0 1,0 8.5,19.5 A2.5,2.5 0 1,0 8.5,14.5 Z") }
+    val gallery by lazy { icon("Gallery", "M3.5,4.5 H20.5 V19.5 H3.5 Z", "M3.5,16 L8.7,10.8 L13,15.1 L15.5,12.6 L20.5,17.6") }
+    val models by lazy { icon("Models", "M12,3.5 L21,8 L12,12.5 L3,8 Z", "M3,12.2 L12,16.7 L21,12.2", "M3,16.4 L12,20.9 L21,16.4") }
+    val settings by lazy { icon("Settings", "M3,7.5 H13 M18,7.5 H21 M3,16.5 H6 M11,16.5 H21", "M15.5,4.7 L18.3,7.5 L15.5,10.3 L12.7,7.5 Z", "M8.5,13.7 L11.3,16.5 L8.5,19.3 L5.7,16.5 Z") }
     val close by lazy { icon("Close", "M6,6 L18,18 M18,6 L6,18") }
-    val add by lazy { icon("Add", "M12,5 L12,19 M5,12 L19,12") }
+    val add by lazy { icon("Add", "M12,5 V19 M5,12 H19") }
     val down by lazy { icon("Down", "M7,10 L12,15 L17,10") }
-    val play by lazy { icon("Play", "M8,5.5 L18.5,12 L8,18.5 Z") }
-    val check by lazy { icon("Chosen", "M5,12.5 L10,17.5 L19,7") }
-    val next by lazy { icon("Open", "M9.5,5.5 L16,12 L9.5,18.5") }
+    val play by lazy { icon("Play", "M8.5,6 V18 L18,12 Z", filled = true) }
+    val check by lazy { icon("Chosen", "M4.5,12.5 L9.7,17.7 L19.5,7") }
+    val next by lazy { icon("Open", "M9.5,6 L15.5,12 L9.5,18") }
     val back by lazy { icon("Back", "M14.5,5.5 L8,12 L14.5,18.5") }
-    val search by lazy { icon("Search", "M10.5,4 A6.5,6.5 0 1,0 10.5,17 A6.5,6.5 0 1,0 10.5,4 Z", "M15.5,15.5 L20,20") }
+    val search by lazy { icon("Search", "M10.5,4 A6.5,6.5 0 1,0 10.5,17 A6.5,6.5 0 1,0 10.5,4 Z", "M15.2,15.2 L20.5,20.5") }
+    val pen by lazy { icon("Words", "M4,20 L5,15.5 L16.5,4 L20,7.5 L8.5,19 Z", "M14,6.5 L17.5,10") }
+    val more by lazy { icon("More", "M4,11.1 H5.8 V12.9 H4 Z M11.1,11.1 H12.9 V12.9 H11.1 Z M18.2,11.1 H20 V12.9 H18.2 Z", filled = true) }
+    val move by lazy { icon("Animate", "M3.5,5.5 H15 V18.5 H3.5 Z", "M15,10.5 L20.5,7 V17 L15,13.5") }
+    val change by lazy { icon("Edit", "M4,8.5 H17 M13,4.5 L17,8.5 L13,12.5", "M20,15.5 H7 M11,11.5 L7,15.5 L11,19.5") }
+    val larger by lazy { icon("Larger", "M4,20 V12 H12 V20 Z", "M9,4 H20 V15", "M20,4 L13.5,10.5") }
+    val save by lazy { icon("Save", "M12,4 V15 M7,10.5 L12,15.5 L17,10.5", "M4.5,16 V20 H19.5 V16") }
+    val share by lazy { icon("Share", "M12,16 V4.5 M7,9.5 L12,4.5 L17,9.5", "M6.5,12.5 H4.5 V20 H19.5 V12.5 H17.5") }
+    val sound by lazy { icon("Sound", "M3.5,9.5 H7.5 L12.5,5 V19 L7.5,14.5 H3.5 Z", "M16,8.5 A5,5 0 0,1 16,15.5", "M18.5,5.8 A8.8,8.8 0 0,1 18.5,18.2") }
+    val silent by lazy { icon("No sound", "M3.5,9.5 H7.5 L12.5,5 V19 L7.5,14.5 H3.5 Z", "M16,9 L21,15 M21,9 L16,15") }
+    val again by lazy { icon("Again", "M5,12 A7,7 0 1,1 7.2,17.1", "M5,6.5 V12 H10.5") }
 }
 
 @Composable
@@ -109,34 +126,35 @@ fun MainButton(text: String, modifier: Modifier = Modifier, detail: String? = nu
 
 @Composable
 fun QuietButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) = Box(
-    modifier.clip(Round).border(1.dp, Ink.line, Round).clickable(enabled, role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 46.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+    modifier.defaultMinSize(minHeight = 48.dp).clip(Round).background(Ink.veil).clickable(enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
     Alignment.Center,
-) { Text(text, color = if (enabled) Ink.text else Ink.soft, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+) { Text(text, color = if (enabled) Ink.text else Ink.soft, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
 
+/** `over` puts shade under it, for a place on a picture. */
 @Composable
-fun IconButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Ink.text, onClick: () -> Unit) =
-    Box(modifier.size(48.dp).clip(Round).clickable(role = Role.Button, onClickLabel = label, onClick = onClick), Alignment.Center) { Icon(icon, label, Modifier.size(22.dp), tint) }
+fun IconButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color = Ink.text, over: Boolean = false, onClick: () -> Unit) =
+    Box(modifier.size(48.dp).clip(Round).background(if (over) Ink.shade else Color.Transparent).clickable(role = Role.Button, onClickLabel = label, onClick = onClick), Alignment.Center) { Icon(icon, label, Modifier.size(24.dp), tint) }
 
-/** A small choice that shows its present value. */
+/** A small choice that shows its present value. It looks 40 high and takes touches on 48. */
 @Composable
-fun Chip(text: String, modifier: Modifier = Modifier, on: Boolean = false, icon: ImageVector? = null, onClick: () -> Unit) = Row(
-    modifier.clip(Round).border(BorderStroke(1.dp, if (on) Ink.light else Ink.line), Round).clickable(role = Role.Button, onClick = onClick).defaultMinSize(minHeight = 44.dp).padding(horizontal = 14.dp),
-    Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
+fun Chip(text: String, modifier: Modifier = Modifier, on: Boolean = false, icon: ImageVector? = null, picture: String? = null, onClick: () -> Unit) = Box(
+    modifier.minimumInteractiveComponentSize().clip(Round).background(if (on) Ink.light else Ink.veil).clickable(role = Role.Button, onClick = onClick), Alignment.Center,
 ) {
-    Text(text, color = Ink.text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    if (icon != null) Icon(icon, null, Modifier.size(16.dp), Ink.soft)
+    Row(Modifier.heightIn(min = 40.dp).padding(start = if (picture != null) 4.dp else if (icon != null) 11.dp else 14.dp, end = 14.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        if (picture != null) Photo(picture, Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)), 200)
+        if (icon != null) Icon(icon, null, Modifier.size(18.dp), if (on) Ink.onLight else Ink.text)
+        Text(text, color = if (on) Ink.onLight else Ink.text, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
+/** Words in a row, of which one is chosen. */
 @Composable
-fun <T> Tabs(items: List<Pair<T, String>>, chosen: T, modifier: Modifier = Modifier, onChoose: (T) -> Unit) = Row(modifier, Arrangement.spacedBy(22.dp)) {
+fun <T> Tabs(items: List<Pair<T, String>>, chosen: T?, modifier: Modifier = Modifier, space: Dp = 0.dp, onChoose: (T) -> Unit) = Row(modifier, Arrangement.spacedBy(space)) {
     for ((value, title) in items) {
         val on = value == chosen
-        Box(
-            Modifier.selectable(on, role = Role.Tab) { onChoose(value) }.defaultMinSize(minHeight = 48.dp).drawBehind {
-                if (on) drawRect(Ink.light, Offset(0f, size.height - 2.dp.toPx()), Size(size.width, 2.dp.toPx()))
-            },
-            Alignment.Center,
-        ) { Text(title, color = if (on) Ink.text else Ink.soft, style = MaterialTheme.typography.titleSmall) }
+        Box(Modifier.clip(Round).selectable(on, role = Role.Tab) { onChoose(value) }.heightIn(min = 48.dp).padding(horizontal = 14.dp), Alignment.Center) {
+            Text(title, color = if (on) Ink.text else Ink.soft, style = MaterialTheme.typography.titleMedium, fontWeight = if (on) Strong else null, maxLines = 1)
+        }
     }
 }
 
@@ -194,7 +212,7 @@ fun Bar(part: Float?, modifier: Modifier = Modifier, height: Dp = 2.dp) = Box(mo
 @Composable
 fun Photo(source: String?, modifier: Modifier = Modifier, width: Int = 450, scale: ContentScale = ContentScale.Crop, label: String? = null) {
     val pictures = (LocalContext.current.applicationContext as App).pictures
-    val picture by produceState(source?.let(pictures::ready), source) { if (source != null && value == null) value = pictures.load(source, width) else if (source == null) value = null }
+    val picture by produceState(source?.let { pictures.ready(it, width) }, source) { value = if (source == null) null else pictures.ready(source, width) ?: pictures.load(source, width) }
     Box(modifier.background(Ink.raised)) { picture?.let { Show(it, Modifier.matchParentSize(), scale, label) } }
 }
 

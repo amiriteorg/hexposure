@@ -6,8 +6,11 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import run.hexposure.core.Catalogue
 import run.hexposure.core.Keys
+import run.hexposure.core.Tempo
 import run.hexposure.core.Times
 import run.hexposure.place.Known
 import java.security.KeyStore
@@ -42,6 +45,16 @@ class Settings(context: Context) {
     var times: Times
         get() = store.getString("times", null)?.let { runCatching { Catalogue.json.decodeFromString(Times.serializer(), it) }.getOrNull() } ?: Times()
         set(value) = store.edit().putString("times", Catalogue.json.encodeToString(Times.serializer(), value)).apply()
+
+    /** How the parts of a job share its time, for each kind of job. */
+    var tempos: Map<String, Tempo>
+        get() = store.getString("tempos", null)?.let { runCatching { Catalogue.json.decodeFromString(MapSerializer(String.serializer(), Tempo.serializer()), it) }.getOrNull() } ?: emptyMap()
+        set(value) = store.edit().putString("tempos", Catalogue.json.encodeToString(MapSerializer(String.serializer(), Tempo.serializer()), value)).apply()
+
+    /** Videos on the first screen play without sound until somebody asks for it. */
+    var sound: Boolean
+        get() = store.getBoolean("sound", false)
+        set(value) = store.edit().putBoolean("sound", value).apply()
 
     /** The last form on the Create screen, one for each place. The phone's own has no address. */
     fun draft(place: String): String? = store.getString("draft$place", null)

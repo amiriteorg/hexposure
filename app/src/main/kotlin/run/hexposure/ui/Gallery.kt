@@ -1,169 +1,274 @@
 package run.hexposure.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.SurfaceTexture
 import android.media.MediaPlayer
-import android.view.Surface
 import android.view.TextureView
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import android.view.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
+import run.hexposure.core.Fit
+import run.hexposure.core.Search
+import run.hexposure.data.Pictures
 import run.hexposure.engine.Made
 
+/** Everything that was made, edge to edge and in its own shapes. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun GalleryScreen(studio: Studio) {
-    val items by studio.app.gallery.items.collectAsStateWithLifecycle()
-    var open by remember { mutableStateOf<String?>(null) }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) studio.larger(uri) }
-    val pick = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
-    val made = items.firstOrNull { it.id == open }
-    if (made != null) return Detail(studio, made) { open = null }
-    if (items.isEmpty()) return Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Icon(Icons.gallery, null, Modifier.size(34.dp), Ink.soft)
-        Gap(14.dp)
-        Text("What you make appears here", style = MaterialTheme.typography.titleMedium)
-        Soft("Pictures and videos stay on this phone until you share or save them.", Modifier.padding(top = 4.dp))
-        Gap(18.dp)
-        QuietButton("Make your own photo or video larger", onClick = pick)
-    }
-    LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Box(Modifier.padding(horizontal = 20.dp, vertical = 10.dp)) { QuietButton("Make your own photo or video larger", Modifier.fillMaxWidth(), onClick = pick) }
+    val all by studio.app.gallery.items.collectAsStateWithLifecycle()
+    var only by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var seek by rememberSaveable { mutableStateOf<String?>(null) }
+    val items = remember(all, only, seek) { all.filter { (only == null || it.video == only) && (seek.isNullOrBlank() || seek!!.trim().split(' ').all { word -> word in it.wish?.prompt.orEmpty().lowercase() || word in it.model.lowercase() }) } }
+    val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(Modifier.fillMaxSize()) {
+        if (items.isEmpty()) Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            SmallMark(72.dp, color = Ink.light.copy(alpha = 0.25f))
+            Gap(20.dp)
+            Text(if (all.isEmpty()) "What you make appears here" else "Nothing found", style = MaterialTheme.typography.titleMedium)
+            if (all.isEmpty()) Soft("It stays on this phone until you share or save it.", Modifier.padding(top = 4.dp))
+        } else LazyVerticalStaggeredGrid(StaggeredGridCells.Adaptive(160.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalItemSpacing = 3.dp) {
+            items(items, key = { it.id }) { item ->
+                Box(Modifier.fillMaxWidth().aspectRatio((item.width.toFloat() / item.height).coerceIn(0.5f, 2.2f)).clickable(role = Role.Button, onClickLabel = "Open") { studio.open = item }) {
+                    Photo(studio.app.gallery.small(item).path, Modifier.fillMaxSize(), 450, label = item.wish?.prompt ?: if (item.video) "A video" else "A picture")
+                    if (item.video) Text(
+                        "0:%02d".format(Math.round(item.frames.toFloat() / maxOf(1, item.fps))), Modifier.align(Alignment.BottomStart).padding(8.dp).background(Ink.shade, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
         }
-        items(items, key = { it.id }) { item ->
-            Box(Modifier.aspectRatio(1f).clickable(role = Role.Button, onClickLabel = "Open") { open = item.id }) {
-                Photo(studio.app.gallery.small(item).path, Modifier.fillMaxSize(), 450, label = item.wish?.prompt)
-                if (item.video) Row(Modifier.align(Alignment.BottomStart).padding(8.dp).background(Ink.ground.copy(alpha = .7f), Round).padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.play, "Video", Modifier.size(12.dp), Ink.text)
-                    Text(" ${Math.round(item.frames.toFloat() / maxOf(1, item.fps))} s", style = MaterialTheme.typography.labelSmall)
+        if (all.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().height(top + 40.dp).background(Brush.verticalGradient(0f to Color(0x80000000), 1f to Color.Transparent)))
+            Row(Modifier.fillMaxWidth().padding(top = top).padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                val words = seek
+                if (words == null) {
+                    Tabs(listOf(null to "All", true to "Videos", false to "Pictures"), only, Modifier.background(Ink.shade, Round)) { only = it }
+                    Spacer(Modifier.weight(1f))
+                } else Box(Modifier.weight(1f).background(Ink.raised, Round).padding(horizontal = 14.dp)) { Field(words, "What was it about?", line = false) { seek = it } }
+                IconButton(if (words == null) Icons.search else Icons.close, if (words == null) "Search" else "End the search", over = true) { seek = if (words == null) "" else null }
+            }
+        }
+    }
+}
+
+/** One result over the whole screen. A swipe shows the next one, and a tap takes everything else away. */
+@Composable
+fun Viewer(studio: Studio, first: Made) {
+    val all by studio.app.gallery.items.collectAsStateWithLifecycle()
+    val items = all.ifEmpty { listOf(first) }
+    val pages = rememberPagerState(items.indexOfFirst { it.id == first.id }.coerceAtLeast(0)) { items.size }
+    val made = items.getOrNull(pages.currentPage) ?: return
+    var bare by rememberSaveable { mutableStateOf(false) }
+    var near by remember { mutableStateOf(false) }
+    var more by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    BackHandler { studio.open = null }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(pages, Modifier.fillMaxSize(), userScrollEnabled = !near, pageSpacing = 12.dp, key = { items.getOrNull(it)?.id ?: it }) { at ->
+            val one = items[at]
+            val ratio = one.width.toFloat() / one.height
+            Box(Modifier.fillMaxSize(), Alignment.Center) {
+                val path = studio.app.gallery.file(one).path
+                if (!one.video) Closer(path, one.wish?.prompt, at == pages.currentPage, { near = it }) { bare = !bare }
+                else Box(Modifier.aspectRatio(ratio).semantics { contentDescription = "Video: " + one.wish?.prompt.orEmpty() }) {
+                    Photo(studio.app.gallery.small(one).path, Modifier.fillMaxSize(), 1100)
+                    if (at == pages.settledPage) Film(path, Modifier.fillMaxSize()) { bare = !bare }
+                }
+            }
+        }
+        AnimatedVisibility(!bare, Modifier.align(Alignment.TopStart), enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
+            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color(0x99000000), 1f to Color.Transparent)).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(Icons.back, "Back", over = true) { studio.open = null }
+                Spacer(Modifier.weight(1f))
+                IconButton(Icons.more, "More", over = true) { more = true }
+            }
+        }
+        AnimatedVisibility(!bare, Modifier.align(Alignment.BottomStart), enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) {
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color.Transparent, 0.35f to Color(0xB3000000), 1f to Color(0xE6000000))).navigationBarsPadding().padding(top = 40.dp, bottom = 8.dp)) {
+                made.wish?.prompt?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.fillMaxWidth().clickable(onClickLabel = "Show everything about it") { more = true }.padding(horizontal = 20.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), Arrangement.SpaceEvenly) {
+                    if (made.video) Act(Icons.move, "Go on") { studio.use(made, "start", true) } else {
+                        Act(Icons.move, "Animate") { studio.use(made, "start", true) }
+                        Act(Icons.change, "Edit") { studio.use(made, "reference", false) }
+                    }
+                    Act(Icons.larger, "Larger") { studio.larger(made) }
+                    Act(Icons.save, "Save") { studio.save(made) }
+                    Act(Icons.share, "Share") { context.startActivity(studio.app.gallery.share(made)) }
                 }
             }
         }
     }
+    if (more) About(studio, made) { more = false }
 }
 
 @Composable
-private fun Detail(studio: Studio, made: Made, close: () -> Unit) {
-    BackHandler(onBack = close)
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(Icons.back, "Back", onClick = close)
-            Column(Modifier.weight(1f)) {
-                Text(made.model.ifEmpty { "Graven" }, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                Soft("${made.width} × ${made.height} · made in ${about(made.seconds)}" + made.place?.let { " on $it" }.orEmpty(), lines = 1)
-            }
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds(), Alignment.Center) { Result(studio, made, if (made.video) Modifier.aspectRatio(made.width.toFloat() / made.height) else Modifier.fillMaxSize(), zoom = true) }
-        made.wish?.prompt?.let { Soft(it, Modifier.padding(horizontal = 20.dp, vertical = 10.dp), MaterialTheme.typography.bodyMedium, 4) }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 14.dp, top = 4.dp), Arrangement.spacedBy(8.dp)) { Actions(studio, made, close) }
+private fun RowScope.Act(icon: ImageVector, label: String, onClick: () -> Unit) = Column(
+    Modifier.weight(1f).clip(Round).clickable(role = Role.Button, onClick = onClick).heightIn(min = 64.dp).padding(vertical = 8.dp), Arrangement.spacedBy(5.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+) {
+    Icon(icon, null, Modifier.size(24.dp), Ink.text)
+    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+}
+
+/** How a result was made, and what is done less often. */
+@Composable
+private fun About(studio: Studio, made: Made, close: () -> Unit) = Sheet(made.model.ifEmpty { "Graven" }, close) {
+    val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
+    var sure by remember(made.id) { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp)) {
+        Soft(
+            listOfNotNull(
+                "${made.width} × ${made.height}", if (made.video) "${Math.round(made.frames.toFloat() / maxOf(1, made.fps))} seconds" else null, "made in ${about(made.seconds)}" + made.place?.let { " on $it" }.orEmpty(),
+                made.wish?.loras?.takeIf { it.isNotEmpty() }?.joinToString(" and ", "with ") { it.title }, made.seed.takeIf { it >= 0 }?.let { "seed $it" },
+            ).joinToString(", "),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        made.wish?.prompt?.takeIf { it.isNotBlank() }?.let { Said("You wrote", it) { clipboard.setPrimaryClip(ClipData.newPlainText("Graven", it)); studio.message = "Copied." } }
+        made.words?.takeIf { it.isNotBlank() && it != made.wish?.prompt }?.let { Said("The model read", it) { clipboard.setPrimaryClip(ClipData.newPlainText("Graven", it)); studio.message = "Copied." } }
+        if (made.wish != null) QuietButton("Use these settings again", Modifier.fillMaxWidth()) { studio.again(made); close() }
+        QuietButton(if (sure) "Really delete it?" else "Delete", Modifier.fillMaxWidth()) { if (sure) { close(); studio.delete(made) } else sure = true }
     }
 }
 
-/** What can be done with a result. */
 @Composable
-fun Actions(studio: Studio, made: Made, gone: () -> Unit) {
-    val context = LocalContext.current
-    var sure by remember(made.id) { mutableStateOf(false) }
-    QuietButton(if (made.video) "Go on from the end" else "Animate") { studio.use(made, "start", true) }
-    if (!made.video) QuietButton("Edit") { studio.use(made, "reference", false) }
-    if (made.wish != null) QuietButton("Use settings") { studio.again(made) }
-    QuietButton("Larger") { studio.larger(made) }
-    QuietButton("Save") { studio.save(made) }
-    QuietButton("Share") { context.startActivity(studio.app.gallery.share(made)) }
-    QuietButton(if (sure) "Really delete?" else "Delete") { if (sure) { studio.delete(made); gone() } else sure = true }
+private fun Said(title: String, text: String, copy: () -> Unit) = Column(Modifier.fillMaxWidth().clip(Round).clickable(role = Role.Button, onClickLabel = "Copy", onClick = copy)) {
+    Soft(title)
+    Text(text, style = MaterialTheme.typography.bodyMedium)
 }
 
+/** A picture that two fingers or a double tap bring closer. While it is, it moves with the finger, and otherwise a swipe turns the page. */
 @Composable
-fun Result(studio: Studio, made: Made, modifier: Modifier = Modifier, zoom: Boolean = false) {
-    val path = studio.app.gallery.file(made).path
-    if (made.video) return Film(path, modifier.semantics { contentDescription = "Video: " + made.wish?.prompt.orEmpty() })
+private fun Closer(path: String, label: String?, here: Boolean, onNear: (Boolean) -> Unit, onTap: () -> Unit) {
     var scale by remember(path) { mutableFloatStateOf(1f) }
     var shift by remember(path) { mutableStateOf(Offset.Zero) }
-    Photo(
-        path,
-        (if (!zoom) modifier else modifier.pointerInput(path) { detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; shift = Offset.Zero } else scale = 2.5f }) }
+    LaunchedEffect(here) { if (!here) { scale = 1f; shift = Offset.Zero } }
+    LaunchedEffect(here, scale > 1f) { if (here) onNear(scale > 1f) }
+    val picture = photo(path, 2048)
+    if (picture != null) Show(
+        picture,
+        Modifier.fillMaxSize().pointerInput(path) { detectTapGestures(onTap = { onTap() }, onDoubleTap = { if (scale > 1f) { scale = 1f; shift = Offset.Zero } else scale = 2.5f }) }
             .pointerInput(path) {
-                detectTransformGestures { _, pan, change, _ ->
-                    scale = (scale * change).coerceIn(1f, 8f)
-                    val limit = Offset(size.width * (scale - 1) / 2, size.height * (scale - 1) / 2)
-                    shift = (shift + pan).let { Offset(it.x.coerceIn(-limit.x, limit.x), it.y.coerceIn(-limit.y, limit.y)) }
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val event = awaitPointerEvent()
+                        if (event.changes.count { it.pressed } > 1 || scale > 1f) {
+                            scale = (scale * event.calculateZoom()).coerceIn(1f, 8f)
+                            val limit = Offset(size.width * (scale - 1) / 2, size.height * (scale - 1) / 2)
+                            shift = (shift + event.calculatePan()).let { Offset(it.x.coerceIn(-limit.x, limit.x), it.y.coerceIn(-limit.y, limit.y)) }
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
                 }
-            }.graphicsLayer { scaleX = scale; scaleY = scale; translationX = shift.x; translationY = shift.y }),
-        2048, ContentScale.Fit, made.wish?.prompt,
+            }.graphicsLayer { scaleX = scale; scaleY = scale; translationX = shift.x; translationY = shift.y },
+        ContentScale.Fit, label,
     )
 }
 
-/** Plays a video in a loop, with sound. A tap stops it and starts it again. */
+/** Plays a video in a loop. It stays out of sight until its first picture is there, so what lies behind it shows until then. */
 @Composable
-fun Film(path: String, modifier: Modifier = Modifier) = key(path) {
-    var playing by remember(path) { mutableStateOf(true) }
-    Box(modifier, Alignment.Center) {
-        AndroidView(
-            factory = { context ->
-                TextureView(context).apply {
-                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                        private var player: MediaPlayer? = null
-                        override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
-                            player = MediaPlayer().apply {
-                                setDataSource(tag as String)
-                                setSurface(Surface(texture))
-                                isLooping = true
-                                setOnPreparedListener { start() }
-                                prepareAsync()
-                            }
-                            setOnClickListener { player?.let { if (it.isPlaying) it.pause() else it.start(); playing = it.isPlaying } }
+fun Film(path: String, modifier: Modifier = Modifier, muted: Boolean = false, tap: Boolean = true, onTap: () -> Unit = {}) = key(path) {
+    val player = remember { MediaPlayer() }
+    var prepared by remember { mutableStateOf(false) }
+    val loud = if (muted) 0f else 1f
+    LaunchedEffect(loud) { runCatching { player.setVolume(loud, loud) } }
+    DisposableEffect(Unit) { onDispose { player.release() } }
+    LifecycleResumeEffect(Unit) { if (prepared) player.start(); onPauseOrDispose { if (prepared) player.pause() } }
+    AndroidView(
+        factory = { context ->
+            TextureView(context).apply {
+                alpha = 0f
+                isOpaque = false
+                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                    override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                        runCatching {
+                            prepared = false
+                            player.reset()
+                            player.setDataSource(path)
+                            player.setSurface(Surface(texture))
+                            player.isLooping = true
+                            player.setVolume(loud, loud)
+                            player.setOnPreparedListener { prepared = true; it.start() }
+                            player.prepareAsync()
                         }
-                        override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-                        override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
-                        override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean { player?.release(); player = null; return true }
                     }
+                    override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) { if (alpha == 0f) alpha = 1f }
+                    override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean { runCatching { player.setSurface(null) }; return true }
                 }
-            },
-            modifier = Modifier.fillMaxSize(), update = { it.tag = path },
-        )
-        if (!playing) Icon(Icons.play, "Stopped", Modifier.size(48.dp), Ink.text)
-    }
+            }
+        },
+        modifier = if (tap) modifier.clickable(null, null, onClickLabel = "Show or hide the buttons", onClick = onTap) else modifier,
+    )
 }

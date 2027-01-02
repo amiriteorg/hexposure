@@ -47,6 +47,7 @@ import run.hexposure.core.Times
 import run.hexposure.core.Variant
 import run.hexposure.core.Size
 import run.hexposure.core.Wish
+import run.hexposure.core.Writer
 import run.hexposure.data.Download
 import run.hexposure.data.Pictures
 import run.hexposure.engine.EngineState
@@ -357,7 +358,16 @@ class Computer(
         return outline.order(wish, catalogue.family(wish.family)?.let { times().factor(clock(it, wish.quality)) })
     }
 
-    override suspend fun make(id: String, wish: Wish, model: Installed, family: Family) = withContext(Dispatchers.IO) {
+    override suspend fun make(id: String, wish: Wish, model: Installed, family: Family) = withContext(Dispatchers.IO) { begin(id) { order(id, wish, model, family) } }
+
+    override suspend fun write(wish: Wish, model: Installed, family: Family): String? = withContext(Dispatchers.IO) {
+        val order = json.encodeToString(Order.serializer(), order("words", wish, model, family))
+        // The first time, the language model has to be read from the disk.
+        val said = ask("POST", "/v1/words", 180_000, Parcel("application/json", order.toByteArray())).use { it.text(256 * 1024) }
+        ((json.parseToJsonElement(said) as? JsonObject)?.get("words") as? JsonPrimitive)?.contentOrNull
+    }
+
+    private suspend fun order(id: String, wish: Wish, model: Installed, family: Family): Order {
         val plan = plan(wish)
         val pictures = wish.pictures.map { given ->
             val from = File(given.path)
@@ -365,7 +375,7 @@ class Computer(
             val ready = if (given.role == "reference") from else Pictures.fit(from, plan.width, plan.height, File(folder, "send.png"))
             OrderPicture(given.role, give(ready, false))
         }
-        begin(id) { Order(id, device, title(wish), family.video, plan.width, plan.height, plan.frames, plan.fps, family.id, model.title, plan.seconds, pictures, wish) }
+        return Order(id, device, title(wish), family.video, plan.width, plan.height, plan.frames, plan.fps, family.id, model.title, plan.seconds, pictures, wish)
     }
 
     /** Draws something finished again. What the computer made itself is often still there, so nothing has to go back. */
@@ -450,6 +460,8 @@ class Computer(
     )
 
     override fun get(family: Family, part: Part) = fetch(listOf(one(part.file, Library.item(family, part))))
+
+    override fun get(writer: Writer) = fetch(listOf(one(writer.file, Library.item(writer))))
 
     private fun one(remote: RemoteFile, item: Installed) = Download(remote.url, remote.size, remote.sha256, Site.HUGGING_FACE, item.copy(size = remote.size, sha256 = remote.sha256))
 

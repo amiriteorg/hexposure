@@ -63,6 +63,8 @@ data class JobState(
     val result: String? = null,
     val family: String = "",
     val expected: Double = 0.0,
+    /** What a language model made of the wish, as soon as it has. */
+    val words: String? = null,
 ) {
     val over: Boolean get() = stage == Stage.DONE || stage == Stage.STOPPED || stage == Stage.FAILED
 }

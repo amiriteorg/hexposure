@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,11 +16,16 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import run.hexposure.core.Downloader
 import run.hexposure.core.Family
+import run.hexposure.data.Download
 import run.hexposure.engine.Source
 import run.hexposure.place.Computer
 
@@ -29,7 +37,11 @@ fun Larger(studio: Studio) {
     var computer by remember(source) { mutableStateOf(studio.place as? Computer ?: computers.firstOrNull { it.reach.value == Computer.Reach.THERE } ?: computers.firstOrNull()) }
     Sheet("Make it larger", studio::leaveLarger) {
         Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp)) {
-            Soft("Now ${source.width} × ${source.height}" + if (source.video) ", ${Math.round(source.frames.toFloat() / source.fps)} seconds" else "")
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                source.made?.let { Photo(studio.app.gallery.small(it).path, Modifier.size(56.dp).clip(Round), 200) }
+                Soft("Now ${source.width} × ${source.height}" + if (source.video) ", ${Math.round(source.frames.toFloat() / source.fps)} seconds" else "", Modifier.weight(1f), MaterialTheme.typography.bodyMedium)
+                QuietButton("Another one") { studio.leaveLarger(); studio.picking = true; studio.screen = Screen.CREATE }
+            }
             if (computers.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (one in computers) Chip(one.name, on = one === computer) { computer = one } }
         }
         computer?.let { On(studio, source, it) }
@@ -98,7 +110,7 @@ private fun Sizes(studio: Studio, source: Source, computer: Computer, tool: Fami
     fun time(i: Int): String {
         val known = times.factor(computer.clock(tool, sizes[i].first.id))
         val seconds = computer.outline.larger(tool, sizes[i].second, source.frames, known)
-        return if (seconds > 0) (if (known == null) " · maybe " else " · about ") + about(seconds) else ""
+        return if (seconds > 0) (if (known == null) ", maybe " else ", about ") + about(seconds) else ""
     }
     sizes.forEachIndexed { i, (quality, size) ->
         Choice(if (size.width <= source.width * 1.05) "${quality.title}, the same size but cleaner" else quality.title, i == at, "${size.width} × ${size.height}${time(i)}") { at = i }

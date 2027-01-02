@@ -125,6 +125,8 @@ class Library(val folder: File) : Stock {
             size = part.file.size, page = "https://huggingface.co/${part.file.repo}",
         )
 
+        fun item(writer: Writer) = Installed(place(writer.file), writer.title, Kind.PART, writer.role, size = writer.file.size, page = "https://huggingface.co/${writer.file.repo}")
+
         /** Something from a hub. */
         fun item(find: Find, file: FindFile) = Installed(
             place(find, file), find.title + if (find.files.size > 1 && file.version != null) " · ${file.version}" else "", find.kind,

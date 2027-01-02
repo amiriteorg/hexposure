@@ -1,13 +1,18 @@
 package run.hexposure.ui
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.io.BufferedInputStream
+import java.io.IOException
+import java.net.UnknownHostException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import run.hexposure.App
@@ -24,8 +29,8 @@ import run.hexposure.core.Kind
 import run.hexposure.core.Link
 import run.hexposure.core.Search
 import run.hexposure.core.Site
+import run.hexposure.data.Settings
 import run.hexposure.place.Place
-import java.io.BufferedInputStream
 
 /** The search on the Find screen. It isn't part of the screen, so switching tabs loses neither the results nor what is going on. */
 class Hunt(private val app: App, private val scope: CoroutineScope, private val place: () -> Place, private val say: (String) -> Unit) {
