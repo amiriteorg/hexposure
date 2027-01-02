@@ -5,7 +5,7 @@
 Makes pictures and videos on an Android phone, on the AI processor of its Snapdragon chip or on the graphics card of your own
 computer. Nothing you write or make goes to anybody else.
 
-![Four screens of the app: a changed picture, the text that the model reads, a picture being drawn, and a video being changed](docs/pictures/app.jpg)
+![Four screens of the app: a finished picture, the shapes and sizes, the picture close up, and the gallery](docs/pictures/app.jpg)
 
 - **Video with sound** from words or from a photo, with LTX-2.5 and Kandinsky 6 Lite, which also speaks. Without sound: Wan 2.2
   5B and 14B.
