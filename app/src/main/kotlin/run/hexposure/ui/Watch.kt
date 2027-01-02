@@ -69,6 +69,10 @@ class Watch(private val place: Place, private val settings: Settings, private va
     private var heard = 0.0
     private var hold = 0.0
     private var late = 0.0
+    /** How much of a video has reached the computer, from 0 to 1, or null when nothing has to. */
+    private var sending: Double? = null
+    /** Nobody has an idea how long it takes. The first step tells. */
+    private var blind = false
     /** What was made last, because its model is probably still in memory. */
     private var last: Pair<String, Double>? = null
 
@@ -110,28 +114,38 @@ class Watch(private val place: Place, private val settings: Settings, private va
     }
 
     private fun begin(next: JobState) {
-        val so = next.seconds - next.rested
         id = next.id
         key = orders[next.id].orEmpty()
-        began = clock() - so
-        heard = clock()
-        point = Point(Leg.BEFORE)
         hold = 0.0
-        late = 0.0
-        val size = next.expected / (settings.times.factor(key) ?: 1.0)
-        val cold = last.let { it == null || it.first != next.family || clock() - it.second > 480 }
-        val tempo = settings.tempos[key]?.sized(size) ?: Tempo.guess(next.expected, if (next.steps > 0) next.steps else 8, twice(next.family))
-        progress = Progress(tempo, cold)
-        // Somebody who comes late can't say how long the beginning took.
-        meter = if (key.isNotEmpty() && so < 3) Meter(cold, size) else null
         follow.begin()
-        countdown.begin()
-        count = null
         phase = Phase.WORKING
+        time(next)
         news(next)
     }
 
+    /** Begins to count. While something is still on its way to the computer, nobody knows yet how long the work itself takes. */
+    private fun time(next: JobState) {
+        val so = next.seconds - next.rested
+        began = clock() - so
+        heard = clock()
+        point = Point(Leg.BEFORE)
+        late = 0.0
+        val size = next.expected / (settings.times.factor(key) ?: 1.0)
+        val cold = last.let { it == null || it.first != next.family || clock() - it.second > 480 }
+        val known = settings.tempos[key]?.sized(size)
+        progress = Progress(known ?: Tempo.guess(next.expected, if (next.steps > 0) next.steps else 8, twice(next.family)), cold)
+        // Somebody who comes late can't say how long the beginning took.
+        meter = if (key.isNotEmpty() && so < 3) Meter(cold, size) else null
+        sending = if (next.stage == Stage.SENDING) next.step / 100.0 else null
+        blind = known == null && next.expected <= 0
+        countdown.begin()
+        count = null
+    }
+
     private fun news(next: JobState) {
+        if (sending != null) {
+            if (next.stage != Stage.SENDING) time(next) else { sending = next.step / 100.0; return }
+        }
         val leg = when (next.stage) {
             Stage.DRAWING -> Leg.DRAW
             Stage.REFINING -> Leg.REFINE
@@ -165,10 +179,11 @@ class Watch(private val place: Place, private val settings: Settings, private va
                 val resting = job?.resting == true
                 if (resting) { began += seconds; heard += seconds }
                 val all = progress ?: return
-                follow.on(seconds, if (away || resting) follow.part else all.part(point.copy(since = clock() - heard), clock() - began))
+                val sent = sending
+                follow.on(seconds, if (away || resting) follow.part else if (sent != null) sent * SENDING else all.part(point.copy(since = clock() - heard), clock() - began))
                 // It takes longer than it ever did. A "1" that stands still would be no help.
                 late = if (all.left < 2) late + seconds else 0.0
-                if (!away) count = if (resting || late > 2.5) null else countdown.show(all.left)
+                if (!away) count = if (resting || sent != null || late > 2.5 || blind && point.step == 0) null else countdown.show(all.left)
             }
             Phase.CLOSING -> {
                 work = near(work, 1f, 0.07)
@@ -193,5 +208,10 @@ class Watch(private val place: Place, private val settings: Settings, private va
     fun pause(dots: Float): Long {
         if (phase != Phase.WORKING || work < 1f || down || press > 0f || dim > 0f && dim < 1f) return 0
         return min(0.25, 0.4 / (follow.speed * dots).coerceAtLeast(0.1)).let { if (it < 0.02) 0 else (it * 1000).toLong() }
+    }
+
+    private companion object {
+        /** How much of the mark is for the way to the computer. */
+        const val SENDING = 0.04
     }
 }
