@@ -207,7 +207,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
     fun make() {
         val where = place
         val model = model(where.models.value) ?: run { message = "Choose a model first."; return }
-        val family = family(model) ?: run { message = "Hexposure has no settings for this model's family."; return }
+        val family = family(model) ?: run { message = "Graven has no settings for this model's family."; return }
         if (form.prompt.isBlank()) { message = "Write what you want to see."; return }
         viewModelScope.launch {
             try {
@@ -304,7 +304,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
     fun save(made: Made, tell: Boolean = true) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) { app.gallery.saveToPhotos(made) }
-            if (tell) message = "Saved in your photos, album Hexposure."
+            if (tell) message = "Saved in your photos, album Graven."
         } catch (e: Exception) {
             message = e.message ?: "Saving did not work."
         }
@@ -321,7 +321,7 @@ class Studio(application: Application) : AndroidViewModel(application) {
         try {
             val item = withContext(Dispatchers.IO) {
                 val name = app.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "model.safetensors"
-                if (!name.endsWith(".safetensors", true) && !name.endsWith(".gguf", true)) throw java.io.IOException("Hexposure takes safetensors and GGUF files.")
+                if (!name.endsWith(".safetensors", true) && !name.endsWith(".gguf", true)) throw java.io.IOException("Graven takes safetensors and GGUF files.")
                 val to = File(app.library.folder, "own/" + Library.clean(name)).apply { parentFile?.mkdirs() }
                 val part = File(to.path + ".part")
                 app.contentResolver.openInputStream(uri)!!.use { input -> part.outputStream().use { input.copyTo(it, 4 * 1024 * 1024) } }

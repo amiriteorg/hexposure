@@ -1,4 +1,4 @@
-# Everything that is needed to build Hexposure: Android SDK and NDK, the Hexagon compiler for the
+# Everything that is needed to build Graven: Android SDK and NDK, the Hexagon compiler for the
 # NPU parts, and Zig for Kengine. Build it with build-env/image.sh.
 FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive

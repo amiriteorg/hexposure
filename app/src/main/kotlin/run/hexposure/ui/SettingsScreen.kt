@@ -51,7 +51,7 @@ fun SettingsScreen(studio: Studio) {
             when {
                 "HTP0" in engine.devices -> "The AI processor is ready."
                 Chip.npu != null -> "The engine has not reported the AI processor. It may be blocked by this phone's system."
-                else -> "Hexposure has no programs for this phone's AI processor. Everything runs on the main processor, which is very slow."
+                else -> "Graven has no programs for this phone's AI processor. Everything runs on the main processor, which is very slow."
             },
         )
         Toggle("Use the AI processor", "Much faster. Turn it off only to find out where a problem comes from.", npu) { npu = it; settings.npu = it; studio.app.engine.rest() }
@@ -85,14 +85,14 @@ fun SettingsScreen(studio: Studio) {
         Soft("The engine keeps a report of what it did last. It holds your words, but nothing is sent anywhere.")
         Row(Modifier.padding(top = 10.dp), Arrangement.spacedBy(8.dp)) {
             QuietButton("Copy the report") {
-                val text = listOf("Hexposure ${BuildConfig.VERSION_NAME}", Chip.name, android.os.Build.DISPLAY, engine.version, engine.devices, engine.now?.error.orEmpty(), studio.app.engine.report()).joinToString("\n")
-                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Hexposure", text.takeLast(100_000)))
+                val text = listOf("Graven ${BuildConfig.VERSION_NAME}", Chip.name, android.os.Build.DISPLAY, engine.version, engine.devices, engine.now?.error.orEmpty(), studio.app.engine.report()).joinToString("\n")
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Graven", text.takeLast(100_000)))
                 studio.message = "Copied."
             }
             QuietButton("Free the memory") { studio.app.engine.rest(); studio.message = "The model is put away." }
         }
         Soft(
-            "Hexposure ${BuildConfig.VERSION_NAME}. Free software under the GPL 3. Built on stable-diffusion.cpp and ggml, with the Hexagon work of happyyzy and others, under the MIT licence. Each model has its own licence, shown before you download it.",
+            "Graven ${BuildConfig.VERSION_NAME}. Free software under the GPL 3. Built on stable-diffusion.cpp and ggml, with the Hexagon work of happyyzy and others, under the MIT licence. Each model has its own licence, shown before you download it.",
             Modifier.padding(top = 28.dp, bottom = 20.dp),
         )
     }

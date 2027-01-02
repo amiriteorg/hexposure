@@ -90,7 +90,7 @@ private data class Fetch(val items: List<Download>, val keys: Map<String, String
 data class Ending(val made: Made?, val expected: Double = 0.0, val title: String = "", val error: String? = null)
 
 /**
- * The app's side of a computer that runs Hexposure's station (the folder `station`). One connection stays open while it is needed, and brings every change.
+ * The app's side of a computer that runs Graven's station (the folder `station`). One connection stays open while it is needed, and brings every change.
  * The computer goes on with its work when the phone is away, and keeps the results until the phone has them.
  */
 class Computer(
@@ -132,7 +132,7 @@ class Computer(
     @Volatile var note: String? = null
         private set
     @Volatile private var version = NEEDS
-    /** The computer has an older Hexposure than this app needs. */
+    /** The computer has an older Graven than this app needs. */
     val old: Boolean get() = version.split('.').zip(NEEDS.split('.')).firstOrNull { it.first != it.second }?.let { (it.first.toIntOrNull() ?: 0) < it.second.toInt() } ?: false
 
     private val gate = Any()
@@ -210,7 +210,7 @@ class Computer(
         if (reply.code in 200..299) return reply
         val said = reply.use { it.text(64 * 1024) }
         val why = try { ((json.parseToJsonElement(said) as? JsonObject)?.get("error") as? JsonPrimitive)?.contentOrNull } catch (_: Exception) { null }
-        throw Refused(why ?: if (reply.code in 502..504) "Hexposure isn't running on $name." else "$name answered with error ${reply.code}.")
+        throw Refused(why ?: if (reply.code in 502..504) "Graven isn't running on $name." else "$name answered with error ${reply.code}.")
     }
 
     private fun post(path: String, body: String = "{}") = ask("POST", path, type = "application/json") { it.write(body.toByteArray()) }.close()
@@ -435,9 +435,9 @@ class Computer(
             val said = reply.text(64 * 1024)
             if (reply.code != 200) {
                 val why = try { ((Catalogue.json.parseToJsonElement(said) as? JsonObject)?.get("error") as? JsonPrimitive)?.contentOrNull } catch (_: Exception) { null }
-                throw IOException(why ?: if (reply.code in 502..504) "Hexposure isn't running on this computer." else "This is not a computer with Hexposure.")
+                throw IOException(why ?: if (reply.code in 502..504) "Graven isn't running on this computer." else "This is not a computer with Graven.")
             }
-            try { Catalogue.json.decodeFromString(Hello.serializer(), said).run { Known(address, name.take(30), card, vram, ram) } } catch (_: Exception) { throw FileNotFoundException("This is not a computer with Hexposure.") }
+            try { Catalogue.json.decodeFromString(Hello.serializer(), said).run { Known(address, name.take(30), card, vram, ram) } } catch (_: Exception) { throw FileNotFoundException("This is not a computer with Graven.") }
         }
     }
 }

@@ -125,7 +125,7 @@ def main():
             sys.exit("What arrived is not the file that Hugging Face lists.")
         listed["__metadata__"] = {
             "made_from": f"{SITE}/{args.repo}/blob/{args.revision}/{args.path}", "made_from_sha256": file["lfs"]["oid"],
-            "made_with": "https://github.com/amiriteorg/hexposure/blob/main/tools/w4a8.py",
+            "made_with": "https://github.com/amiriteorg/graven/blob/main/tools/w4a8.py",
         }
         table = json.dumps(listed, separators=(",", ":")).encode()
         assert len(table) <= ROOM, len(table)

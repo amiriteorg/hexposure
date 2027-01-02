@@ -81,7 +81,7 @@ private fun Detail(studio: Studio, made: Made, close: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(Icons.back, "Back", onClick = close)
             Column(Modifier.weight(1f)) {
-                Text(made.model.ifEmpty { "Hexposure" }, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                Text(made.model.ifEmpty { "Graven" }, style = MaterialTheme.typography.titleSmall, maxLines = 1)
                 Soft("${made.width} × ${made.height} · made in ${about(made.seconds)}" + made.place?.let { " on $it" }.orEmpty(), lines = 1)
             }
         }

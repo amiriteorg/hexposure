@@ -52,7 +52,7 @@ class Work:
         if not re.fullmatch(r"[A-Za-z0-9-]{1,60}", ask["id"]):
             raise Trouble("This job has a strange name.")
         if not family:
-            raise Trouble("The computer doesn't know this model. Update Hexposure there.")
+            raise Trouble("The computer doesn't know this model. Update Graven there.")
         tool = family["makes"] == "larger"
         side, pixels, frames = (8192, 9_000_000 if ask["video"] else 34_000_000, 10_000) if tool else (4096, 4_500_000, 1000)
         if tool and ask["frames"] > frames:
@@ -146,9 +146,9 @@ class Work:
                     raise Trouble("The computer can't open this video.")
                 # These marks say that it has the brightness of HDR, in numbers that other videos don't have.
                 if file.streams.video[0].codec_context.color_trc in (16, 18):
-                    raise Trouble("This is an HDR video. Hexposure can't keep its colours yet.")
+                    raise Trouble("This is an HDR video. Graven can't keep its colours yet.")
                 if any(s.codec_context.codec.canonical_name not in SOUNDS for s in file.streams.audio[:1]):
-                    raise Trouble("Hexposure can't keep the kind of sound in this video.")
+                    raise Trouble("Graven can't keep the kind of sound in this video.")
             os.replace(path, self.pictures / (sha + ".mp4"))
         except (av.error.FFmpegError, OSError):
             raise Trouble("The computer can't open this video.") from None

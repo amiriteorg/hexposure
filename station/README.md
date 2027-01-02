@@ -20,12 +20,12 @@ On the phone you need Tailscale with the **same account**, switched on.
 Then run this in PowerShell, not as an administrator. It downloads the script, and you can read it before you start it:
 
 ```powershell
-curl.exe -fsSLo install.ps1 https://raw.githubusercontent.com/amiriteorg/hexposure/main/station/install.ps1
+curl.exe -fsSLo install.ps1 https://raw.githubusercontent.com/amiriteorg/graven/main/station/install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
 At the end it prints an address, `https://your-computer.your-network.ts.net:4390`. Open that address on the phone and tap
-**Use … in Hexposure**. You can also type it in the app, under Settings, *Your computers*.
+**Use … in Graven**. You can also type it in the app, under Settings, *Your computers*.
 
 ## What it can do
 
@@ -81,5 +81,5 @@ That stops it and takes away the two things outside. Then delete the folder, if 
 In the app, *Settings, Your computers, Copy its report* has what a bug report needs. From a terminal, `tools/ask.py` asks the
 same things as the app, and measures.
 
-Tests: `python -m unittest discover -s tests` in this folder, with the Python in `%LOCALAPPDATA%\Hexposure\python`.
+Tests: `python -m unittest discover -s tests` in this folder, with the Python in `%LOCALAPPDATA%\Graven\python`.
 Our own node has its own test, because it needs ComfyUI: `COMFY=path/to/ComfyUI python nodes/test_nodes.py`. It needs no graphics card.

@@ -73,7 +73,7 @@ object Icons {
         for (path in paths) addPath(PathParser().parsePathString(path).toNodes(), stroke = SolidColor(Color.White), strokeLineWidth = 1.6f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round)
     }.build()
 
-    val create by lazy { icon("Create", "M12,2.5 L20.2,7.2 L20.2,16.8 L12,21.5 L3.8,16.8 L3.8,7.2 Z", "M12,2.5 L16,9.6 M20.2,7.2 L16,14.4 M20.2,16.8 L12,16.8 M12,21.5 L8,14.4 M3.8,16.8 L8,9.6 M3.8,7.2 L12,7.2") }
+    val create by lazy { icon("Create", "M3.2,7.8 L7.4,3.6 L16.6,3.6 L20.8,7.8 L20.8,20.6 L18,20.6 L12,12.6 L6,20.6 L3.2,20.6 Z", "M12,5.6 A2.3,2.3 0 1,0 12,10.2 A2.3,2.3 0 1,0 12,5.6 Z") }
     val gallery by lazy { icon("Gallery", "M3.5,5 L20.5,5 L20.5,19 L3.5,19 Z", "M3.5,15.5 L8.5,11 L12.5,15 L15.5,12.5 L20.5,16.5", "M15.5,8.7 L15.6,8.7") }
     val models by lazy { icon("Models", "M12,3 L20.5,7.5 L12,12 L3.5,7.5 Z", "M3.5,12 L12,16.5 L20.5,12", "M3.5,16.5 L12,21 L20.5,16.5") }
     val settings by lazy { icon("Settings", "M4,7 L13,7 M18,7 L20,7 M4,17 L6,17 M11,17 L20,17", "M15.5,4.5 A2.5,2.5 0 1,0 15.5,9.5 A2.5,2.5 0 1,0 15.5,4.5 Z", "M8.5,14.5 A2.5,2.5 0 1,0 8.5,19.5 A2.5,2.5 0 1,0 8.5,14.5 Z") }

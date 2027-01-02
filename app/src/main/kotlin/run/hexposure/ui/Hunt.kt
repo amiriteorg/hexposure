@@ -96,7 +96,7 @@ class Hunt(private val app: App, private val scope: CoroutineScope, private val 
     private fun read(text: String): Find = when (val link = Link.read(text)) {
         is Link.HubRepo -> HuggingFace(app.http, place().catalogue).byName(link.repo).let { find -> link.path?.let { path -> find.copy(files = find.files.filter { it.url.endsWith(path) }.ifEmpty { find.files }) } ?: find }
         is Link.CivitaiModel -> Civitai(app.http, place().catalogue, link.site).byId(link.id).also { if (it.adult && !app.settings.adult) throw Exception("This is for adults. You can allow that in Settings.") }
-        null -> throw Exception("Hexposure opens links from Hugging Face and Civitai.")
+        null -> throw Exception("Graven opens links from Hugging Face and Civitai.")
     }
 
     fun look(site: Site = this.site, kind: Kind = this.kind, familyId: String? = this.familyId, asked: String = this.asked) {

@@ -135,9 +135,9 @@ private fun FoundSheet(studio: Studio, first: Find, close: () -> Unit) {
             if (find.picture != null) Photo(find.picture, Modifier.fillMaxWidth().aspectRatio(1.3f).clip(Round), 900)
             Soft(listOfNotNull(find.author?.let { "By $it" }, find.base, find.licence?.let { "licence: $it" }).joinToString(" · "))
             if (find.triggers.isNotEmpty()) Text("Words it knows: " + find.triggers.take(8).joinToString(", "), style = MaterialTheme.typography.bodyMedium)
-            if (find.gated) Text("The makers want you to agree to their terms on its page first. Hexposure also needs your Hugging Face token for it.", style = MaterialTheme.typography.bodyMedium)
+            if (find.gated) Text("The makers want you to agree to their terms on its page first. Graven also needs your Hugging Face token for it.", style = MaterialTheme.typography.bodyMedium)
             (hunt.problems[first.id] ?: error)?.let { Text(it, color = Ink.light, style = MaterialTheme.typography.bodyMedium) }
-            if (find.files.isEmpty() && error == null) Soft(if (find === first) "Reading the list of files" else "There is no file here that Hexposure can open. It takes safetensors and GGUF files.")
+            if (find.files.isEmpty() && error == null) Soft(if (find === first) "Reading the list of files" else "There is no file here that Graven can open. It takes safetensors and GGUF files.")
         }
         for (file in find.files.take(60)) Line(studio, find, file, hunt.seen[file.url], file.url in hunt.seen && hunt.seen[file.url] == null) { hunt.get(find, file) }
         QuietButton("Open its page", Modifier.fillMaxWidth().padding(20.dp)) { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(find.page))) }

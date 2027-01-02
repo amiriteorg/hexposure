@@ -39,7 +39,7 @@ class Gallery(private val context: Context) {
     /** Copies into the phone's own photo app. */
     fun saveToPhotos(made: Made) {
         val store = if (made.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val place = (if (made.video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) + "/Hexposure"
+        val place = (if (made.video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES) + "/Graven"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, made.file)
             put(MediaStore.MediaColumns.MIME_TYPE, type(made))

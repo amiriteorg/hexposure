@@ -53,7 +53,7 @@ import run.hexposure.ui.AddComputer
 import run.hexposure.ui.AskToStay
 import run.hexposure.ui.CreateScreen
 import run.hexposure.ui.GalleryScreen
-import run.hexposure.ui.HexposureTheme
+import run.hexposure.ui.GravenTheme
 import run.hexposure.ui.Icons
 import run.hexposure.ui.Ink
 import run.hexposure.ui.Line
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
                 if (working) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 if (working && Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
-            HexposureTheme { Frame(studio) }
+            GravenTheme { Frame(studio) }
         }
     }
 

@@ -104,7 +104,7 @@ fun AskToStay(studio: Studio) {
     val done = { asked = true; studio.app.settings.askedToStay = true }
     Sheet("Go on in the background?", done) {
         Column(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp)) {
-            Text("Videos and downloads take a while. To save power, your phone may stop them when you use another app or the screen goes dark. Allow Hexposure to go on, and it tells you when something is ready.", style = MaterialTheme.typography.bodyMedium)
+            Text("Videos and downloads take a while. To save power, your phone may stop them when you use another app or the screen goes dark. Allow Graven to go on, and it tells you when something is ready.", style = MaterialTheme.typography.bodyMedium)
             MainButton("Allow it") { done(); askToStay(context) }
             QuietButton("Not now", Modifier.fillMaxWidth(), onClick = done)
         }

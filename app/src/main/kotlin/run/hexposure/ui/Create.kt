@@ -145,7 +145,7 @@ fun CreateScreen(studio: Studio) {
                 when {
                     studio.app.settings.times.factor(place.clock(family, form.quality)) != null -> "The times come from what ${if (place.far) place.name else "this phone"} did before."
                     place.far -> "The times are guesses until ${place.name} has made something in this quality."
-                    studio.app.phone().npu == null -> "This device has no NPU that Hexposure can use, so it will take long."
+                    studio.app.phone().npu == null -> "This device has no NPU that Graven can use, so it will take long."
                     else -> "The times are guesses until this phone has made something with this model."
                 },
                 Modifier.padding(20.dp),

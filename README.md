@@ -65,7 +65,7 @@ python3 tools/testlog.py
 ```
 
 [docs/findings.md](docs/findings.md) has what we learned: which models fit, their settings, and what isn't known yet.
-Samples and the model list are also on [Hugging Face](https://huggingface.co/Apostate-Research/hexposure).
+Samples and the model list are also on [Hugging Face](https://huggingface.co/Apostate-Research/graven).
 
 ## Licence
 

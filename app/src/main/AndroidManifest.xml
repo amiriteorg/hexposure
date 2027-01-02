@@ -19,7 +19,7 @@
         android:label="@string/app_name"
         android:largeHeap="true"
         android:supportsRtl="true"
-        android:theme="@style/Hexposure"
+        android:theme="@style/Graven"
         tools:targetApi="36">
 
         <!-- The door to Qualcomm's AI processor, part of the phone's own system. -->
@@ -35,7 +35,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- A photo shared to Hexposure becomes the start picture. -->
+            <!-- A photo shared to Graven becomes the start picture. -->
             <intent-filter android:label="@string/share_picture">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -47,7 +47,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <!-- The button on the page of a computer that runs Hexposure. The app asks before it uses the computer. -->
+            <!-- The button on the page of a computer that runs Graven. The app asks before it uses the computer. -->
             <intent-filter android:label="@string/use_computer">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />

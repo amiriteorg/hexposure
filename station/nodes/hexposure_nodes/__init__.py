@@ -1,4 +1,4 @@
-"""Hexposure's own nodes for ComfyUI. The station copies them into the folder that ComfyUI reads."""
+"""Graven's own nodes for ComfyUI. The station copies them into the folder that ComfyUI reads."""
 
 import json
 import logging
@@ -54,7 +54,7 @@ class Loras:
                     beside.setdefault(key, Beside(layer)).add(up, down, strength * (1.0 if alpha is None else alpha / down.shape[0]))
             if inside:
                 new.add_patches(inside, strength)
-            logging.info(f"Hexposure: {file} at {strength}, {len(found) - len(inside)} parts beside the model and {len(inside)} in it")
+            logging.info(f"Graven: {file} at {strength}, {len(found) - len(inside)} parts beside the model and {len(inside)} in it")
 
         def inject(_):
             if torch.cuda.is_available():
@@ -67,7 +67,7 @@ class Loras:
                 one.end()
             if torch.cuda.is_available():
                 free, whole = torch.cuda.mem_get_info()
-                logging.info(f"Hexposure: at most {torch.cuda.max_memory_allocated() / 1e9:.1f} GB used and {torch.cuda.max_memory_reserved() / 1e9:.1f} GB taken of {whole / 1e9:.1f} GB, now {free / 1e9:.1f} GB free")
+                logging.info(f"Graven: at most {torch.cuda.max_memory_allocated() / 1e9:.1f} GB used and {torch.cuda.max_memory_reserved() / 1e9:.1f} GB taken of {whole / 1e9:.1f} GB, now {free / 1e9:.1f} GB free")
 
         if beside:
             new.set_injections("hexposure", [PatcherInjection(inject=inject, eject=eject)])
@@ -129,4 +129,4 @@ def linear(model, key):
 
 
 NODE_CLASS_MAPPINGS = {"HexposureLoras": Loras, "HexposureEnlarge": Enlarge}
-NODE_DISPLAY_NAME_MAPPINGS = {"HexposureLoras": "LoRAs beside the model (Hexposure)", "HexposureEnlarge": "Enlarge a video (Hexposure)"}
+NODE_DISPLAY_NAME_MAPPINGS = {"HexposureLoras": "LoRAs beside the model (Graven)", "HexposureEnlarge": "Enlarge a video (Graven)"}

@@ -51,7 +51,7 @@ object Detect {
             return Finding(Kind.MODEL, if (whole) "model" else "diffusion", engine, fit, formats, problem(header, fit))
         }
         part(header, fileName)?.let { return Finding(Kind.PART, it, null, fit, formats, problem(header, fit)) }
-        return Finding(Kind.OTHER, "", null, Fit.NO, formats, "Hexposure doesn't know this kind of model.")
+        return Finding(Kind.OTHER, "", null, Fit.NO, formats, "Graven doesn't know this kind of model.")
     }
 
     private fun formats(header: Header): String =

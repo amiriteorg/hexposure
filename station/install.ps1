@@ -1,4 +1,4 @@
-# Lets the Hexposure app on your phone use this computer's graphics card. Run it again to update.
+# Lets the Graven app on your phone use this computer's graphics card. Run it again to update.
 #
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #
@@ -8,7 +8,8 @@
 #
 #   install.ps1 -Remove    takes those two away and stops the station. The folder with your models stays.
 param(
-    [string]$Folder = "$env:LOCALAPPDATA\Hexposure",
+    # Until January 2027 the app was called Hexposure. A computer that has that folder keeps it, with its models.
+    [string]$Folder = $(if (Test-Path "$env:LOCALAPPDATA\Hexposure\data") { "$env:LOCALAPPDATA\Hexposure" } else { "$env:LOCALAPPDATA\Graven" }),
     [string]$Name = $env:COMPUTERNAME,
     [int]$Port = 4390,
     [switch]$Remove
@@ -16,7 +17,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $ComfyVersion = '908b255d84823bcd8449ce149bdd1ef3706a6490' # v0.50.0
 $Torch = '2.14.1'
-$Shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Hexposure.lnk'
+$Source = 'https://github.com/amiriteorg/graven.git'
+$Shortcut = Join-Path ([Environment]::GetFolderPath('Startup')) 'Graven.lnk'
+$Old = Join-Path ([Environment]::GetFolderPath('Startup')) 'Hexposure.lnk'
 $Script = Join-Path $Folder 'app\station\station.py'
 
 function Step($text) { Write-Host "-- $text" }
@@ -41,7 +44,7 @@ function Stop-Station {
 if ($Remove) {
     Step 'Stopping the station'
     Stop-Station
-    if (Test-Path $Shortcut) { Remove-Item $Shortcut }
+    foreach ($one in $Shortcut, $Old) { if (Test-Path $one) { Remove-Item $one } }
     Run tailscale serve "--https=$Port" off
     Write-Host "Done. Your models and results are still in $Folder. Delete that folder if you don't want them any more."
     return
@@ -66,11 +69,11 @@ $served = (Ask tailscale serve status --json) | ConvertFrom-Json
 $taken = $served.Web."${address}:$Port".Handlers.'/'.Proxy
 if ($taken -and $taken -ne "http://127.0.0.1:$Port") { throw "Tailscale already serves $taken at port $Port. Choose another one with -Port." }
 
-Step 'Getting Hexposure'
+Step 'Getting Graven'
 New-Item -ItemType Directory -Force $Folder | Out-Null
-if (Test-Path "$Folder\app\.git") { Run git -C "$Folder\app" pull --ff-only --quiet }
+if (Test-Path "$Folder\app\.git") { Run git -C "$Folder\app" remote set-url origin $Source; Run git -C "$Folder\app" pull --ff-only --quiet }
 else {
-    Run git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/amiriteorg/hexposure.git "$Folder\app"
+    Run git clone --quiet --depth 1 --filter=blob:none --sparse $Source "$Folder\app"
     Run git -C "$Folder\app" sparse-checkout set station
 }
 
@@ -84,7 +87,8 @@ Stop-Station
 # If something fails from here on, such as the download, the station that was here before has to come back.
 $stopped = $true
 trap {
-    if ($stopped -and (Test-Path $Shortcut)) { Start-Process $Shortcut }
+    $back = $Shortcut, $Old | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($stopped -and $back) { Start-Process $back }
     break
 }
 $python = "$Folder\python\Scripts\python.exe"
@@ -103,8 +107,9 @@ $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
 $link.TargetPath = "$Folder\python\Scripts\pythonw.exe"
 $link.Arguments = "`"$Script`" --home `"$data`" serve"
 $link.WorkingDirectory = $data
-$link.Description = 'Lets the Hexposure app use the graphics card'
+$link.Description = 'Lets the Graven app use the graphics card'
 $link.Save()
+if (Test-Path $Old) { Remove-Item $Old }
 if (-not $taken) { Run tailscale serve --bg "--https=$Port" "http://127.0.0.1:$Port" }
 Start-Process $link.TargetPath $link.Arguments -WorkingDirectory $data
 $stopped = $false

@@ -42,7 +42,7 @@ import run.hexposure.place.Known
 import run.hexposure.place.Place
 import run.hexposure.place.WebDoor
 
-private const val GUIDE = "https://github.com/amiriteorg/hexposure/blob/main/station/README.md"
+private const val GUIDE = "https://github.com/amiriteorg/graven/blob/main/station/README.md"
 
 private fun about(known: Known): String = known.card + if (known.vram > 0) ", ${Math.round(known.vram / 1073741824.0)} GB" else ""
 
@@ -110,12 +110,12 @@ private fun About(studio: Studio, one: Computer, close: () -> Unit) = Sheet(one.
         if (reach == Computer.Reach.THERE) {
             one.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
             val update = { one.update(); studio.message = "${one.name} gets the new version. It is back in a minute or two."; close() }
-            if (one.old) MainButton("Update Hexposure on ${one.name}", onClick = update) else QuietButton("Update Hexposure there", Modifier.fillMaxWidth(), onClick = update)
+            if (one.old) MainButton("Update Graven on ${one.name}", onClick = update) else QuietButton("Update Graven there", Modifier.fillMaxWidth(), onClick = update)
             QuietButton("Free its memory", Modifier.fillMaxWidth()) { one.rest(); studio.message = "The model is put away."; close() }
             QuietButton("Copy its report", Modifier.fillMaxWidth()) {
                 scope.launch {
                     val text = withContext(Dispatchers.IO) { one.report() }
-                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Hexposure", text))
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Graven", text))
                     studio.message = "Copied."
                 }
             }

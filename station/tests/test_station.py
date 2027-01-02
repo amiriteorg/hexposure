@@ -152,7 +152,7 @@ class Doors(Base):
             self.station.downloads.items.remove(d)
             self.assertIn("a few minutes", await note())
             # When it goes wrong, it doesn't begin again each time the app looks.
-            self.assertIn("Update Hexposure", await note())
+            self.assertIn("Update Graven", await note())
             install.assert_called_once()
             kind = "cu130"
             self.assertIsNone(await note())

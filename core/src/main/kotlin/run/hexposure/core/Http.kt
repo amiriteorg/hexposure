@@ -51,7 +51,7 @@ class WebHttp(private val keys: () -> Keys) : Http {
     override fun get(url: String, headers: Map<String, String>): Reply {
         var at = URI(url)
         repeat(8) {
-            if (at.scheme != "https") throw IOException("Hexposure only uses safe connections (https).")
+            if (at.scheme != "https") throw IOException("Graven only uses safe connections (https).")
             val connection = at.toURL().openConnection() as HttpURLConnection
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 20_000

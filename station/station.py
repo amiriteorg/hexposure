@@ -1,4 +1,4 @@
-"""Hexposure on a computer: lets the app on your phone use this computer's graphics card.
+"""Graven on a computer: lets the app on your phone use this computer's graphics card.
 
 It listens only on this computer itself. `tailscale serve` brings your own phone to it, over an encrypted line, and says
 who is asking. Nobody else can reach it.
@@ -90,7 +90,7 @@ class Station:
             return web.json_response({"error": str(e)}, status=409)
         except (KeyError, TypeError, ValueError) as e:
             log.warning("%s %s: %r", request.method, request.path, e)
-            return web.json_response({"error": "The computer didn't understand the app. Update Hexposure on both."}, status=400)
+            return web.json_response({"error": "The computer didn't understand the app. Update Graven on both."}, status=400)
 
     async def page(self, request):
         """What the browser shows: one button, which tells the app on the phone about this computer."""
@@ -117,10 +117,10 @@ class Station:
         if not driver or pytorch() != "cu128":
             return None
         if int(driver.split(".")[0]) < 580:
-            return f"This computer could be much faster. Its graphics driver is {driver}. Install version 580 or newer with the NVIDIA app there. Hexposure does the rest."
+            return f"This computer could be much faster. Its graphics driver is {driver}. Install version 580 or newer with the NVIDIA app there. Graven does the rest."
         tried, now = self.home / "driver.txt", self.work.now
         if tried.exists() and tried.read_text() == driver:
-            return "This computer has a new graphics driver. Update Hexposure there to use it."
+            return "This computer has a new graphics driver. Update Graven there to use it."
         if now and now["stage"] not in ("DONE", "STOPPED", "FAILED") or self.work.waiting() or any(self.downloads.waits(d) for d in self.downloads.items):
             return "This computer has a new graphics driver. It gets the faster software for it when it has nothing else to do."
         tried.write_text(driver)
@@ -264,7 +264,7 @@ class Station:
         def end(name):
             return (self.home / name).read_text(encoding="utf-8", errors="replace")[-10_000:] if (self.home / name).exists() else ""
 
-        return web.Response(text=f"Hexposure {VERSION} on {platform.platform()}, {self.card}\n-- station --\n{end('station.log')}\n-- update --\n{end('update.log')}\n-- ComfyUI --\n{self.comfy.words()}")
+        return web.Response(text=f"Graven {VERSION} on {platform.platform()}, {self.card}\n-- station --\n{end('station.log')}\n-- update --\n{end('update.log')}\n-- ComfyUI --\n{self.comfy.words()}")
 
 
 def card():
@@ -311,7 +311,7 @@ def main():
     if not config:
         sys.exit("There is no config.json. Run install.ps1 first.")
     config["owners"] = [o.lower() for o in config["owners"]]
-    log.info("Hexposure %s begins", VERSION)
+    log.info("Graven %s begins", VERSION)
     web.run_app(build(home, config), host="127.0.0.1", port=config.get("port", PORT), print=None, shutdown_timeout=3)
 
 

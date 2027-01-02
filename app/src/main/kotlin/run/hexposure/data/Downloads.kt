@@ -226,7 +226,7 @@ class Downloads(
             item.kind == Kind.PART || item.kind == Kind.UPSCALER && seen.kind == Kind.OTHER -> item.copy(size = file.length(), formats = seen.formats)
             else -> item.copy(
                 kind = if (seen.kind == Kind.OTHER) item.kind else seen.kind, role = seen.role.ifEmpty { item.role }, size = file.length(), family = family,
-                fit = seen.fit, formats = seen.formats, note = seen.problem ?: if (family == null && seen.kind != Kind.UPSCALER) "Hexposure has no settings for this family." else null,
+                fit = seen.fit, formats = seen.formats, note = seen.problem ?: if (family == null && seen.kind != Kind.UPSCALER) "Graven has no settings for this family." else null,
             )
         }
     }
