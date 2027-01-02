@@ -907,7 +907,8 @@
     "frameStep": 4,
     "fps": 16,
     "needs": "source",
-    "most": 81
+    "most": 81,
+    "longest": 309
    },
    "qualities": [
     {
@@ -931,6 +932,13 @@
     "lora",
     "improve"
    ],
+   "speed": {
+    "pixels": 235520,
+    "frames": 61,
+    "steps": 4,
+    "seconds": 130,
+    "from": "RTX 5070 Ti Laptop"
+   },
    "guide": "edit-video",
    "hub": [
     "ByteDance/Bernini-R",

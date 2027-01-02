@@ -70,7 +70,7 @@ class Work:
         if any(len(wish.get(k) or "") > 10_000 for k in ("prompt", "negative", "words")) or not 1 <= (wish.get("steps") or 1) <= 150:
             raise Trouble("This description is too long.")
         for picture in ask["pictures"]:
-            video = ask["video"] and picture["role"] == "source"
+            video = (ask["video"] or changes) and picture["role"] == "source"  # One picture can be tried out first, and it comes from a video too.
             if not SHA.fullmatch(picture["sha"]) or not (self.video if video else self.picture)(picture["sha"]).is_file():
                 raise Trouble(f"{'The video' if video else 'A picture'} did not arrive on the computer. Try again.")
         if changes and not 0 <= (wish.get("begin") or 0) < 36_000:
@@ -111,10 +111,10 @@ class Work:
             loras.append((name(item), max(-4.0, min(4.0, float(use["weight"]))), title if recipes.half(title) else item["title"]))
         pictures = {"reference": [p["sha"] + ".png" for p in ask["pictures"] if p["role"] == "reference"]}
         for picture in ask["pictures"]:
-            if picture["role"] in ("start", "end"):
+            if picture["role"] in ("start", "end", "first"):
                 pictures[picture["role"]] = picture["sha"] + ".png"
             elif picture["role"] == "source":
-                pictures["source"] = picture["sha"] + (".mp4" if ask["video"] else ".png")
+                pictures["source"] = picture["sha"] + (".mp4" if ask["video"] or family.get("takes") == "video" else ".png")
         try:
             avoid = writer.BAD.get(writer.guide(family, main), "") if helps(wish) else ""
             return recipes.build(family["id"], recipes.Job(ask, name(main), parts, loras, pictures, family, whole=main["role"] == "model", text=text, avoid=avoid))
@@ -160,8 +160,10 @@ class Work:
         """The pictures that the writer sees, and what they are."""
         references = [p["sha"] + ".png" for p in ask["pictures"] if p["role"] == "reference"][:3]
         source = next((p["sha"] for p in ask["pictures"] if p["role"] == "source"), None)
-        if ask["video"] and source:
-            some = self.moments(source, float((ask.get("wish") or {}).get("begin") or 0), (ask["frames"] - 1) / ask["fps"])
+        if source and self.video(source).is_file():
+            wish = ask.get("wish") or {}
+            # Whoever tries one picture out wants to have the same words for the whole piece afterwards.
+            some = self.moments(source, float(wish.get("begin") or 0), float(wish.get("length") or 0) if ask["frames"] == 1 else (ask["frames"] - 1) / ask["fps"])
             return some + references, f"{len(some)} pictures from the video in their order" + (
                 ", and after them the reference image" if len(references) == 1 else f", and after them {len(references)} reference images" if references else ""
             )
@@ -362,6 +364,8 @@ class Work:
                         set(stage=stage, step=0, steps=0, stepSeconds=0.0)
                 elif kind == "step" and graph.stages.get(data[0]) in ("DRAWING", "REFINING"):
                     _, step, steps = data
+                    before, steps = graph.steps.get(data[0], (0, steps))
+                    step += before
                     clock = time.monotonic()
                     # The first step of a stage also loads the model, so it says little about the others. Nor does a single slow one.
                     if mark["step"] is None or step <= mark["step"]:

@@ -410,6 +410,12 @@ class Words(Base):
             self.assertTrue((self.home / "input" / name).exists(), name)
         self.assertEqual((await self.send({**self.ask("v1", "bernini", model, True, given=given, begin=-3)}, 409))["error"], "This part of the video doesn't exist.")
         self.assertIn("needs a video", (await self.send(self.ask("v1", "bernini", model, True), 409))["error"])
+        # One picture is tried out first. Its words are for the whole piece, so the helper sees that.
+        one = {**self.ask("t1", "bernini", model, False, given=given[:1], length=0.3), "frames": 1}
+        with patch.object(recipes, "write", wraps=recipes.write) as write:
+            self.assertEqual((await self.client.post("/v1/words", json=one)).status, 200)
+        self.assertGreater(len(write.call_args.args[3]), 1)
+        await self.send(one)
 
     async def test_what_the_page_of_a_lora_says_is_used(self):
         self.helper()

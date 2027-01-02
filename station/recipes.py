@@ -26,6 +26,7 @@ class Graph:
     def __init__(self):
         self.nodes = {}
         self.stages = {}
+        self.steps = {}  # When several nodes draw one after the other: how many steps were before this one, and how many there are in all.
 
     def add(self, kind, stage=None, **inputs):
         name = str(len(self.nodes) + 1)
@@ -65,6 +66,7 @@ class Job:
         # `whole` is a file that holds the text model and the picture decoder too. A LoRA is its file, its weight and the name that its maker gave it.
         self.model, self.parts, self.loras, self.whole = model, parts, loras, whole
         self.start, self.end, self.source = pictures.get("start"), pictures.get("end"), pictures.get("source")
+        self.first = pictures.get("first")  # The first picture of a video as somebody wants to have it. The others follow it.
         self.references = pictures.get("reference", [])
 
     def part(self, role):
@@ -259,41 +261,72 @@ def wan14b(g, job):
     save_video(g, job, images[0], fps)
 
 
-TASKS = {False: "You are a helpful assistant specialized in video editing. ", True: "You are a helpful assistant specialized in video editing with reference. "}
+# What Bernini was told in its training, for each kind of work.
+TASKS = {
+    "change": "You are a helpful assistant specialized in video editing. ",
+    "show": "You are a helpful assistant specialized in video editing with reference. ",
+    "follow": "You are a helpful assistant specialized in video editing on content propagation. Edit the video following the first frame. ",
+    "one": "You are a helpful assistant specialized in image editing. ",
+}
+OVER = 5  # So many pictures of a long video are drawn twice, in the piece before and in the one after, and one fades into the other.
 
 
 def bernini(g, job):
-    """Bernini changes a video that somebody gives, and our own nodes put only the change into it. Both halves of the model read the source beside what they draw."""
+    """Bernini changes a video that somebody gives, and our own nodes put only the change into it. Both halves of the model read the source beside what they draw.
+
+    It can only remember about five seconds. A longer video is changed in pieces, and each one gets the last changed picture of the piece before, which it
+    follows. In the same way the first piece follows a picture that somebody tried out before. That one is a job for a single picture.
+    """
     if not job.source:
         raise CantMake("This model needs a video to change.")
     # It learned at 16 pictures a second. From a video with 30 it gets every second one, and RIFE draws those between.
     every = max(1, round(job.fps / job.recipe["fps"]))
-    length = min(job.recipe["most"], math.ceil(max(1, job.frames - 1) / every / 4) * 4 + 1)
+    count, length = pieces(1 if job.frames == 1 else math.ceil((job.frames - 1) / every) + 1, job.recipe["most"])
+    whole = count * (length - OVER) + OVER
+    if whole > job.recipe["longest"]:
+        raise CantMake("This piece of the video is too long. Choose a shorter one.")
     width, height = near(job.pixels, job.width / job.height, job.recipe["sizeStep"])
     clip = g.add("CLIPLoader", "LOADING", clip_name=job.part("t5xxl"), type="wan", device="default")
     vae = g.add("VAELoader", "LOADING", vae_name=job.part("vae"))
-    film = g.add("HexposureClip", "READING", video=job.source, start=job.begin, every=every, length=length, width=width, height=height)
-    shown = {f"reference_images.reference_image_{i}": picture(g, job, name)[0] for i, name in enumerate(job.references[:8])}
-    yes = g.add("CLIPTextEncode", "READING", clip=clip[0], text=TASKS[bool(shown)] + job.prompt)
-    no = g.add("CLIPTextEncode", "READING", clip=clip[0], text=job.negative or WAN_NO)
-    given = g.add(
-        "BerniniConditioning", "READING", positive=yes[0], negative=no[0], vae=vae[0], width=width, height=height, length=length, batch_size=1,
-        source_video=film[0], ref_max_size=max(width, height), **shown,
-    )
+    film = g.add("HexposureClip", "READING", video=job.source, start=job.begin, every=every, length=whole, width=width, height=height)
+    no, read = g.add("CLIPTextEncode", "READING", clip=clip[0], text=job.negative or WAN_NO), {}
+    shown = [picture(g, job, name)[0] for name in job.references[:7]]
+    sampler = g.add("KSamplerSelect", sampler_name="euler")
 
     def one(name, which, much):
         return g.add("ModelSamplingSD3", model=model(g, job, name, which, beside=True, fast=job.part("fast"), much=much)[0], shift=5.0)
 
     # The LoRA that saves the steps was made for Wan 2.1. The first half needs it three times as strong, and the second one and a half times.
-    low = one(None, "low", 1.5)
-    sigmas = g.add("SplitSigmas", sigmas=g.add("BasicScheduler", model=low[0], scheduler="simple", steps=job.steps, denoise=1.0)[0], step=max(1, job.steps // 2))
-    both = dict(cfg=job.cfg, positive=given[0], negative=given[1], sampler=g.add("KSamplerSelect", sampler_name="euler")[0])
-    first = g.add("SamplerCustom", "DRAWING", model=one(job.part("high_noise"), "high", 3.0)[0], add_noise=True, noise_seed=job.seed, sigmas=sigmas[0], latent_image=given[2], **both)
-    second = g.add("SamplerCustom", "REFINING", model=low[0], add_noise=False, noise_seed=job.seed, sigmas=sigmas[1], latent_image=first[0], **both)
-    images = g.add("VAEDecode", "DECODING", samples=second[0], vae=vae[0])
-    if every > 1 and "between" in job.parts:
+    low, high = one(None, "low", 1.5), one(job.part("high_noise"), "high", 3.0)
+    middle = max(1, job.steps // 2)
+    sigmas = g.add("SplitSigmas", sigmas=g.add("BasicScheduler", model=low[0], scheduler="simple", steps=job.steps, denoise=1.0)[0], step=middle)
+    images, first = None, picture(g, job, job.first)[0] if job.first else None
+    for i in range(count):
+        part = film if count == 1 else g.add("ImageFromBatch", image=film[0], batch_index=i * (length - OVER), length=length)
+        given = [x for x in [first, *shown] if x]
+        task = "one" if length == 1 else "follow" if first else "show" if shown else "change"
+        if task not in read:
+            read[task] = g.add("CLIPTextEncode", "READING" if not i else None, clip=clip[0], text=TASKS[task] + job.prompt)
+        with_it = g.add(
+            "BerniniConditioning", "READING" if not i else None, positive=read[task][0], negative=no[0], vae=vae[0], width=width, height=height, length=length, batch_size=1,
+            source_video=part[0], ref_max_size=max(width, height), **{f"reference_images.reference_image_{n}": x for n, x in enumerate(given)},
+        )
+        both = dict(cfg=job.cfg, positive=with_it[0], negative=with_it[1], sampler=sampler[0])
+        rough = g.add("SamplerCustom", "DRAWING", model=high[0], add_noise=True, noise_seed=job.seed + i, sigmas=sigmas[0], latent_image=with_it[2], **both)
+        fine = g.add("SamplerCustom", "DRAWING", model=low[0], add_noise=False, noise_seed=job.seed + i, sigmas=sigmas[1], latent_image=rough[0], **both)
+        g.steps[rough.name], g.steps[fine.name] = (i * job.steps, count * job.steps), (i * job.steps + middle, count * job.steps)
+        drawn = g.add("VAEDecode", "DECODING" if i == count - 1 else None, samples=fine[0], vae=vae[0])
+        images = g.add("HexposureJoin", one=images[0], two=drawn[0], over=OVER) if images else drawn
+        first = g.add("ImageFromBatch", image=drawn[0], batch_index=length - OVER, length=1)[0] if i < count - 1 else None
+    if every > 1 and length > 1 and "between" in job.parts:
         images = g.add("FrameInterpolate", "DECODING", interp_model=g.add("FrameInterpolationModelLoader", "LOADING", model_name=job.part("between"))[0], images=images[0], multiplier=every)
     g.add("HexposurePutBack", "DECODING", before=film[0], after=images[0], video=job.source, start=job.begin, every=every, count=job.frames, filename_prefix=job.id)
+
+
+def pieces(pictures, most):
+    """How many pieces a video needs, and how long each is. They are equally long, because a very short last one would know little of what goes on."""
+    count = max(1, math.ceil((pictures - OVER) / (most - OVER)))
+    return count, math.ceil(((pictures + (count - 1) * OVER) / count - 1) / 4) * 4 + 1
 
 
 def near(pixels, ratio, step):

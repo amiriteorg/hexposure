@@ -1,5 +1,6 @@
 """Changes a part of somebody's video, and gives everything else back as it was filmed."""
 
+import itertools
 import math
 from fractions import Fraction
 from pathlib import Path
@@ -48,6 +49,23 @@ class Clip:
         return (torch.stack(pictures + pictures[-1:] * (length - len(pictures))),)
 
 
+class Join:
+    """Puts two pieces of a video together that share some pictures. In those, the first one fades into the second."""
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {"one": ("IMAGE",), "two": ("IMAGE",), "over": ("INT", {"min": 1, "max": 100, "tooltip": "So many pictures at the end of the first are also at the beginning of the second."})}}
+
+    RETURN_TYPES = ("IMAGE",)
+    FUNCTION = "run"
+    CATEGORY = "hexposure"
+
+    def run(self, one, two, over):
+        two = two.to(one)
+        much = (torch.arange(1, over + 1).to(one) / (over + 1))[:, None, None, None]
+        return (torch.cat([one[:-over], one[-over:] * (1 - much) + two[:over] * much, two[over:]]),)
+
+
 class PutBack:
     """Puts what a model changed into the video as it was filmed: with all its pictures, its size and its sound.
 
@@ -60,7 +78,7 @@ class PutBack:
         return {"required": {
             "before": ("IMAGE", {"tooltip": "The pictures that the model got."}), "after": ("IMAGE", {"tooltip": "What it made of them, perhaps with more pictures between them."}),
             "video": ("STRING",), "start": ("FLOAT", {"min": 0, "max": 100_000, "step": 0.001}), "every": ("INT", {"min": 1, "max": 32}),
-            "count": ("INT", {"min": 1, "max": 100_000, "tooltip": "How many pictures of the video the result has."}), "filename_prefix": ("STRING",),
+            "count": ("INT", {"min": 1, "max": 100_000, "tooltip": "How many pictures of the video the result has. A single one becomes a PNG."}), "filename_prefix": ("STRING",),
         }}
 
     RETURN_TYPES = ()
@@ -70,7 +88,7 @@ class PutBack:
 
     def run(self, before, after, video, start, every, count, filename_prefix):
         folder, name, number, _, _ = folder_paths.get_save_image_path(filename_prefix, folder_paths.get_output_directory(), after.shape[2], after.shape[1])
-        to = Path(folder) / f"{name}_{number:05}_.mp4"
+        to = Path(folder) / f"{name}_{number:05}_.{'png' if count == 1 else 'mp4'}"
         try:
             put_back(folder_paths.get_annotated_filepath(video), to, before, after, start, every, count)
         except BaseException:
@@ -131,55 +149,63 @@ def match(new, old, mask):
     return new + torch.nn.functional.interpolate(off / (weight + 0.02), mask.shape, mode="bilinear")[0].movedim(0, -1)
 
 
-def put_back(source, to, before, after, start, every, count):
+def merged(given, before, after, start, every, count):
+    """The pictures of the video with what is new in them, one after the other."""
     device = comfy.model_management.get_torch_device()
     small, apart = tuple(after.shape[1:3]), every if len(after) > len(before) else 1
     mask, share = changes(before, after[::apart], device)
     print(f"Graven: {share:.0%} of the video is new" + (", so all of it is taken" if mask is None else ""))
+    for i, (frame, _) in enumerate(piece(given, start)):
+        at = i if apart > 1 or every == 1 else i // every
+        if i >= count or at >= len(after) or i // every >= len(before):
+            break
+        comfy.model_management.throw_exception_if_processing_interrupted()
+        old = fit(upright(frame), upright(frame).shape[:2], device)
+        size = tuple(n // 2 * 2 for n in old.shape[:2])
+        old, new = old[: size[0], : size[1]], after[at].to(device).float()
+        if mask is None:
+            picture = fit(new, size, device)
+        else:
+            one, two, part = mask[i // every].to(device), mask[min(i // every + 1, len(mask) - 1)].to(device), i % every / every
+            # Between two pictures of the model the place moves from one to the other, so both count.
+            here = torch.maximum(one * min(1, 2 - 2 * part), two * min(1, 2 * part))
+            new = match(new, fit(old, small, device), here)
+            large = torch.nn.functional.interpolate(here[None, None], size, mode="bilinear")[0, 0, ..., None]
+            picture = old * (1 - large) + fit(new, size, device) * large
+        yield frame, np.ascontiguousarray((picture.clamp(0, 1) * 255).round_().byte().cpu().numpy())
+
+
+def put_back(source, to, before, after, start, every, count):
     bar = comfy.utils.ProgressBar(count)
-    with av.open(str(source)) as given, av.open(str(source)) as again, av.open(str(to), "w", options={"movflags": "+faststart"}) as made:
-        seen, heard = given.streams.video[0], next(iter(again.streams.audio), None)
-        out, sound, first, last = None, None, None, None
-        for i, (frame, _) in enumerate(piece(given, start)):
-            at = i if apart > 1 or every == 1 else i // every
-            if i >= count or at >= len(after) or i // every >= len(before):
-                break
-            comfy.model_management.throw_exception_if_processing_interrupted()
-            old = fit(upright(frame), upright(frame).shape[:2], device)
-            size = tuple(n // 2 * 2 for n in old.shape[:2])
-            old, new = old[: size[0], : size[1]], after[at].to(device).float()
-            if mask is None:
-                picture = fit(new, size, device)
-            else:
-                one, two, part = mask[i // every].to(device), mask[min(i // every + 1, len(mask) - 1)].to(device), i % every / every
-                # Between two pictures of the model the place moves from one to the other, so both count.
-                here = torch.maximum(one * min(1, 2 - 2 * part), two * min(1, 2 * part))
-                new = match(new, fit(old, small, device), here)
-                large = torch.nn.functional.interpolate(here[None, None], size, mode="bilinear")[0, 0, ..., None]
-                picture = old * (1 - large) + fit(new, size, device) * large
-            if out is None:
-                out = made.add_stream("libx264", rate=seen.average_rate or Fraction(24), options={"crf": "17"})
-                coder = out.codec_context
-                coder.width, coder.height, coder.pix_fmt = size[1], size[0], "yuv420p"
-                out.time_base = coder.time_base = seen.time_base
-                paint(coder)
-                sound, first = made.add_stream_from_template(heard) if heard else None, frame.pts
-            picture = (picture.clamp(0, 1) * 255).round_().byte().cpu().numpy()
-            result = av.VideoFrame.from_ndarray(np.ascontiguousarray(picture), format="rgb24").reformat(
-                format="yuv420p", dst_colorspace=Colorspace.ITU709, src_color_range=ColorRange.JPEG, dst_color_range=ColorRange.MPEG,
-            )
-            paint(result)
-            result.pts, result.time_base, last = frame.pts - first, seen.time_base, frame.pts
-            made.mux(out.encode(result))
-            bar.update_absolute(i + 1, preview=("JPEG", Image.fromarray(picture), 512) if i % 8 == 0 else None)
-        if out is None:
+    with av.open(str(source)) as given, av.open(str(source)) as again:
+        pictures = merged(given, before, after, start, every, count)
+        ready = next(pictures, None)
+        if ready is None:
             raise ValueError("There are no pictures in this part of the video.")
-        made.mux(out.encode(None))
-        if sound:
-            begin, end = (float(t * seen.time_base) for t in (first, last))
-            for packet in again.demux(heard):
-                if packet.dts is None or not begin - 0.02 <= float(packet.pts * heard.time_base) <= end:
-                    continue
-                shift = round(begin / heard.time_base)
-                packet.pts, packet.dts, packet.stream = packet.pts - shift, packet.dts - shift, sound
-                made.mux(packet)
+        if count == 1:
+            return Image.fromarray(ready[1]).save(to, compress_level=4)
+        seen, heard = given.streams.video[0], next(iter(again.streams.audio), None)
+        with av.open(str(to), "w", options={"movflags": "+faststart"}) as made:
+            out = made.add_stream("libx264", rate=seen.average_rate or Fraction(24), options={"crf": "17"})
+            coder = out.codec_context
+            coder.height, coder.width, coder.pix_fmt = *ready[1].shape[:2], "yuv420p"
+            out.time_base = coder.time_base = seen.time_base
+            paint(coder)
+            sound, first = made.add_stream_from_template(heard) if heard else None, ready[0].pts
+            for i, (frame, picture) in enumerate(itertools.chain([ready], pictures)):
+                result = av.VideoFrame.from_ndarray(picture, format="rgb24").reformat(
+                    format="yuv420p", dst_colorspace=Colorspace.ITU709, src_color_range=ColorRange.JPEG, dst_color_range=ColorRange.MPEG,
+                )
+                paint(result)
+                result.pts, result.time_base, last = frame.pts - first, seen.time_base, frame.pts
+                made.mux(out.encode(result))
+                bar.update_absolute(i + 1, preview=("JPEG", Image.fromarray(picture), 512) if i % 8 == 0 else None)
+            made.mux(out.encode(None))
+            if sound:
+                begin, end = (float(t * seen.time_base) for t in (first, last))
+                for packet in again.demux(heard):
+                    if packet.dts is None or not begin - 0.02 <= float(packet.pts * heard.time_base) <= end:
+                        continue
+                    shift = round(begin / heard.time_base)
+                    packet.pts, packet.dts, packet.stream = packet.pts - shift, packet.dts - shift, sound
+                    made.mux(packet)

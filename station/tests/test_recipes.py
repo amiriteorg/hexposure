@@ -109,28 +109,47 @@ class Recipes(unittest.TestCase):
         def change(frames, fps, width=1920, height=1080, quality="good", **wish):
             one = {"id": "1", "video": True, "width": width, "height": height, "frames": frames, "fps": fps, "wish": {"prompt": "No dog.", "seed": 1, "quality": quality, **wish}}
             parts = {p["role"]: p["role"] + ".safetensors" for p in family["parts"]}
-            graph = recipes.build("bernini", recipes.Job(one, "main.safetensors", parts, [], {"source": "x.mp4", "reference": wish.pop("reference", [])}, family))
+            graph = recipes.build("bernini", recipes.Job(one, "main.safetensors", parts, [], {"source": "x.mp4", "reference": wish.pop("reference", []), "first": wish.pop("first", None)}, family))
             self.assertEqual(faults(graph), [])
             return graph
+
+        def task(node, graph):
+            return graph.nodes[node["positive"][0]]["inputs"]["text"].split("specialized in ")[1].split(".")[0]
 
         graph = change(150, 30, begin=2.5)
         clip, back, given = (of(graph, k)[0] for k in ("HexposureClip", "HexposurePutBack", "BerniniConditioning"))
         self.assertEqual((clip["start"], clip["every"], clip["length"], clip["width"], clip["height"]), (2.5, 2, 77, 848, 480))
         self.assertEqual((back["start"], back["every"], given["length"]), (2.5, 2, 77))
         self.assertEqual(of(graph, "FrameInterpolate")[0]["multiplier"], 2)
-        self.assertEqual([n["text"].split(" edit")[0].split()[-1] for n in of(graph, "CLIPTextEncode")][0], "video")
-        self.assertEqual([set(graph.stages.values()) & {"DRAWING", "REFINING"}], [{"DRAWING", "REFINING"}])
+        self.assertEqual(task(given, graph), "video editing")
+        self.assertEqual([graph.steps[k] for k, n in graph.nodes.items() if n["class_type"] == "SamplerCustom"], [(0, 4), (2, 4)])
         self.assertEqual([json.loads(n["loras"]) for n in of(graph, "HexposureLoras")], [[["fast.safetensors", 1.5]], [["fast.safetensors", 3.0]]])
         self.assertEqual(of(graph, "BasicScheduler")[0]["steps"], 4)
         # Between each two pictures of the model there are as many as the video has, and never more pictures than the model can remember.
-        for frames, fps, want in ((49, 24, (2, 25)), (61, 12, (1, 61)), (300, 60, (4, 77)), (1000, 60, (4, 81)), (3, 30, (2, 5)), (1, 30, (2, 5))):
+        for frames, fps, want in ((49, 24, (2, 25)), (61, 12, (1, 61)), (300, 60, (4, 77)), (321, 60, (4, 81)), (3, 30, (2, 5)), (1, 30, (2, 1))):
             clip = of(change(frames, fps), "HexposureClip")[0]
             self.assertEqual((clip["every"], clip["length"]), want, f"{frames} at {fps}")
         self.assertEqual(of(change(61, 16), "FrameInterpolate"), [])
         clip = of(change(61, 16, 1080, 1920), "HexposureClip")[0]
         self.assertEqual((clip["width"], clip["height"]), (480, 848))
+        # A longer one is changed in pieces. Each follows the first of the five pictures that it shares with the one before.
+        graph = change(600, 30)
+        clip, given = of(graph, "HexposureClip")[0], of(graph, "BerniniConditioning")
+        self.assertEqual((clip["length"], [n["length"] for n in given], [task(n, graph) for n in given]), (309, [81] * 4, ["video editing"] + ["video editing on content propagation"] * 3))
+        self.assertEqual([(n["batch_index"], n["length"]) for n in of(graph, "ImageFromBatch")], [(0, 81), (76, 1), (76, 81), (76, 1), (152, 81), (76, 1), (228, 81)])
+        self.assertEqual([graph.steps[k] for k, n in graph.nodes.items() if n["class_type"] == "SamplerCustom"], [(n, 16) for n in range(0, 16, 2)])
+        self.assertEqual([len(of(graph, k)) for k in ("UNETLoader", "HexposureJoin", "FrameInterpolate", "HexposurePutBack")], [2, 3, 1, 1])
+        self.assertEqual(of(change(170, 30), "HexposureClip")[0]["length"], 93)
+        with self.assertRaises(recipes.CantMake):
+            change(620, 30)
+        # One picture is tried out first, and the video follows it.
+        graph = change(1, 30)
+        self.assertEqual((task(of(graph, "BerniniConditioning")[0], graph), of(graph, "FrameInterpolate"), of(graph, "HexposurePutBack")[0]["count"]), ("image editing", [], 1))
+        graph = change(100, 30, first="f.png", reference=["a.png"])
+        self.assertEqual(task(of(graph, "BerniniConditioning")[0], graph), "video editing on content propagation")
+        self.assertEqual([graph.nodes[of(graph, "BerniniConditioning")[0][f"reference_images.reference_image_{i}"][0]]["inputs"]["image"] for i in (0, 1)], ["f.png", "a.png"])
         graph = change(61, 16, reference=["a.png", "b.png"])
-        self.assertIn("with reference", of(graph, "CLIPTextEncode")[0]["text"])
+        self.assertEqual(task(of(graph, "BerniniConditioning")[0], graph), "video editing with reference")
         self.assertLessEqual({"reference_images.reference_image_0", "reference_images.reference_image_1"}, set(of(graph, "BerniniConditioning")[0]))
 
     def test_older_apps_can_show_every_model(self):

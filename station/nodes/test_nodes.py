@@ -293,6 +293,32 @@ class Nodes(unittest.TestCase):
         for (_, old), (_, new) in zip(source, result):
             self.assertLess(abs(new - (255 - old))[20:-20, 20:-20].mean(), 6)
 
+    def test_one_picture_is_tried_out(self):
+        import torch
+        from hexposure_nodes import edit
+        from PIL import Image
+        torch.set_default_dtype(torch.float32)
+        source, _ = self.film("in.mp4", 40, size=(320, 240))
+        self.enterContext(patch.object(edit.folder_paths, "get_annotated_filepath", str))
+        before, = edit.Clip().run(str(source), 0.5, 2, 1, 160, 120)
+        self.assertEqual(tuple(before.shape), (1, 120, 160, 3))
+        after = before.clone()
+        after[:, 40:80, 60:100] = after.new_tensor([0.9, 0.1, 0.1])
+        edit.put_back(source, Path(self.folder.name) / "one.png", before, after, 0.5, 2, 1)
+        with Image.open(Path(self.folder.name) / "one.png") as image:
+            self.assertEqual((image.format, image.size), ("PNG", (320, 240)))
+            self.assertLess(abs(torch.tensor(list(image.getpixel((160, 120)))) - torch.tensor([230, 26, 26])).float().mean(), 12)
+
+    def test_pieces_fade_into_each_other(self):
+        import torch
+        from hexposure_nodes import edit
+        one, two = torch.zeros(9, 2, 2, 3), torch.ones(9, 2, 2, 3)
+        both, = edit.Join().run(one, two, 5)
+        level = both[:, 0, 0, 0].tolist()
+        self.assertEqual(len(level), 13)
+        self.assertEqual((level[:4], level[9:]), ([0] * 4, [1] * 4))
+        self.assertEqual([round(x * 6) for x in level[4:9]], [1, 2, 3, 4, 5])
+
 
 if __name__ == "__main__":
     unittest.main()

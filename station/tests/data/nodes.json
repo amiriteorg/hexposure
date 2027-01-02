@@ -491,6 +491,26 @@
   "outputs": [],
   "end": true
  },
+ "HexposureJoin": {
+  "inputs": {
+   "one": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "two": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "over": {
+    "type": "INT",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
  "HexposureLoras": {
   "inputs": {
    "model": {
@@ -549,6 +569,26 @@
    },
    "crop_region": {
     "type": "BOUNDING_BOX",
+    "must": true
+   }
+  },
+  "outputs": [
+   "IMAGE"
+  ],
+  "end": false
+ },
+ "ImageFromBatch": {
+  "inputs": {
+   "image": {
+    "type": "IMAGE",
+    "must": true
+   },
+   "batch_index": {
+    "type": "INT",
+    "must": true
+   },
+   "length": {
+    "type": "INT",
     "must": true
    }
   },
