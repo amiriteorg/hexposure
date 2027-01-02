@@ -12,6 +12,7 @@ from pathlib import Path
 
 GUIDES = Path(__file__).resolve().parent / "guides"
 LISTS = ("tags", "pony", "sdxl")  # These read short parts with commas between them.
+WEAK = 0.2  # A LoRA below this changes too little to be written about.
 MOST = {"tags": 700, "pony": 800, "sdxl": 500, "edit-video": 1600, "edit-picture": 900, "ltx": 2400, "ltx-picture": 2400}
 # Letters after which a wish says everything itself. Somebody took care with it, or copied it from the page of a LoRA, and it stays as it is.
 LONG = {"tags": 180, "pony": 200, "sdxl": 220, "edit-picture": 220, "edit-video": 400, "picture": 420, "wan": 420, "wan-picture": 360, "ltx": 650, "ltx-picture": 500}
@@ -71,6 +72,8 @@ def user(wish, loras=(), seconds=None, shape=None, pictures="", model=None):
             lines.append("  Its page says: " + know["about"])
         for example in know.get("examples", [])[:2]:
             lines.append("  Somebody wrote for it: " + example)
+    if loras:  # After pages of other things, a small model has forgotten what it was about.
+        lines.append(f"Now write for this, and for nothing else: {wish.strip()}")
     return "\n".join(lines)
 
 

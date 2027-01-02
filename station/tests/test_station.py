@@ -430,6 +430,27 @@ class Words(Base):
         before = len(self.asked)
         await self.words(loras=[use], again=1)
         self.assertEqual(len(self.asked), before, "a page is read once")
+        with patch.object(recipes, "write", wraps=recipes.write) as write:
+            self.assertFalse((await self.words(loras=[{**use, "weight": 0.1}]))["words"].startswith("inkdraw"))
+        self.assertNotIn("ADD-ON", write.call_args.args[2], "one that is nearly off says nothing")
+
+    async def test_a_page_that_was_read_in_an_older_way_is_read_again(self):
+        use, lore = self.lora(), self.station.work.lore
+        await self.words(loras=[use])
+        for know in lore.all.values():
+            know["way"] = 1
+        before, answers = len(self.asked), dict(self.pages)
+        self.pages.clear()
+        await self.words(loras=[use])
+        self.assertGreater(len(self.asked), before)
+        for know in lore.all.values():
+            know["way"] = 1
+        self.pages.update(answers)
+        self.assertEqual((await self.words(loras=[use], again=2))["words"], "inkdraw. a cat")
+        for know in lore.all.values():
+            know["way"] = 1
+        with patch.object(lore, "ask", side_effect=ValueError):
+            self.assertEqual((await self.words(loras=[use], again=3))["words"], "inkdraw. a cat", "what was known stays when the site doesn't answer")
 
     async def test_pages_for_grown_ups_give_only_their_words(self):
         self.helper()

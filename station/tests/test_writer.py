@@ -35,6 +35,8 @@ class Before(unittest.TestCase):
         for line in ("MODEL: My Mix", "WISH: a cat", "LENGTH: 5 seconds", "SHAPE: tall", "PICTURES: the first picture", "ADD-ON 1: Ink, strength 0.7", "  Words that start it: inkdraw", "  It is about: style, ink", "  Somebody wrote for it: a dog, inkdraw"):
             self.assertIn(line, text.split("\n"))
         self.assertNotIn("Somebody wrote for it: c", text)
+        self.assertEqual(text.split("\n")[-1], "Now write for this, and for nothing else: a cat")
+        self.assertEqual(writer.user("a cat").split("\n"), ["WISH: a cat"])
 
 
 class After(unittest.TestCase):
@@ -68,7 +70,28 @@ class After(unittest.TestCase):
 
     def test_marks_of_other_programs_go_away(self):
         self.assertEqual(writer.finish("A tram <lora:film:0.8> in the snow.", "tram"), "A tram in the snow.")
-        self.assertEqual(lore.tidy(["inkdraw", "(inkdraw:1.2)", "<lora:x:1>", "  "]), ["inkdraw"])
+        self.assertEqual(lore.tidy(["inkdraw", "(inkdraw:1.2)", "<lora:x:1>", "  ", "<sks>", "<b>ink</b>"]), ["inkdraw", "<sks>", "ink"])
+
+
+class Pages(unittest.TestCase):
+    FORM = "# Angles\n<p align='center'>A LoRA for views.</p>\n\n" + "It was trained on many pictures. " * 60 + "\n## Prompt format\n```\n<sks> [view] [distance]\n```\n```python\nimport torch\npipe = load('x')\n```\nUse `<sks> front view close-up`."
+
+    def test_what_it_says_about_writing_survives_a_long_page(self):
+        text = lore.plain(self.FORM, 600)
+        self.assertLessEqual(len(text), 610)
+        self.assertTrue(text.startswith("Angles A LoRA for views."), text)
+        self.assertIn("Prompt format <sks> [view] [distance]", text)
+        for gone in ("align", "torch", "load("):
+            self.assertNotIn(gone, text)
+
+    def test_a_short_page_stays_as_it_is(self):
+        self.assertEqual(lore.plain("<b>Ink</b> &amp; water. [More](https://x.y/z) <!-- no -->", 600), "Ink & water. More")
+
+    def test_words_that_start_it_are_found_in_sentences(self):
+        self.assertEqual(lore.called(self.FORM), ["<sks>"])
+        self.assertEqual(lore.called("You should use `inkdraw` to trigger the picture."), ["inkdraw"])
+        self.assertEqual(lore.called("Trigger word: **`r34l1sm`**"), ["r34l1sm"])
+        self.assertEqual(lore.called("<div><div>A LoRA without any.</div></div>"), [])
 
 
 if __name__ == "__main__":

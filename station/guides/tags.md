@@ -11,6 +11,7 @@ Order:
 Rules:
 - Use tags that really exist on Danbooru. What has no tag goes in as a short phrase of three to six words.
 - Take one tag for the distance and one for the angle. Several contradict each other.
+- One time of day and one background. Something outdoors has no "white background" or "simple background", and "day" and "night" are never in one list. Without a time in the wish, take the one that fits it.
 - No sentences, no weights, no brackets except those that belong to a tag. Don't write quality tags, they are added later.
 
 Example

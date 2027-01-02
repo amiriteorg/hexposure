@@ -139,10 +139,14 @@ def make(station, family, args):
         loras.append({"file": item["file"], "title": item["title"], "weight": float(weight or 1)})
     graph = json.loads(Path(args.graph).read_text()) if args.graph else None
     wish = {"family": family["id"], "model": model["file"], "prompt": args.words, "negative": args.negative, "quality": quality["id"], "seed": args.seed, "steps": args.steps, "loras": loras, "improve": args.improve, **wish_more}
-    send(station, args, {
+    job = {
         "title": args.words[:60], "video": video, "width": width, "height": height, "frames": frames, "fps": fps, "family": family["id"], "model": model["title"],
         "pictures": pictures, "wish": wish, **({"graph": graph} if graph else {}),
-    })
+    }
+    if args.only_words:
+        with station.ask("POST", "/v1/words", {"id": "words", "from": "terminal", "expected": 0, **job}, wait=180) as reply:
+            return print(json.load(reply)["words"])
+    send(station, args, job)
 
 
 def look(path):
@@ -223,6 +227,7 @@ def main():
     one.add_argument("--begin", type=float, default=0.0, help="from which second of the video on")
     one.add_argument("--reference", action="append", default=[])
     one.add_argument("--lora", action="append", default=[], metavar="NAME=WEIGHT")
+    one.add_argument("--only-words", action="store_true", help="show what the model would read, and draw nothing")
     one.add_argument("--plain", dest="improve", action="store_false", help="draw from exactly these words")
     one.add_argument("--steps-too", action="store_true", help="a line for each step")
     one = what.add_parser("larger")

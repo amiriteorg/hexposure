@@ -132,7 +132,8 @@ class Work:
         given = {p["role"]: p["sha"] + ".png" for p in ask["pictures"] if p["role"] in ("start", "end")}
         kind = writer.guide(family, main, start="start" in given)
         uses = [(self.shelf.get(use["file"]), float(use["weight"])) for use in wish.get("loras") or []]
-        loras = [(await self.lore.of(item), weight) for item, weight in uses if item]
+        # One that is nearly off would still fill the text with its own things.
+        loras = [(await self.lore.of(item), weight) for item, weight in uses if item and abs(weight) >= writer.WEAK]
         if writer.long(plain, kind):
             return writer.start(plain, loras, kind)
         model = self.shelf.part(self.writer)
