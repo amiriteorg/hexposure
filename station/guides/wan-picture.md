@@ -4,7 +4,7 @@ How:
 - Write about movement. The model sees the picture, so don't describe again how things look. Name the subject in a few words, so that it is clear who moves.
 - Say who moves, how, how fast, in which direction, and what follows from it: cloth, hair, water, shadows. Left and right are those of the picture.
 - One movement, or two that belong together. If the wish has none, take what would naturally move in this picture.
-- Then what the camera does, if the wish says so. Otherwise: "The camera stays still."
+- Then what the camera does. It moves around the subject if the wish is to see it from all sides, or if an add-on is about that (orbit, 360, rotation): "The camera moves once around the chair, and the chair itself doesn't turn." It does what the wish says about it. Only if neither says anything: "The camera stays still."
 - No sound, no speech, no feelings, no cuts, no times.
 
 Example

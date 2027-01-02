@@ -12,6 +12,8 @@ from pathlib import Path
 
 GUIDES = Path(__file__).resolve().parent / "guides"
 LISTS = ("tags", "pony", "sdxl")  # These read short parts with commas between them.
+# What a list may not hold as well when it holds the first. Small models write both.
+AGAINST = {"outdoors": ("simple background", "white background", "grey background", "black background"), "night": ("day", "daylight", "sunlight")}
 WEAK = 0.2  # A LoRA below this changes too little to be written about.
 MOST = {"tags": 700, "pony": 800, "sdxl": 500, "edit-video": 1600, "edit-picture": 900, "ltx": 2400, "ltx-picture": 2400}
 # Letters after which a wish says everything itself. Somebody took care with it, or copied it from the page of a LoRA, and it stays as it is.
@@ -82,6 +84,8 @@ def finish(text, wish, loras=(), name="picture"):
     text, wish = clean(text, name in LISTS), wish.strip()
     if len(text) < min(12, len(wish)) or TALK.match(text):
         text = wish
+    if name in LISTS:
+        text = agree(text, wish)
     lost = [a or b for a, b in QUOTED.findall(wish) if (a or b).lower() not in text.lower()]
     if lost:  # Letters that shall stand in the picture have to be right.
         text = f"{wish.rstrip('.')}{', ' if name in LISTS else '. '}{text}"
@@ -107,6 +111,14 @@ def clean(text, listed=False):
     if len(text) > 1 and (text[0], text[-1]) in (('"', '"'), ("“", "”"), ("'", "'")) and text.count(text[0]) <= 2:
         text = text[1:-1].strip()
     return text
+
+
+def agree(text, wish):
+    """A list without doubles, and without parts that say the opposite of another one. What the wish itself says always stays."""
+    parts = list(dict.fromkeys(p.strip() for p in text.split(",") if p.strip()))
+    low = {p.lower() for p in parts}
+    out = {no for yes, nos in AGAINST.items() if yes in low for no in nos if not has(wish, no)}
+    return ", ".join(p for p in parts if p.lower() not in out)
 
 
 def cut(text, most):

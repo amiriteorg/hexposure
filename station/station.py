@@ -24,7 +24,7 @@ from comfy import QUIET, Comfy
 from shelf import FOLDERS, SPARE_AT_WORK, Downloads, Shelf, Trouble, header, kept
 from work import Work, fingerprint
 
-VERSION = "0.3.6"
+VERSION = "0.3.7"
 PORT = 4390
 VIDEO = 4_000_000_000  # Bytes that somebody's own video may have.
 HERE = Path(__file__).resolve().parent

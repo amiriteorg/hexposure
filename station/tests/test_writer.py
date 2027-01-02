@@ -63,6 +63,12 @@ class After(unittest.TestCase):
         self.assertEqual(writer.finish("A red fox\nasleep in the snow.", "fox"), "A red fox asleep in the snow.")
         self.assertTrue(writer.finish("shop, sign, street", 'a shop with a sign "OPEN"', name="sdxl").startswith('a shop with a sign "OPEN", shop'))
 
+    def test_a_list_does_not_contradict_itself(self):
+        said = "fox, outdoors, night, fox, white background, daylight, snow"
+        self.assertEqual(writer.agree(said, "a fox"), "fox, outdoors, night, snow")
+        self.assertEqual(writer.agree(said, "a fox on a white background"), "fox, outdoors, night, white background, snow")
+        self.assertEqual(writer.finish("A fox at night, with daylight from a window, and a fox.", "fox"), "A fox at night, with daylight from a window, and a fox.")
+
     def test_too_long_ends_with_a_sentence(self):
         text = writer.finish("A tram waits in the snow. " * 200, "tram", name="edit-picture")
         self.assertLessEqual(len(text), 900)
