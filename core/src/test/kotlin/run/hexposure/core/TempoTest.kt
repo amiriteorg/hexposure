@@ -78,6 +78,15 @@ class TempoTest {
         assertEquals(202.0 / 232, progress.part(Point(Leg.AFTER), 202.0), 0.01)
     }
 
+    @Test fun whoComesLateKnowsWhatWasDone() {
+        // The app was closed for a while. It hears of the eleventh step late, so the twelfth seems to come after 5 seconds and not after 47.
+        val progress = Progress(Tempo.guess(513.0, 16, false), true)
+        progress.part(Point(Leg.DRAW, 11, 16), 530.0)
+        assertTrue("${progress.left}", progress.left in 235.0..350.0)
+        progress.part(Point(Leg.DRAW, 12, 16), 535.0)
+        assertTrue("${progress.left}", progress.left in 190.0..320.0)
+    }
+
     @Test fun learnsHowLongEachPartTakes() {
         val meter = Meter(true, 20.0)
         meter.hear(Leg.BEFORE, 0, 0.0)

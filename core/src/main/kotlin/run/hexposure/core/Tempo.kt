@@ -80,9 +80,12 @@ class Progress(private val tempo: Tempo, private val cold: Boolean) {
         // Nobody knew of a second pass. It gets as much time as the first one had.
         if (at.leg == Leg.REFINE && refining == 0.0) refining = drawing
         if (at.leg > leg) {
+            val late = leg == Leg.BEFORE && at.step > 1
             leg = at.leg
             step = at.step
             mark = gone - at.since
+            // Somebody who comes late never saw the first steps, but knows how long all of them took.
+            if (late && mark > before) { real = mark - before; usual = (if (leg == Leg.REFINE) drawing else 0.0) + (0 until step).sumOf { one(it, at.steps) } }
         } else if (at.leg == leg && at.step > step) {
             val news = gone - at.since
             real += news - mark
