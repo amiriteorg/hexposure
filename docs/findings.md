@@ -109,19 +109,31 @@ this table leaves out.
 
 ## LTX-2.5 on a laptop's graphics card
 
-**Measured** on 1 January 2027 on an RTX 5070 Ti Laptop (12 GB, driver 576.65, PyTorch 2.11 with CUDA 12.8) with 32 GB of ordinary
-memory, through the station and ComfyUI 0.50.0. The model is the 4-bit file (12.5 GB), the text model too (10.6 GB). 24 pictures a second, with sound:
+**Measured** on 1 and 2 January 2027 on an RTX 5070 Ti Laptop (12 GB) with 32 GB of ordinary memory, through the station and
+ComfyUI 0.50.0. The model is the 4-bit file (12.5 GB), the text model too (10.6 GB). 24 pictures a second, with sound. "Before" is
+driver 576.65 with PyTorch 2.11 for CUDA 12.8, "now" is driver 617.42 with PyTorch 2.14.1 for CUDA 13.0. Nothing else changed:
 
-| | Size | Length | Time |
-| --- | --- | --- | --- |
-| Quick | 768 × 448 | 5 s | 1:33 |
-| Good | 1024 × 576 | 5 s | 2:00, and 2:27 when nothing is loaded yet |
-| Good | 1024 × 576 | 10 s | 3:24 |
-| Best | 1280 × 704 | 5 s | 2:46 |
-| Full HD | 1920 × 1080 | 5 s | 6:09 |
-| Good, from a picture | 1024 × 576 | 5 s | 2:00 |
+| | Size | Length | Before | Now |
+| --- | --- | --- | --- | --- |
+| Quick | 768 × 448 | 5 s | 1:33 | 0:28 |
+| Good | 1024 × 576 | 5 s | 2:00 | 0:39 |
+| Good, when nothing is loaded yet | 1024 × 576 | 5 s | 2:27 | 0:58 |
+| Good | 1024 × 576 | 10 s | 3:24 | 1:14 |
+| Best | 1280 × 704 | 5 s | 2:46 | 0:55 |
+| Full HD | 1920 × 1080 | 5 s | 6:09 | 2:40 |
+| Good, from a picture | 1024 × 576 | 5 s | 2:00 | 0:41 |
 
-The runs for Quick, Good and Best had a description that was read already, so 7 seconds for reading a new one are added here.
+Some runs had a description that was read already, so the time for reading a new one is added here: 7 seconds before, and 5 seconds for Best now.
+One run for each number. They vary by a few seconds.
+
+- **The graphics driver was the largest brake of all.** Compressed models need Comfy Kitchen, ComfyUI's library with its own code for the
+  graphics card. ComfyUI uses that code only when PyTorch is made for CUDA 13, and that needs a driver from 580 on. With an older one it
+  calculates with ordinary PyTorch operations and says so only in its log (`backend cuda: 'available': True, 'disabled': True`). The new driver
+  made everything here 1.8 to 3.3 times as fast. Judged by eye in four pictures and ten videos, they are as good as before.
+- We took the Studio driver 617.42 of October 2026, not the newest one. For 621.40 and 621.47
+  [Wccftech](https://wccftech.com/nvidia-geforce-driver-621-47-bugs-ssd-writes-crashes-screen-flicker/amp/) collected reports of crashes and flicker.
+
+The numbers in the rest of this chapter are from the slower way.
 
 - **The older decoder is the better one here.** LTX-2.5 comes with two: `video-vae`, a small diffusion model, and `video-vae-conv`, an ordinary one.
   From the same latents the ordinary one made sharper hair, twigs and wool (20 to 30% more fine detail, measured with a Laplace filter), and it is
@@ -153,10 +165,9 @@ The runs for Quick, Good and Best had a description that was read already, so 7 
 - **Full HD needs a cut.** The model draws in steps of 32, so 1088 lines, and the first two are often wrong: a thin line along the top. We cut it to 1080.
 - **Quick means smaller, not fewer passes.** One pass at the full size took as long as two passes at half and full size.
 - **The swap file grows by 10 to 14 GB** while the model works, and shrinks again within minutes after ComfyUI ends. With less free space on the disk than that, the job fails.
-- **An old graphics driver turns the fast code off.** Compressed models need Comfy Kitchen, ComfyUI's library with its own code for the graphics card.
-  ComfyUI uses that code only when PyTorch is made for CUDA 13, and that needs a driver from 580 on. With an older one everything here was
-  calculated by ordinary PyTorch operations (ComfyUI's log: `backend cuda: 'available': True, 'disabled': True`). All times in this chapter are from that
-  slower way. We haven't measured the other one. PyTorch for CUDA 12.6 has no code for the RTX 50 cards at all.
+- **Full HD has a fine woven pattern in dark water.** It is there with the old and with the new driver, from the same seed, so the fast code doesn't
+  make it. We haven't looked for the cause yet.
+- PyTorch for CUDA 12.6 has no code for the RTX 50 cards at all.
 - On Windows, Python's `truncate` fills a new 12 GB file with zeros first. Nothing else moved for a minute and a half. Downloads now grow as they
   arrive.
 - Civitai's search lists the same address for several files of one version, and that address sends the first of them. `?fileId=` with the file's own
@@ -166,17 +177,20 @@ The runs for Quick, Good and Best had a description that was read already, so 7 
 
 ### The other models on the same laptop
 
-**Measured** on 2 January 2027, also with the slower code:
+**Measured** on 2 January 2027, before and after the new driver:
 
-| | Size | Time | One step |
-| --- | --- | --- | --- |
-| Z-Image Turbo, 8-bit, 8 steps | 1184 × 880 | 19 s, and 34 s when nothing is loaded yet | 2.1 s |
-| Z-Image Turbo | 1776 × 1328 | 43 s | 5.1 s |
-| Qwen Image Edit 2511, 4-bit, 4 steps | 1184 × 880 | 45 s, and 64 s when nothing is loaded yet | 9.9 s |
-| Qwen Image Edit 2511 with one LoRA more | 1184 × 880 | 47 s | 10.2 s |
-| Wan 2.2 14B from a picture, 4-bit, 4 steps | 592 × 448, 5 s | 157 s when nothing is loaded yet | 28 s |
-| Wan 2.2 14B | 736 × 544, 5 s | 238 s | 47 s |
-| Wan 2.2 14B with a LoRA in two halves | 592 × 448, 5 s | 144 s | 29.5 s |
+| | Size | Before | Now | One step before | One step now |
+| --- | --- | --- | --- | --- | --- |
+| Z-Image Turbo, 8-bit, 8 steps | 1184 × 880 | 19 s | 6 s | 2.1 s | 0.63 s |
+| Z-Image Turbo | 1776 × 1328 | 43 s | 17 s | 5.1 s | 1.9 s |
+| Qwen Image Edit 2511, 4-bit, 4 steps | 1184 × 880 | 45 s | 17 s | 9.9 s | 2.9 s |
+| Qwen Image Edit 2511, model not loaded yet | 1184 × 880 | 64 s | 25 s | | |
+| Qwen Image Edit 2511 with one LoRA more | 1184 × 880 | 47 s | 20 s | 10.2 s | 3.2 s |
+| Wan 2.2 14B from a picture, 4-bit, 4 steps, model not loaded yet | 592 × 448, 5 s | 157 s | 78 s | 28 s | 10.6 s |
+| Wan 2.2 14B | 736 × 544, 5 s | 238 s | 129 s | 47 s | 21 s |
+| Wan 2.2 14B with a LoRA in two halves | 592 × 448, 5 s | 144 s | 78 s | 29.5 s | 13.5 s |
+
+The very first Z-Image after the update took 45 s, because nothing was in memory yet. Before it was 34 s.
 
 - **We found no 4-bit Wan 2.2 14B that starts from a picture in ComfyUI's format, so we made it** with `tools/w4a8.py`, from the distilled version that lightx2v trained on
   720p videos in April 2026. It is at [Apostate-Research/Wan2.2-I2V-A14B-4step-w4a8-ComfyUI](https://huggingface.co/Apostate-Research/Wan2.2-I2V-A14B-4step-w4a8-ComfyUI).

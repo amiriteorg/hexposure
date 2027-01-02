@@ -155,7 +155,7 @@
     "pixels": 589824,
     "frames": 121,
     "steps": 8,
-    "seconds": 120,
+    "seconds": 40,
     "from": "RTX 5070 Ti Laptop"
    }
   },
@@ -266,7 +266,7 @@
     "pixels": 399360,
     "frames": 81,
     "steps": 4,
-    "seconds": 225,
+    "seconds": 130,
     "from": "RTX 5070 Ti Laptop"
    },
    "qualities": [
@@ -579,7 +579,7 @@
     "pixels": 1048576,
     "frames": 1,
     "steps": 8,
-    "seconds": 20,
+    "seconds": 7,
     "from": "RTX 5070 Ti Laptop"
    },
    "qualities": [
@@ -696,7 +696,7 @@
     "pixels": 1048576,
     "frames": 1,
     "steps": 4,
-    "seconds": 46,
+    "seconds": 18,
     "from": "RTX 5070 Ti Laptop"
    },
    "qualities": [

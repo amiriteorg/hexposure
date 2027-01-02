@@ -19,8 +19,8 @@ which version 0.1.1 repairs. Two such videos in a row made the phone very hot, b
 Since version 0.1.2 it slows down, waits or stops before that,
 and since 0.1.5 the same video is about a third of the work. Neither has been tried on a phone yet. LTX-2.5 and Kandinsky 6 Lite haven't
 run on one either. The work on a computer is newer, and further: on a laptop with an RTX 5070 Ti (12 GB), LTX-2.5 makes five
-seconds with sound in 1:30 to 2:45, and in Full HD in six minutes. Wan 2.2 14B makes a picture move in 2:30 to 4:00, Z-Image draws in 20
-seconds, and Qwen Image Edit changes a picture in 45. That is with an old graphics driver, which turns ComfyUI's fast code off.
+seconds with sound in 30 to 60 seconds, and in Full HD in under three minutes. Wan 2.2 14B makes a picture move in one to two minutes, Z-Image draws in
+six seconds, and Qwen Image Edit changes a picture in 17. The [measurements](docs/findings.md) also show what an old graphics driver costs.
 There is a [test build](https://github.com/amiriteorg/hexposure/releases) for people who don't mind problems.
 
 It is made for the Snapdragon 8 Elite Gen 5 with 16 GB memory (OnePlus 15). Phones with the 8 Elite, 8 Gen 3 and 8 Gen 2
