@@ -362,6 +362,14 @@ class PlanTest {
         assertEquals(160 / 30.0, outline.longest(bernini, film), 0.001)
         assertEquals(160, outline.order(wish.copy(length = 15.0)).frames)
         assertEquals(30, outline.order(wish.copy(begin = 19.0)).frames)
+        // One picture is tried out first. It keeps the size of the video too.
+        val one = outline.order(wish.copy(trial = true))
+        assertEquals(listOf(1920, 1080, 1), listOf(one.width, one.height, one.frames))
+        assertEquals(31.5, one.seconds, 1.0)
+        // A computer that goes on where a piece ended changes more of it.
+        val long = bernini.copy(recipe = bernini.recipe.copy(longest = 309))
+        assertEquals(20.0, outline.longest(long, film), 0.001)
+        assertEquals(616 / 30.0, outline.longest(long, film.copy(seconds = 90.0)), 0.001)
         // A film with 24 pictures has pieces of almost seven seconds, and a short one is shorter.
         assertEquals(160 / 24.0, outline.longest(bernini, film.copy(rate = 24)), 0.001)
         assertEquals(2.0, outline.longest(bernini, film.copy(seconds = 2.0)), 0.001)

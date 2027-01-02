@@ -47,6 +47,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -55,7 +56,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -72,7 +75,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
@@ -81,11 +87,15 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.min
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import run.hexposure.core.Fit
 import run.hexposure.core.Search
+import run.hexposure.data.Clip
 import run.hexposure.data.Pictures
+import run.hexposure.data.Sources
 import run.hexposure.engine.Made
 
 /** Everything that was made, edge to edge and in its own shapes. */
@@ -138,6 +148,8 @@ fun Viewer(studio: Studio, first: Made) {
     var bare by rememberSaveable { mutableStateOf(false) }
     var near by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
+    var before by remember(made.id) { mutableStateOf(false) }
+    var where by remember { mutableFloatStateOf(0f) }
     val context = LocalContext.current
     BackHandler { studio.open = null }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -146,10 +158,13 @@ fun Viewer(studio: Studio, first: Made) {
             val ratio = one.width.toFloat() / one.height
             Box(Modifier.fillMaxSize(), Alignment.Center) {
                 val path = studio.app.gallery.file(one).path
-                if (!one.video) Closer(path, one.wish?.prompt, at == pages.currentPage, { near = it }) { bare = !bare }
+                if (!one.video) {
+                    Closer(path, one.wish?.prompt, at == pages.currentPage, { near = it }) { bare = !bare }
+                    if (at == pages.settledPage && !near) studio.before(one)?.let { Box(Modifier.aspectRatio(ratio)) { Was(it, before) } }
+                }
                 else Box(Modifier.aspectRatio(ratio).semantics { contentDescription = "Video: " + one.wish?.prompt.orEmpty() }) {
                     Photo(studio.app.gallery.small(one).path, Modifier.fillMaxSize(), 1100)
-                    if (at == pages.settledPage) Film(path, Modifier.fillMaxSize()) { bare = !bare }
+                    if (at == pages.settledPage) Changed(studio.before(one), before, true, false, { where }, { where = it }, path) { bare = !bare }
                 }
             }
         }
@@ -157,6 +172,7 @@ fun Viewer(studio: Studio, first: Made) {
             Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(0f to Color(0x99000000), 1f to Color.Transparent)).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(Icons.back, "Back", over = true) { studio.open = null }
                 Spacer(Modifier.weight(1f))
+                if (studio.before(made) != null) { Peek(before) { before = it }; Spacer(Modifier.width(8.dp)) }
                 IconButton(Icons.more, "More", over = true) { more = true }
             }
         }
@@ -244,19 +260,30 @@ private fun Closer(path: String, label: String?, here: Boolean, onNear: (Boolean
     )
 }
 
-/** Plays a video in a loop, or only a piece of it. `tell` hears where it is, in seconds. It stays out of sight until its first picture is there, so what lies behind it shows until then. */
+/**
+ * Plays a video in a loop, or only a piece of it. `tell` hears where it is, in seconds. It stays out of sight until its first picture is there, so what lies
+ * behind it shows until then. One that isn't `on` is ready and waits out of sight, and then begins at `from`.
+ */
 @Composable
-fun Film(path: String, modifier: Modifier = Modifier, muted: Boolean = false, tap: Boolean = true, piece: Pair<Double, Double>? = null, tell: ((Float) -> Unit)? = null, onTap: () -> Unit = {}) = key(path) {
+fun Film(
+    path: String, modifier: Modifier = Modifier, muted: Boolean = false, tap: Boolean = true, piece: Pair<Double, Double>? = null, tell: ((Float) -> Unit)? = null,
+    on: Boolean = true, from: (() -> Float)? = null, onTap: () -> Unit = {},
+) = key(path) {
     val player = remember { MediaPlayer() }
     var prepared by remember { mutableStateOf(false) }
     val loud = if (muted) 0f else 1f
+    val live by rememberUpdatedState(on)
+    var view by remember { mutableStateOf<TextureView?>(null) }
     LaunchedEffect(loud) { runCatching { player.setVolume(loud, loud) } }
     DisposableEffect(Unit) { onDispose { player.release() } }
-    LaunchedEffect(prepared, piece) {
-        if (!prepared || piece == null) return@LaunchedEffect
-        val (begin, end) = (piece.first * 1000).toLong() to (piece.second * 1000).toLong()
+    LaunchedEffect(prepared, piece, on) {
+        if (!prepared) return@LaunchedEffect
+        if (!on) { runCatching { player.pause() }; view?.alpha = 0f; return@LaunchedEffect }
+        val (begin, end) = ((piece?.first ?: 0.0) * 1000).toLong() to ((piece?.second ?: Double.MAX_VALUE) * 1000).toLong()
         runCatching {
-            player.seekTo(begin, MediaPlayer.SEEK_CLOSEST)
+            if (piece != null || from != null) player.seekTo(from?.let { (it() * 1000).toLong() } ?: begin, MediaPlayer.SEEK_CLOSEST)
+            player.start()
+            if (piece == null && tell == null) return@runCatching
             var sent = SystemClock.uptimeMillis()
             while (true) {
                 delay(33)
@@ -267,10 +294,11 @@ fun Film(path: String, modifier: Modifier = Modifier, muted: Boolean = false, ta
             }
         }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
     }
-    LifecycleResumeEffect(Unit) { if (prepared) player.start(); onPauseOrDispose { if (prepared) player.pause() } }
+    LifecycleResumeEffect(Unit) { if (prepared && live) player.start(); onPauseOrDispose { if (prepared) player.pause() } }
     AndroidView(
         factory = { context ->
             TextureView(context).apply {
+                view = this
                 alpha = 0f
                 isOpaque = false
                 surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -282,16 +310,52 @@ fun Film(path: String, modifier: Modifier = Modifier, muted: Boolean = false, ta
                             player.setSurface(Surface(texture))
                             player.isLooping = true
                             player.setVolume(loud, loud)
-                            player.setOnPreparedListener { prepared = true; it.start() }
+                            player.setOnPreparedListener { prepared = true }
                             player.prepareAsync()
                         }
                     }
                     override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
-                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) { if (alpha == 0f) alpha = 1f }
+                    override fun onSurfaceTextureUpdated(texture: SurfaceTexture) { if (alpha == 0f && live) alpha = 1f }
                     override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean { runCatching { player.setSurface(null) }; return true }
                 }
             }
         },
         modifier = if (tap) modifier.clickable(null, null, onClickLabel = "Show or hide the buttons", onClick = onTap) else modifier,
     )
+}
+
+/** A result, and under the same finger what it was made from, at the same moment. Both are ready, so that one takes the place of the other at once. */
+@Composable
+fun Changed(source: Clip?, before: Boolean, tap: Boolean, muted: Boolean, at: () -> Float, tell: (Float) -> Unit, path: String, onTap: () -> Unit = {}) {
+    Film(path, Modifier.fillMaxSize(), muted = muted || before, tap = tap, tell = if (source != null) { { if (!before) tell(it) } } else null, onTap = onTap)
+    if (source != null) Film(source.path, Modifier.fillMaxSize(), muted = muted || !before, tap = false, piece = source.begin to source.end, on = before, from = { source.begin.toFloat() + at() })
+}
+
+/** How a picture was that comes from a video. */
+@Composable
+fun Was(source: Clip, before: Boolean) {
+    val still by produceState<String?>(null, source.path, source.begin) { value = withContext(Dispatchers.IO) { runCatching { Sources.still(source) }.getOrNull() } }
+    still?.let { path -> val picture = photo(path, 1100); if (before && picture != null) Show(picture, Modifier.fillMaxSize(), ContentScale.Crop, "How it was") }
+}
+
+/** Shows how it was as long as a finger holds it. A short tap leaves it that way until the next one. */
+@Composable
+fun Peek(on: Boolean, onChange: (Boolean) -> Unit) {
+    val now by rememberUpdatedState(on)
+    val change by rememberUpdatedState(onChange)
+    Box(
+        Modifier.heightIn(min = 48.dp).clip(Round).background(if (on) Ink.light else Ink.shade).semantics(mergeDescendants = true) {
+            role = Role.Switch
+            stateDescription = if (on) "How it was" else "Changed"
+            onClick { change(!now); true }
+        }.pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                val (was, since) = now to SystemClock.uptimeMillis()
+                change(true)
+                tryAwaitRelease()
+                if (was || SystemClock.uptimeMillis() - since > 300) change(false)
+            })
+        }.padding(horizontal = 16.dp),
+        Alignment.Center,
+    ) { Text("Before", color = if (on) Ink.onLight else Ink.text, style = MaterialTheme.typography.labelLarge) }
 }

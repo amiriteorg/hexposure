@@ -138,6 +138,8 @@ data class Recipe(
     val needs: String? = null,
     /** The most pictures that the model draws at once. */
     val most: Int? = null,
+    /** The most in all, where the computer draws a long video in several pieces. */
+    val longest: Int? = null,
     /** What the picture decoder needs beside its own file, in bytes for each dot of one picture. Measured with a stand-in for the phone's driver. */
     val decode: Int = 0,
     /** How many of the model's own pictures the decoder takes at once, where its usual number needs too much memory. */

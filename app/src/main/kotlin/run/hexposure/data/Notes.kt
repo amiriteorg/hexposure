@@ -8,6 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.os.Build
+import android.os.Bundle
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import run.hexposure.MainActivity
 import run.hexposure.R
 import run.hexposure.engine.JobState
@@ -38,7 +42,8 @@ object Notes {
         )
     }
 
-    fun working(context: Context, job: JobState?, place: String? = null): Notification {
+    /** What goes on, and how long it still takes. `ago` is how many seconds old this news is. New versions of Android show it at the top of the screen too. */
+    fun working(context: Context, job: JobState?, place: String? = null, ago: Double = 0.0): Notification {
         val text = if (job?.resting == true) context.getString(R.string.resting) else when (job?.stage) {
             null, Stage.WAITING -> context.getString(R.string.engine_ready)
             Stage.LOADING -> context.getString(R.string.stage_loading)
@@ -53,9 +58,22 @@ object Notes {
             Stage.STOPPED -> context.getString(R.string.stage_stopped)
             Stage.FAILED -> context.getString(R.string.stage_failed)
         }
+        val run = job?.takeIf { !it.over && !it.resting }
+        val left = run?.left?.let { it - ago }?.takeIf { it > 0 }
+        val time = left?.let { if (it < 90) context.getString(R.string.seconds, (ceil(it / 5) * 5).toInt()) else context.getString(R.string.minutes, (it / 60).roundToInt()) }
+        // What is sent or fetched says itself how far it is.
+        val part = if (run == null) null else if (run.stage == Stage.SENDING || run.stage == Stage.FETCHING) run.step.takeIf { it > 0 } else left?.let { (100 * (run.worked + ago) / (run.worked + ago + it)).toInt() }
         return Notification.Builder(context, WORKING).setSmallIcon(R.drawable.ic_note).setContentTitle(job?.title ?: context.getString(R.string.app_name))
-            .setContentText(if (place == null) text else "$place · $text").setContentIntent(open(context)).setOnlyAlertOnce(true).setOngoing(job?.over == false)
-            .apply { if (job != null && !job.over) setProgress(job.steps, job.step, job.steps == 0) }
+            .setContentText(listOfNotNull(time?.let { context.getString(R.string.left, it) }, text, place).joinToString(" · ")).setContentIntent(open(context)).setOnlyAlertOnce(true).setOngoing(job?.over == false)
+            // Otherwise Android waits ten seconds with it.
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            .apply {
+                if (run == null) return@apply
+                if (Build.VERSION.SDK_INT < 36) { setProgress(100, part ?: 0, part == null); return@apply }
+                setStyle(Notification.ProgressStyle().addProgressSegment(Notification.ProgressStyle.Segment(100)).setProgress(part ?: 0).setProgressIndeterminate(part == null))
+                if (time != null) setShortCriticalText(time)
+                addExtras(Bundle().apply { putBoolean("android.requestPromotedOngoing", true) })
+            }
             .build()
     }
 }

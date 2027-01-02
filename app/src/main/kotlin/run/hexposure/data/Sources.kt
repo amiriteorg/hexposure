@@ -58,6 +58,21 @@ object Sources {
         }
     }
 
+    /** The picture of the video with which its piece begins. */
+    fun still(clip: Clip): String {
+        val to = File(clip.path.substringBeforeLast('.') + "-${(clip.begin * 1000).roundToInt()}.jpg")
+        if (to.isFile) return to.path
+        val reader = MediaMetadataRetriever()
+        try {
+            reader.setDataSource(clip.path)
+            val picture = reader.getFrameAtTime((clip.begin * 1_000_000).toLong(), MediaMetadataRetriever.OPTION_CLOSEST) ?: throw IOException("This video could not be opened.")
+            to.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        } finally {
+            reader.release()
+        }
+        return to.path
+    }
+
     private fun picture(context: Context, uri: Uri, to: File): Source {
         val picture = Pictures.open(context, uri, 6000)
         to.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 98, it) }

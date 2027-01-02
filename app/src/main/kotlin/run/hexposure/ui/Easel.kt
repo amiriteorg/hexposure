@@ -52,6 +52,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import run.hexposure.App
+import run.hexposure.core.Film
+import run.hexposure.data.Clip
 import run.hexposure.engine.Made
 
 /** What can be seen behind the words. */
@@ -61,7 +63,7 @@ private sealed interface Scene { val ratio: Float }
 private class Sketch(val picture: Bitmap, val blur: Dp) : Scene { override val ratio = picture.width.toFloat() / picture.height }
 
 /** A picture from a file. `film` is the video that belongs to it. */
-private data class Still(val path: String, override val ratio: Float, val film: String? = null, val label: String? = null, val piece: Pair<Double, Double>? = null) : Scene
+private data class Still(val path: String, override val ratio: Float, val film: String? = null, val label: String? = null, val piece: Pair<Double, Double>? = null, val source: Clip? = null) : Scene
 
 /**
  * The picture that fills the first screen: what is being made, what somebody gave, or what was made last. `floor` is where the words begin, and the picture
@@ -78,7 +80,7 @@ fun Easel(studio: Studio, head: Dp, floor: Dp, working: Boolean, step: Int, vide
     val still = when {
         clip != null -> Still(clip.still, (clip.film.width.toFloat() / clip.film.height), clip.path, piece = clip.begin to minOf(clip.end, clip.begin + longest))
         given != null -> Still(given, form.given?.ratio?.toFloat() ?: 1f)
-        made != null -> Still((if (made.video) gallery.small(made) else gallery.file(made)).path, made.width.toFloat() / made.height, if (made.video) gallery.file(made).path else null, made.wish?.prompt)
+        made != null -> Still((if (made.video) gallery.small(made) else gallery.file(made)).path, made.width.toFloat() / made.height, if (made.video) gallery.file(made).path else null, made.wish?.prompt, source = studio.before(made))
         else -> null
     }
     val scene: Scene? = when {
@@ -118,7 +120,10 @@ fun Easel(studio: Studio, head: Dp, floor: Dp, working: Boolean, step: Int, vide
                             picture.asImageBitmap(), null, Modifier.fillMaxSize().soft(14.dp * away), contentScale = ContentScale.Crop,
                             colorFilter = if (away > 0f) ColorFilter.colorMatrix(dimmed(1 - 0.7f * away, 1 - 0.45f * away)) else null,
                         )
-                        if (one.film != null && !working) Film(one.film, Modifier.fillMaxSize(), muted = muted, tap = false, piece = one.piece, tell = if (one.piece != null) { { studio.at.floatValue = it } } else null)
+                        if (working) Unit
+                        else if (one.piece != null && one.film != null) Film(one.film, Modifier.fillMaxSize(), muted = muted, tap = false, piece = one.piece, tell = { studio.at.floatValue = it })
+                        else if (one.film != null) Changed(one.source, studio.before, false, muted, { studio.at.floatValue }, { studio.at.floatValue = it }, one.film)
+                        else if (one.source != null) Was(one.source, studio.before)
                     }
                 }
             }

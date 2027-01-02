@@ -51,7 +51,7 @@ data class Film(val width: Int, val height: Int, val seconds: Double, val rate: 
 @Serializable
 data class LoraUse(val file: String, val title: String, val weight: Double = 1.0)
 
-/** A picture the user gives, or with the role `source` a video. Roles: start, end, reference, mask, source. */
+/** A picture the user gives, or with the role `source` a video. Roles: start, end, reference, mask, source, and first: how the first picture of a changed video shall look. */
 @Serializable
 data class Given(val role: String, val path: String)
 
@@ -83,7 +83,12 @@ data class Wish(
     val film: Film? = null,
     val begin: Double = 0.0,
     val length: Double = 0.0,
-)
+    /** Changes only the first picture of that piece. It takes seconds, and the whole piece can follow it afterwards. */
+    val trial: Boolean = false,
+) {
+    /** What takes about equally long with the same model. */
+    val pace: String get() = if (trial) "$quality one" else quality
+}
 
 /** The engine's settings for one job, ready to send. */
 @Serializable
@@ -128,16 +133,16 @@ open class Outline(protected val catalogue: Catalogue, private val stock: Stock)
     /** A model that changes videos sees fewer pictures than the video has: every second one of thirty, for example. What lies between comes from them. */
     private fun every(family: Family, film: Film): Int = max(1, Math.rint(film.rate.toDouble() / family.recipe.fps).toInt())
 
-    /** The longest piece of this video that the model can change at once, in seconds. */
-    fun longest(family: Family, film: Film): Double = minOf(film.seconds, ((family.recipe.most ?: 81) - 1) * every(family, film) / film.rate.toDouble())
+    /** The longest piece of this video that can be changed in one go, in seconds. */
+    fun longest(family: Family, film: Film): Double = minOf(film.seconds, ((family.recipe.longest ?: family.recipe.most ?: 81) - 1) * every(family, film) / film.rate.toDouble())
 
     private fun change(family: Family, quality: Quality, wish: Wish, film: Film, steps: Int, learned: Double?): Plan {
         val begin = wish.begin.coerceIn(0.0, max(0.0, film.seconds - 1.0 / film.rate))
         val seconds = (wish.length.takeIf { it > 0 } ?: film.seconds).coerceAtMost(minOf(film.seconds - begin, longest(family, film)))
-        val frames = max(1, (seconds * film.rate).roundToInt())
+        val frames = if (wish.trial) 1 else max(2, (seconds * film.rate).roundToInt())
         val step = family.recipe.frameStep
         // Of the video, the model only draws what it sees: in its own size and with its own number of pictures.
-        val seen = ceil(max(1, frames - 1) / every(family, film).toDouble() / step).toInt() * step + 1
+        val seen = ceil((frames - 1) / every(family, film).toDouble() / step).toInt() * step + 1
         val (time, from) = estimate(family, quality.pixels, seen, steps, null, learned, 0, wish, card = true)
         return Plan(emptyList(), emptyList(), film.even.width, film.even.height, frames, film.rate, steps, 0, time * quality.slower, from)
     }

@@ -67,6 +67,16 @@ data class JobState(
     val words: String? = null,
 ) {
     val over: Boolean get() = stage == Stage.DONE || stage == Stage.STOPPED || stage == Stage.FAILED
+    /** Seconds of work, without the waits. */
+    val worked: Double get() = maxOf(0.0, seconds - rested)
+    /** About how many seconds are left. Null while nothing says so. */
+    val left: Double? get() {
+        val guess = (expected - worked).takeIf { expected > 0 && it > 0 }
+        // A single step can be slow because something had to be loaded for it, so the average of all so far has a say.
+        val drawn = ((steps - step) * if (step > 1) minOf(stepSeconds, worked / step) else stepSeconds).takeIf { steps > 0 && stepSeconds > 0 && (stage == Stage.DRAWING || stage == Stage.REFINING) } ?: return guess
+        // While it draws for the first time, a second time may follow that no step tells about yet.
+        return if (stage == Stage.REFINING || guess == null) drawn else maxOf(drawn, guess)
+    }
 }
 
 @Serializable

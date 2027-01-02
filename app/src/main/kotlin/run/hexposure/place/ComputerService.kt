@@ -8,6 +8,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -17,6 +18,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import run.hexposure.App
 import run.hexposure.data.Notes
+import run.hexposure.engine.JobState
 
 /** Keeps the line to a computer open while it makes something for this phone, so that the result arrives even with a dark screen. */
 class ComputerService : Service() {
@@ -59,9 +61,14 @@ class ComputerService : Service() {
         super.onDestroy()
     }
 
+    private var news: JobState? = null
+    private var heard = 0L
+
     private fun note(): Notification {
         val computer = app.computers.value.firstOrNull { it.busy }
-        return Notes.working(this, computer?.state?.value?.now, computer?.name)
+        val job = computer?.state?.value?.now
+        if (job != news) { news = job; heard = SystemClock.elapsedRealtime() }
+        return Notes.working(this, job, computer?.name, (SystemClock.elapsedRealtime() - heard) / 1000.0)
     }
 
     private companion object {

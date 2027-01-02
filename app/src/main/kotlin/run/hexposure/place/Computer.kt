@@ -23,6 +23,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -148,9 +150,9 @@ class Computer(
     private var shelf = -1
     private var seen = 0
     /** Jobs that this phone sent and whose end nobody has seen yet. */
-    private val mine = HashSet<String>()
+    private val mine = HashSet(load("mine.json", IDS).orEmpty())
     /** Those of them that the computer has talked about. When it stops doing so, they are over. */
-    private val met = HashSet<String>()
+    private val met = HashSet(mine)
     private val coming = HashMap<String, Int>()
     /** What is on its way to the computer, which doesn't know of these jobs yet, and who carries it. */
     private val sending = LinkedHashMap<String, Pair<JobState, Job?>>()
@@ -163,6 +165,9 @@ class Computer(
         folder.mkdirs()
         File(folder, "$name.new").apply { writeText(text) }.renameTo(File(folder, name))
     }
+
+    /** Jobs come to this phone or are over. It knows its own ones again after Android ended the app. */
+    private fun own(change: HashSet<String>.() -> Boolean): Boolean = synchronized(gate) { mine.change().also { if (it) keep("mine.json", json.encodeToString(IDS, mine)) } }
 
     // The open line
 
@@ -274,8 +279,8 @@ class Computer(
         val failed = synchronized(gate) {
             val talked = (next.waiting.map { it.id } + next.ready.map { it.id } + listOfNotNull(now?.takeIf { !it.over || it.stage == Stage.DONE }?.id)).toSet()
             met += mine intersect talked
-            val end = now != null && now.over && now.stage != Stage.DONE && mine.remove(now.id)
-            mine.removeAll { it in met && it !in talked && it !in coming }
+            val end = now != null && now.over && now.stage != Stage.DONE && own { remove(now.id) }
+            own { removeAll { it in met && it !in talked && it !in coming } }
             end
         }
         if (failed && now?.stage == Stage.FAILED) _ended.emit(Ending(null, title = now.title, error = now.error))
@@ -298,8 +303,10 @@ class Computer(
                 else -> null
             }
         }
-        // The screens show one thing at a time: what the computer draws, or else what is still on its way there.
-        _state.value = EngineState(now?.takeIf { !it.over } ?: sending.values.firstOrNull()?.first ?: now, news.waiting)
+        // The screens show one thing at a time: what the computer draws, or else what is still on its way there. Behind it, that one waits too.
+        val known = news.waiting.map { it.id } + listOfNotNull(news.now?.id)
+        val leaving = sending.values.map { it.first }.filter { it.id !in known }
+        _state.value = EngineState(now?.takeIf { !it.over } ?: leaving.firstOrNull() ?: now, news.waiting + if (now?.over == false) leaving else leaving.drop(1))
     }
 
     /** Jobs that began while the app was open. How older ones ended is no news. */
@@ -321,7 +328,7 @@ class Computer(
                 note.writeText(json.encodeToString(Made.serializer(), made.copy(place = name)))
             }
             val expected = news.now?.takeIf { it.id == made.id }?.expected ?: 0.0
-            synchronized(gate) { here += made.id; coming -= made.id; mine -= made.id }
+            synchronized(gate) { here += made.id; coming -= made.id; own { remove(made.id) } }
             show()
             _ended.emit(Ending(made, expected, made.wish?.prompt.orEmpty().take(60)))
             post("/v1/made/${made.id}/got")
@@ -356,12 +363,12 @@ class Computer(
 
     override fun plan(wish: Wish): Plan {
         if (_reach.value == Reach.AWAY) throw CantPlan(_trouble.value ?: "$name doesn't answer.")
-        return outline.order(wish, catalogue.family(wish.family)?.let { times().factor(clock(it, wish.quality)) })
+        return outline.order(wish, catalogue.family(wish.family)?.let { times().factor(clock(it, wish.pace)) })
     }
 
     override suspend fun make(id: String, wish: Wish, model: Installed, family: Family) = withContext(Dispatchers.IO) {
         if (wish.pictures.none { it.role == "source" }) begin(id) { order(id, wish, model, family) }
-        else send(id, title(wish), true) { tell -> begin(id) { order(id, wish, model, family, tell) } }
+        else send(id, title(wish), !wish.trial) { tell -> begin(id) { order(id, wish, model, family, tell) } }
     }
 
     /** A video can be on its way for minutes. The screens show how far it is, and it can be stopped. */
@@ -396,7 +403,7 @@ class Computer(
             val ready = if (given.role == "reference") from else Pictures.fit(from, plan.width, plan.height, File(folder, "send.png"))
             OrderPicture(given.role, give(ready, false))
         }
-        return Order(id, device, title(wish), family.video, plan.width, plan.height, plan.frames, plan.fps, family.id, model.title, plan.seconds, pictures, wish)
+        return Order(id, device, title(wish), family.video && !wish.trial, plan.width, plan.height, plan.frames, plan.fps, family.id, model.title, plan.seconds, pictures, wish)
     }
 
     /** Draws something finished again. What the computer made itself is often still there, so nothing has to go back. */
@@ -412,11 +419,11 @@ class Computer(
     }
 
     private suspend fun begin(id: String, order: suspend () -> Order) {
-        synchronized(gate) { mine += id; told += id }
+        synchronized(gate) { own { add(id) }; told += id }
         try {
             post("/v1/jobs", json.encodeToString(Order.serializer(), order()))
         } catch (e: Exception) {
-            synchronized(gate) { mine -= id }
+            own { remove(id) }
             throw if (e is IOException) IOException(why(e)) else e
         }
     }
@@ -514,7 +521,8 @@ class Computer(
 
     companion object {
         /** The station that this app was made for. */
-        const val NEEDS = "0.2.26"
+        const val NEEDS = "0.3.4"
+        private val IDS = SetSerializer(String.serializer())
 
         /** Asks a computer who it is, before the user adds it. */
         fun meet(address: String, door: Door = WebDoor(address)): Known = door.ask("GET", "/v1/hello", 15_000, null).use { reply ->
