@@ -120,6 +120,8 @@ fun CreateScreen(studio: Studio) {
     val family = studio.family(model)
     val watch = studio.watch(place)
     val job = watch.job?.takeIf { !it.over }
+    // While somebody writes the next one, the screen is about that, and the work goes on behind it.
+    val busy = job != null && !studio.composing
     val failed = engine.now?.takeIf { it.stage == Stage.FAILED && job == null }
     var pick by remember { mutableStateOf<Pick?>(null) }
     var slot by remember { mutableStateOf<Slot?>(null) }
@@ -129,9 +131,10 @@ fun CreateScreen(studio: Studio) {
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? -> if (uri != null) { if (role == "source") studio.edit(uri) else studio.give(role, uri) } }
     val anything = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? -> if (uri != null) studio.larger(uri) }
     val film = studio.film
-    fun photo(of: String) {
+    fun photo(of: String, old: String? = null) {
         // What is to be changed can be a photo or a video, and the right model comes with it.
-        val whole = of == "source" || of == "reference" && film == null && family?.recipe?.needs == "reference" && form.references.isEmpty() && studio.films
+        val whole = of == "source" || of == "reference" && film == null && family?.recipe?.needs == "reference" && form.references.firstOrNull() == old && studio.films
+        studio.instead = old
         role = if (whole) "source" else of
         photos.launch(PickVisualMediaRequest(if (whole) ActivityResultContracts.PickVisualMedia.ImageAndVideo else ActivityResultContracts.PickVisualMedia.ImageOnly))
     }
@@ -149,23 +152,23 @@ fun CreateScreen(studio: Studio) {
         // The picture keeps its place while somebody types or something is drawn.
         var deep by remember { mutableIntStateOf(0) }
         var floor by remember { mutableStateOf(maxHeight * 0.62f) }
-        val still = typing || job != null
+        val still = typing || busy
         val longest = film?.let { clip -> family?.takeIf { it.changes }?.let { place.outline.longest(it, clip.film) } ?: clip.film.seconds } ?: 0.0
         LaunchedEffect(deep, still, maxHeight) { if (deep > 0 && !still) floor = maxHeight - with(density) { deep.toDp() } }
-        Easel(studio, head, floor, job != null || studio.due != null, job?.step ?: 8, job?.video ?: (family?.video == true), !sound, preview?.takeIf { it.first == (job?.id ?: studio.due) }?.second, longest) { studio.open = it }
+        Easel(studio, head, floor, busy || job == null && studio.due != null, job?.step ?: 8, job?.video ?: (family?.video == true), !sound, preview?.takeIf { it.first == (job?.id ?: studio.due) }?.second, longest) { studio.open = it }
         if (typing) Box(Modifier.fillMaxSize().background(LocalGround.current.copy(alpha = 0.72f)))
 
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             PlaceChip(studio, over = true)
             Spacer(Modifier.weight(1f))
-            if ((if (film != null && studio.shown == null) film.sound else studio.canvas?.sound == true) && job == null) IconButton(if (sound) Icons.sound else Icons.silent, if (sound) "Play without sound" else "Play with sound", over = true) { sound = !sound; studio.app.settings.sound = sound }
+            if ((if (film != null && studio.shown == null) film.sound else studio.canvas?.sound == true) && !busy) IconButton(if (sound) Icons.sound else Icons.silent, if (sound) "Play without sound" else "Play with sound", over = true) { sound = !sound; studio.app.settings.sound = sound }
             IconButton(Icons.settings, "Settings", over = true) { studio.screen = Screen.SETTINGS }
         }
 
         Column(Modifier.align(Alignment.BottomCenter).widthIn(max = 640.dp).fillMaxWidth().onSizeChanged { deep = it.height }) {
-            if (film != null && studio.shown == null && job == null && !typing) Cut(film, longest, { studio.at.floatValue }, Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), studio::cut)
+            if (film != null && studio.shown == null && !busy && !typing) Cut(film, longest, { studio.at.floatValue }, Modifier.padding(horizontal = 20.dp).padding(bottom = 4.dp), studio::cut)
             Sentence(form.prompt, if (studio.wanted == Mode.EDIT || family?.mode == Mode.EDIT) "What should change?" else if (family?.video == true) "What happens?" else "What do you want to see?", typing, words, { typing = it; if (it && job != null) studio.composing = true }) { studio.change(studio.form.copy(prompt = it)) }
-            if (form.prompt.isBlank() && job == null && (studio.wanted ?: family?.mode) == Mode.EDIT) Starts { studio.change(studio.form.copy(prompt = it)); words.requestFocus() }
+            if (form.prompt.isBlank() && !busy && (studio.wanted ?: family?.mode) == Mode.EDIT) Starts { studio.change(studio.form.copy(prompt = it)); words.requestFocus() }
             else Written(studio, family, job) { pick = Pick.WORDS }
             val face = if (job != null && !studio.composing) Face.WORK else if (failed != null) Face.FAILED else if (reach == Computer.Reach.AWAY) Face.AWAY else Face.SETTINGS
             AnimatedContent(face, Modifier.heightIn(min = 108.dp), { (fadeIn(tween(200, 100)) togetherWith fadeOut(tween(90))).using(SizeTransform(false) { _, _ -> snap() }) }, Alignment.BottomCenter, label = "face") { now ->
@@ -201,7 +204,7 @@ fun CreateScreen(studio: Studio) {
                         Box(Modifier.fillMaxWidth().heightIn(min = 60.dp), Alignment.Center) {
                             when {
                                 typing && family?.recipe?.speech != null -> Soft("Words in \"quotation marks\" are spoken. A line that begins with \"Sound:\" says what else is heard.", Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                                studio.composing -> Soft("Press the mark, and it waits until this one is done.", Modifier.padding(horizontal = 20.dp))
+                                typing && studio.composing -> Soft("Press the mark, and it waits until this one is done.", Modifier.padding(horizontal = 20.dp))
                                 !typing -> Tabs(Mode.entries.map { it to it.title }, studio.wanted ?: family?.mode ?: Mode.PICTURE) { studio.choose(it) }
                             }
                         }
@@ -216,8 +219,8 @@ fun CreateScreen(studio: Studio) {
             val made = studio.canvas
             val last: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = { Photo(studio.app.gallery.small(made!!).path, Modifier.size(40.dp).clip(Round), 200) }
             if (made?.video == true && one.role == "source") Choice("Your last video", false, trailing = last) { studio.edit(made); slot = null }
-            else if (made != null && one.role != "source") Choice(if (made.video) "The end of your last video" else "Your last picture", false, trailing = last) { studio.take(made, one.role); slot = null }
-            Choice("From your photos", false) { photo(one.role); slot = null }
+            else if (made != null && one.role != "source") Choice(if (made.video) "The end of your last video" else "Your last picture", false, trailing = last) { studio.instead = one.path; studio.take(made, one.role); slot = null }
+            Choice("From your photos", false) { photo(one.role, one.path); slot = null }
             if (one.path != null) Choice(if (one.role == "source") "Without this video" else "Without this picture", false) { studio.leave(one.role, one.path); slot = null }
         }
     }
@@ -349,7 +352,7 @@ private fun Words(studio: Studio, form: Form, family: Family, close: () -> Unit)
     val place = studio.place
     val writer = place.catalogue.writer
     val downloads by place.downloads.collectAsStateWithLifecycle()
-    val job = studio.watch(place).job?.takeIf { !it.over }
+    val job = studio.watch(place).job?.takeIf { !it.over && !studio.composing }
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf(form.words ?: job?.words.orEmpty()) }
     var busy by remember { mutableStateOf(false) }

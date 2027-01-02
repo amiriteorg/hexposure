@@ -333,7 +333,9 @@ class Studio(application: Application) : AndroidViewModel(application) {
         }
         val model = best(Mode.EDIT) { !it.changes }
         wanted = Mode.EDIT.takeIf { model == null }
-        change((if (model == null || model.file == form.model) form else form.copy(model = model.file, steps = null, cfg = null)).copy(film = null, references = emptyList(), given = null))
+        val now = if (model == null || model.file == form.model) form else form.copy(model = model.file, steps = null, cfg = null)
+        change(if (now.film != null) now.copy(film = null, references = emptyList(), given = null) else now)
+        instead = form.references.firstOrNull()
         give("reference", uri)
     }
 
@@ -449,11 +451,19 @@ class Studio(application: Application) : AndroidViewModel(application) {
         change(given(role, path, size))
     }
 
+    /** The picture whose place the next one takes. */
+    var instead: String? = null
+
     private fun given(role: String, path: String, size: Size): Form =
         when (role) {
             "start" -> form.copy(start = path, given = size, follow = true)
             "end" -> form.copy(end = path, given = form.given.takeIf { form.start != null } ?: size)
-            else -> form.copy(references = (form.references + path).takeLast(4), given = form.given.takeIf { form.references.isNotEmpty() } ?: size, follow = form.follow || form.references.isEmpty())
+            else -> {
+                val spot = form.references.indexOf(instead)
+                instead = null
+                val all = if (spot >= 0) form.references.mapIndexed { i, old -> if (i == spot) path else old } else (form.references + path).takeLast(4)
+                form.copy(references = all, given = form.given.takeIf { all.first() != path } ?: size, follow = form.follow || spot == 0 || form.references.isEmpty())
+            }
         }
 
     fun leave(role: String, path: String) {
